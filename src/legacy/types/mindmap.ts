@@ -57,7 +57,7 @@ export interface NodeAttachment {
 }
 
 /** Пункт чек-листа узла. Текст на сервере зашифрован, done открыт. */
-export interface NodeTask { id: string; text: string; done: boolean }
+export interface NodeTask { id: string; text: string; done: boolean; dueAt?: string }
 
 export interface MapAppearance {
   style: MapStyleId;

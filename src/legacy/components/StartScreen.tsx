@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize, Minimize,   ArrowRight,
+  CalendarDays,
   FolderOpen,
   LoaderCircle,
   Lock,
@@ -19,17 +20,21 @@ import {
   RoadmapPreset,
   countPresetTasks,
 } from '../data/buildMindMaps';
+import { CalendarView, type CalendarSource } from './CalendarView';
 import { TentaclesLogo } from './EuropaLogo';
 import { playSound } from '../utils/sound';
 import { mapBadge } from '@/collab/map-status';
 import { claimInviteKey } from '@/collab/client/invite-key';
 import { api, sendJson } from '@/collab/client/api';
-import type { Directory, InviteRole, ProjectSummary } from '@/collab/protocol';
+import type { Directory, InviteRole, Project, ProjectSummary } from '@/collab/protocol';
 import { AuthPanel } from '@/collab/client/AuthPanel';
 import { AccountChip } from '@/collab/client/AccountChip';
 import { askRename } from '@/collab/client/Confirm';
 import { useKeyInfo } from '@/collab/client/EncryptionTab';
 import { APP_VERSION } from '@/collab/app-version';
+
+/** Имена узлов карты, которой нет на устройстве: расшифровываются здесь же, если ключ открыт. */
+const namesOf = (id: string) => api<Project>(`projects/${id}`).then((p) => ({ id, title: p.document.title, nodes: p.document.nodes }));
 
 interface StartScreenProps {
   theme: ThemeDef;
@@ -47,6 +52,7 @@ interface StartScreenProps {
   onClearInviteHash: () => void;
   signedIn: boolean;
   onSaveFile: () => void;
+  onOpenNode: (mapId: string, nodeId: string) => void;
 }
 
 interface Pt { x: number; y: number }
@@ -331,6 +337,7 @@ export function StartScreen({
   onClearInviteHash,
   signedIn,
   onSaveFile,
+  onOpenNode,
 }: StartScreenProps) {
   // Замок — только когда зашифрован весь сервер, иначе он обещает больше, чем есть.
   const { serverEncrypted } = useKeyInfo();
@@ -348,6 +355,8 @@ export function StartScreen({
 
   // Create custom map modal (triggered by "+" on Tentacle 1)
   const [createOpen, setCreateOpen] = useState(false);
+  const [calendar, setCalendar] = useState<CalendarSource[] | null>(null);
+  const closeCalendar = useCallback(() => setCalendar(null), []);
   const [customTitle, setCustomTitle] = useState('');
 
   // Invite acceptance modal when a friend opens #invite=... link
@@ -732,6 +741,16 @@ export function StartScreen({
     return () => window.removeEventListener('keydown', onKey);
   }, [createOpen]);
 
+  /** Сроки всех карт. Карты, которых нет на устройстве, сервер отдаёт только датами и статусами. */
+  const openCalendar = async () => {
+    const shared = new Map(sharedProjects.map((p) => [p.id, p.title]));
+    const own: CalendarSource[] = localMaps.map((m) => ({ id: m.id, title: shared.get(m.id) ?? m.title, nodes: m.nodes }));
+    setCalendar(own);
+    const rest = await api<{ maps: { id: string; nodes: CalendarSource['nodes'] }[] }>('calendar').catch(() => ({ maps: [] }));
+    const have = new Set(own.map((m) => m.id));
+    setCalendar((c) => c && [...own, ...rest.maps.filter((m) => !have.has(m.id)).map((m) => ({ ...m, title: shared.get(m.id) ?? 'Карта' }))]);
+  };
+
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const title = customTitle.trim() || 'Новая карта';
@@ -1068,6 +1087,9 @@ export function StartScreen({
         {/* ===== BRANCHES AREA (aligned right of the 4 vertical tentacle stems) ===== */}
         <div className="relative z-10 mt-7 flex flex-col gap-4 md:pl-[320px] lg:pl-[390px] xl:pl-[420px]">
           {/* ROW 1 — «+» и первая строка созданных карт: круг строго по середине плашек */}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" data-testid="start-calendar" onClick={() => { void openCalendar(); }} className="flex items-center gap-2 rounded-full border border-indigo-400/40 bg-[#101c30]/90 px-4 py-2 text-[12.5px] font-semibold text-indigo-100 hover:border-cyan-300/70"><CalendarDays size={15} className="text-cyan-300" />Календарь</button>
+          </div>
           <section
             aria-label="Ваши и общие карты"
             onMouseEnter={() => setHoveredBranch(0)}
@@ -1249,6 +1271,8 @@ export function StartScreen({
           </p>
         </footer>
       </div>
+
+      {calendar && <CalendarView maps={calendar} onClose={closeCalendar} onOpen={onOpenNode} names={namesOf} />}
 
       {/* ===== MODAL: "+" Create Custom Map Name ===== */}
       {createOpen && (

@@ -32,6 +32,8 @@ import {
   Volume2,
   VolumeX,
   X,
+  CalendarClock,
+  CalendarDays,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -93,8 +95,10 @@ import { fileToAttachment, MAX_RAW_FILE, pickFiles } from './utils/attachments';
 import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
+import { AiAssist } from './components/AiAssist';
+import { CalendarView } from './components/CalendarView';
 import { DeadlinePanel } from './components/DeadlinePanel';
-import { dueState } from '@/collab/deadlines';
+import { dueItems } from '@/collab/calendar';
 import { extractVideoLinks, type VideoLink } from './utils/videoEmbeds';
 import { CustomIconEditor } from './components/CustomIconEditor';
 import { StartScreen } from './components/StartScreen';
@@ -285,6 +289,10 @@ export function App() {
   const [nodeLocks, setNodeLocks] = useState<NodeLock[]>([]);
   const [mapMembers, setMapMembers] = useState<Member[]>([]);
   const [deadlinesOpen, setDeadlinesOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [aiNodeId, setAiNodeId] = useState<string | null>(null);
+  /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
+  const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [lockIdentity, setLockIdentity] = useState<{ profileId: string | null; clientId: string } | null>(null);
   const presenceThrottle = useRef<{ at: number; timer: ReturnType<typeof setTimeout> | null; pending: Collaborator[] | null }>({ at: 0, timer: null, pending: null });
@@ -1786,9 +1794,18 @@ export function App() {
 
   const rootCollapsed = Boolean(activeMap.nodes[activeMap.rootId].collapsed);
 
+  // Переход из календаря или диаграммы: показать узел, когда его карта открыта.
+  useEffect(() => {
+    if (!goTo || startScreenOpen || activeMap.id !== goTo.mapId || !activeMap.nodes[goTo.nodeId]) return;
+    const at = layout.nodes[goTo.nodeId];
+    if (at) { pendingFitRef.current = false; setCamera((c) => ({ ...c, x: window.innerWidth / 2 - (at.x + at.width / 2) * c.zoom, y: window.innerHeight / 2 - (at.y + at.height / 2) * c.zoom })); }
+    setGoTo(null);
+    if (noteOpenId !== goTo.nodeId) toggleNoteForNode(goTo.nodeId);
+  }, [goTo, startScreenOpen, activeMap, layout, noteOpenId, toggleNoteForNode]);
+
   const selectedLayout = selectedId ? layout.nodes[selectedId] : null;
   const customIconNode = customIconNodeId ? activeMap.nodes[customIconNodeId] : null;
-  const overdueCount = Object.values(activeMap.nodes).filter((n) => dueState(n) === 'overdue').length;
+  const overdueCount = dueItems(activeMap).filter((i) => i.state === 'overdue').length;
   const noteNode = noteOpenId ? activeMap.nodes[noteOpenId] : null;
   const ctxNode = contextMenu ? activeMap.nodes[contextMenu.id] : null;
   const centers = [activeMap.rootId, ...(activeMap.centers ?? [])];
@@ -1837,6 +1854,11 @@ export function App() {
         }}
         onImportJson={() => {
           void handleOpen();
+        }}
+        onOpenNode={(mapId, nodeId) => {
+          setGoTo({ mapId, nodeId });
+          if (sharedProjects.some((p) => p.id === mapId)) void handleOpenSharedProject(mapId);
+          else { switchMap(mapId); setStartScreenOpen(false); }
         }}
         onRefreshDirectory={async () => { await refreshDirectory(); }}
         signedIn={signedIn || !directoryLoaded}
@@ -2149,6 +2171,10 @@ export function App() {
               className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
               style={dropdownStyle}
             >
+              {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)]] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
+                <button key={label} type="button" onClick={() => { setTopMenu('none'); go(); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15">{icon}{label}</button>
+              ))}
+              <div className="my-1 border-t" style={{ borderColor: theme.border }} />
               <button
                 type="button"
                 onClick={() => {
@@ -2316,7 +2342,8 @@ export function App() {
                 label: projectStats.blocked > 0 ? `Вопросы (${projectStats.blocked})` : 'Вопросы',
               },
               { id: 'deadlines', label: overdueCount ? `Сроки (${overdueCount})` : 'Сроки' },
-            ] as Array<{ id: QuickFilter | 'deadlines'; label: string }>
+              { id: 'calendar', label: 'Календарь' },
+            ] as Array<{ id: QuickFilter | 'deadlines' | 'calendar'; label: string }>
           ).map((f) => {
             const active = f.id === 'deadlines' ? deadlinesOpen || quickFilter === 'overdue' || quickFilter === 'soon' : quickFilter === f.id;
             return (
@@ -2326,6 +2353,7 @@ export function App() {
                 onClick={() => {
                   playSound('toggle');
                   if (f.id === 'deadlines') { setDeadlinesOpen((v) => !v); return; }
+                  if (f.id === 'calendar') { setCalendarOpen(true); return; }
                   setQuickFilter(f.id);
                   if (f.id !== 'all') {
                     pendingFitRef.current = true;
@@ -2577,7 +2605,12 @@ export function App() {
       {deadlinesOpen && !startScreenOpen && <DeadlinePanel map={activeMap} theme={theme} members={mapMembers} filter={quickFilter}
         onFilter={(f) => { setQuickFilter(f); if (f !== 'all') pendingFitRef.current = true; }}
         onSelect={(id) => { setSelectedId(id); if (noteOpenId !== id) toggleNoteForNode(id); }}
+        onDate={(nodeId, taskId, dueAt) => { const n = activeMap.nodes[nodeId]; if (n) patchNode(nodeId, taskId ? { tasks: n.tasks?.map((t) => (t.id === taskId ? { ...t, dueAt } : t)) } : { dueAt }); }}
+        onCalendar={() => setCalendarOpen(true)}
         onClose={() => { setDeadlinesOpen(false); if (quickFilter === 'overdue' || quickFilter === 'soon') setQuickFilter('all'); }} />}
+
+      {calendarOpen && <CalendarView maps={[activeMap]} onClose={() => setCalendarOpen(false)} onOpen={(mapId, nodeId) => { setCalendarOpen(false); setGoTo({ mapId, nodeId }); }} />}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist title={activeMap.nodes[aiNodeId].text} onClose={() => setAiNodeId(null)} />}
 
       {noteNode && (
         <NotePopover
@@ -2595,6 +2628,7 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
+          onAi={() => setAiNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
             const closing = noteNode.id;
@@ -2635,6 +2669,7 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
+          onAi={() => setAiNodeId(ctxNode.id)}
         />
       )}
 

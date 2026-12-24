@@ -18,7 +18,7 @@ import { listNotices, readNotice } from './notices';
 import { encryptedAt } from './settings';
 import { CHECK_ITEMS } from '../crypto/recovery-desk';
 import { addComment, commentCounts, deleteComment, listComments } from './comments';
-import { acceptInvite, bootstrap, createInvite, createProject, deleteProject, directory, editProject, getProject, heartbeat, importProjects, importSealed, listMembers, listVersions, previewInvite, removeMember, removeUntouchedDemo, restoreVersion, revokeInvite, roleFor } from './projects';
+import { acceptInvite, bootstrap, calendar, createInvite, createProject, deleteProject, directory, editProject, getProject, heartbeat, importProjects, importSealed, listMembers, listVersions, previewInvite, removeMember, removeUntouchedDemo, restoreVersion, revokeInvite, roleFor } from './projects';
 import { createPairCode, createRecoveryKey, listDevices, recoverWithKey, redeemPairCode, revokeDevice, revokeOtherDevices } from './devices';
 import { changeRole, dropDraft, publication, publishProject, readDraft, readPublished, restoreProject, saveDraft, servePublishedFile, trashList, unpublishProject } from './sharing';
 import { listBackups, maintenance, restoreBackup, snapshotProject } from './backups';
@@ -50,6 +50,7 @@ async function dispatch(req: Request, { params }: Context) {
   if (route === 'system' && path.length === 1 && method === 'GET') {
     return reply(await systemSnapshot());
   }
+  if (route === 'calendar' && method === 'GET') return reply(await calendar((await requireProfile(req)).id));
   if (route === 'directory' && path.length === 1 && method === 'GET') {
     const session = await getSession(req);
     if (session) await renewDevice(session.device, req);

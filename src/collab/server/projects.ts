@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { db } from '@/db';
 import { attachments, devices, invites, mapKeys, members, presence, profiles, projects, userKeys, versions } from '@/db/schema';
@@ -56,6 +56,18 @@ export async function directory(actor: Profile | null) {
     realtime: realtimeEnabled(),
     trashedIds: trashed.map((r) => r.id),
   };
+}
+
+/** Сроки всех карт участника: только даты и статусы, они и так открыты. Текст зашифрован и не отдаётся. */
+export async function calendar(actorId: string) {
+  const found = await db.execute<{ id: string; node: string; status: string; due: string | null; tasks: { id: string; done: boolean; dueAt?: string }[] | null }>(sql`
+    select p.id, n.key as node, n.value->>'status' as status, n.value->>'dueAt' as due,
+      (select jsonb_agg(jsonb_build_object('id', t->>'id', 'done', t->'done', 'dueAt', t->>'dueAt')) from jsonb_array_elements(case when jsonb_typeof(n.value->'tasks') = 'array' then n.value->'tasks' else '[]'::jsonb end) t) as tasks
+    from board_projects p join board_members m on m.project_id = p.id and m.profile_id = ${actorId}, jsonb_each(p.document->'nodes') n
+    where p.deleted_at is null and (n.value ? 'dueAt' or jsonb_path_exists(n.value, '$.tasks[*].dueAt'))`);
+  const maps = new Map<string, Record<string, object>>();
+  for (const r of found.rows) maps.set(r.id, { ...maps.get(r.id), [r.node]: { status: r.status, dueAt: r.due ?? undefined, tasks: r.tasks?.map((t) => ({ ...t, dueAt: t.dueAt ?? undefined })) } });
+  return { maps: [...maps].map(([id, nodes]) => ({ id, nodes })) };
 }
 
 export async function roleFor(projectId: string, actorId: string) {

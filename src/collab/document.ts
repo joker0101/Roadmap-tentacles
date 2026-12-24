@@ -11,7 +11,7 @@ const hex = z.string().regex(/^#[a-f0-9]{3,8}$/i);
 /** Строка открытая (до max) либо шифртекст { v, alg, nonce, ciphertext } — он длиннее исходного текста. */
 const secret = (max: number, sealedMax = max * 6 + 400) => z.string().refine((v) => v.length <= max || (isSealed(v) && v.length <= sealedMax), 'Слишком длинный текст.');
 const sealed = (max: number) => z.string().max(max).refine(isSealed, 'Ожидался шифртекст.');
-export const taskSchema = z.object({ id: safeId, text: secret(400), done: z.boolean() });
+export const taskSchema = z.object({ id: safeId, text: secret(400), done: z.boolean(), dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 export const attachmentSchema = z.object({
   id: safeId,
   name: secret(200, 120_000).refine((v) => v.length > 0),

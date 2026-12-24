@@ -168,3 +168,10 @@ body {
     font-size: 14px;
   }
 }
+
+/* Кольцо подзадач: доля растёт плавно, при изменении вспыхивает. */
+:root { --ok: #34d399; }
+.ring-fill { transition: stroke-dashoffset .6s cubic-bezier(.4, 0, .2, 1), stroke .4s; filter: drop-shadow(0 0 2.5px currentColor); }
+.ring-pulse { animation: ring-pulse 1s ease-out; filter: drop-shadow(0 0 5px currentColor); }
+@keyframes ring-pulse { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) { .ring-fill { transition: none; } .ring-pulse { animation: none; } }

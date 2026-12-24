@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Brain,
   Copy,
   FileText,
   FoldHorizontal,
@@ -45,6 +46,7 @@ interface ContextMenuProps {
   onExpandSubtree: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onAi: () => void;
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -70,6 +72,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onExpandSubtree,
   onDuplicate,
   onDelete,
+  onAi,
 }) => {
   useEffect(() => {
     const close = () => onClose();
@@ -87,9 +90,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const menuW = 224;
-  const menuH = 340;
+  const menuH = 470;
   const left = Math.min(x, vw - menuW - 10);
-  const top = Math.min(y, vh - menuH - 10);
+  const top = Math.max(8, Math.min(y, vh - menuH - 10));
 
   const item = (
     label: string,
@@ -211,6 +214,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         </>
       )}
 
+      {sep}
+      {item('🧠 Развить с ИИ', <Brain className="h-3.5 w-3.5" />, onAi)}
       {!isRoot && (
         <>
           {sep}

@@ -69,6 +69,13 @@ export async function device({ phone = false } = {}) {
       await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
       await page.keyboard.type(next); await page.keyboard.press('Enter'); await pause(300);
     },
+    /** Открыть карточку узла через меню. */
+    async openNode(text) {
+      const at = await d.selectNode(text);
+      const open = await page.evaluate((t) => Boolean(document.querySelector('[data-testid="node-tasks"]')) && [...document.querySelectorAll('p[title]')].some((p) => p.title === t), text);
+      if (!open) { await page.mouse.click(at.x, at.y, { button: 'right' }); await pause(200); await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /^(Добавить|Открыть) заметку$/.test(b.innerText.trim())).click()); }
+      await d.tid('node-tasks'); await pause(200);
+    },
     async selectNode(text) {
       const at = await page.evaluate((t) => { const el = [...document.querySelectorAll('svg text, svg tspan, svg g, foreignObject *')].filter((e) => e.textContent.replace(/\s/g, '') === t.replace(/\s/g, '')).sort((a, b) => a.children.length - b.children.length)[0]; if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, text);
       assert.ok(at, `на карте нет узла «${text}»`);
