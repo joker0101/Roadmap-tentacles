@@ -1,0 +1,86 @@
+import type { MindMapDoc } from '@/legacy/types/mindmap';
+import { MAP_KEYS, type Delta } from './protocol';
+
+type Obj = Record<string, unknown>;
+const object = (v: unknown): v is Obj => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const valueAt = (obj: Obj, key: string) => Object.hasOwn(obj, key) ? obj[key] : undefined;
+export function equal(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => equal(v, b[i]));
+  if (object(a) && object(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => equal(valueAt(a, key), valueAt(b, key)));
+  }
+  return false;
+}
+
+const json = (value: unknown): unknown => value === undefined ? null : JSON.parse(JSON.stringify(value));
+export function diffDocuments(before: MindMapDoc, after: MindMapDoc): Delta[] {
+  const diff: Delta[] = [];
+  for (const key of MAP_KEYS) if (!equal(before[key], after[key])) diff.push({ scope: 'map', key, before: json(before[key]), after: json(after[key]) });
+  for (const key of new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])) {
+    if (!equal(before.nodes[key], after.nodes[key])) diff.push({ scope: 'node', key, before: json(before.nodes[key]), after: json(after.nodes[key]) });
+  }
+  return diff;
+}
+
+export class MergeConflict extends Error {}
+const fail = (): never => { throw new MergeConflict('Этот элемент уже изменил другой участник.'); };
+const itemKey = (v: unknown): string | null => typeof v === 'string' ? v : object(v) && typeof v.id === 'string' ? v.id : null;
+
+function mergeList(base: unknown[], mine: unknown[], server: unknown[]): unknown[] {
+  const indexes = [base, mine, server].map((list) => {
+    const m = new Map<string, unknown>();
+    for (const item of list) { const id = itemKey(item); if (id === null || m.has(id)) return fail(); m.set(id, item); }
+    return m;
+  });
+  const [b, m, s] = indexes;
+  const merged = new Map<string, unknown>();
+  for (const id of new Set([...b.keys(), ...m.keys(), ...s.keys()])) {
+    const result = mergeValue(b.get(id), m.get(id), s.get(id), id);
+    if (result !== undefined) merged.set(id, result);
+  }
+  // Concurrent reorder of the same survivors is rejected. Independently inserted
+  // siblings keep their nearest surviving anchor; neither new child is lost.
+  const baseOrder = [...b.keys()].filter((id) => m.has(id) && s.has(id) && merged.has(id));
+  const shared = new Set(baseOrder);
+  const myOrder = [...m.keys()].filter((id) => shared.has(id));
+  const serverOrder = [...s.keys()].filter((id) => shared.has(id));
+  const myReorder = !equal(baseOrder, myOrder), serverReorder = !equal(baseOrder, serverOrder);
+  if (myReorder && serverReorder && !equal(myOrder, serverOrder)) return fail();
+  const order = [...(myReorder ? myOrder : serverOrder)];
+  for (const index of [s, m]) {
+    let prev: string | undefined;
+    for (const id of index.keys()) {
+      if (!merged.has(id)) continue;
+      if (!order.includes(id)) order.splice(prev === undefined ? 0 : order.indexOf(prev) + 1, 0, id);
+      prev = id;
+    }
+  }
+  return order.map((id) => merged.get(id));
+}
+
+function mergeValue(base: unknown, mine: unknown, server: unknown, field: string): unknown {
+  if (equal(base, mine)) return server;
+  if (equal(server, base) || equal(mine, server)) return mine;
+  if (['children', 'centers', 'links', 'attachments', 'tasks'].includes(field) && Array.isArray(mine) && Array.isArray(server) && (base === undefined || Array.isArray(base))) {
+    return mergeList(base ?? [], mine, server);
+  }
+  if (field !== 'offset' && object(mine) && object(server) && (object(base) || (field === 'appearance' && base === undefined))) {
+    const b = object(base) ? base : {};
+    return Object.fromEntries([...new Set([...Object.keys(b), ...Object.keys(mine), ...Object.keys(server)])].flatMap((key) => {
+      const value = mergeValue(valueAt(b, key), valueAt(mine, key), valueAt(server, key), key);
+      return value === undefined ? [] : [[key, value]];
+    }));
+  }
+  return fail();
+}
+
+export function applyChanges(doc: MindMapDoc, changes: Delta[]): MindMapDoc {
+  const next = { ...doc, nodes: { ...doc.nodes } };
+  for (const { scope, key, before, after } of changes) {
+    const target = (scope === 'node' ? next.nodes : next) as Obj;
+    const value = mergeValue(before ?? undefined, after ?? undefined, valueAt(target, key), key);
+    if (value === undefined) delete target[key]; else target[key] = value;
+  }
+  return next;
+}

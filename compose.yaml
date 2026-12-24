@@ -1,0 +1,159 @@
+name: tentacles
+
+x-database-url: &database-url postgresql://tentacles:${POSTGRES_PASSWORD:?Запустите скрипт подготовки или заполните .env.docker}@db:5432/tentacles
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tentacles
+      POSTGRES_USER: tentacles
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Заполните .env.docker}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tentacles -d tentacles -h 127.0.0.1"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: *database-url
+      REALTIME_INTERNAL_URL: http://realtime:3001
+      REALTIME_SECRET: ${REALTIME_SECRET:?Заполните .env.docker}
+      WORKSPACE_SETUP_CODE: ${WORKSPACE_SETUP_CODE:-}
+      BOARD_PUBLIC_URL: ${BOARD_PUBLIC_URL:-}
+  # TUNNEL_METRICS_URL: http://tunnel:2000
+      APP_SECRET: ${APP_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Бэкапы из кабинета владельца и журнал безопасности (см. backup service и data/logs).
+      BACKUP_DIR: /data/backups
+      SECURITY_LOG_DIR: /data/logs
+    user: '${APP_UID:-1000}:${APP_GID:-1000}'
+    volumes:
+      - type: bind
+        source: ./data/attachments
+        target: /data/attachments
+      - type: bind
+        source: ./data/backups
+        target: /data/backups
+      - type: bind
+        source: ./data/logs
+        target: /data/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 8s
+      timeout: 4s
+      retries: 12
+    init: true
+    restart: unless-stopped
+
+  realtime:
+    build:
+      context: .
+      target: realtime
+    environment:
+      APP_INTERNAL_URL: http://app:3000
+      #TUNNEL_METRICS_URL: http://tunnel:2000
+      BOARD_PUBLIC_URL: ${BOARD_PUBLIC_URL:-}
+      REALTIME_SECRET: ${REALTIME_SECRET:?Заполните .env.docker}
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 8s
+      timeout: 4s
+      retries: 12
+    init: true
+    restart: unless-stopped
+
+  # Резервные копии: раз в 24 часа — дамп базы (pg_dump) и архив вложений, хранятся по 7 штук в data/backups.
+  # Также выполняет запросы «Сделать бэкап сейчас» и «Восстановить» из кабинета владельца.
+  # Ручной запуск: docker compose --env-file .env.docker exec backup sh /tmp/ts/backup-db.sh
+  backup:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: db
+      PGPORT: '5432'
+      PGUSER: tentacles
+      PGDATABASE: tentacles
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Заполните .env.docker}
+      BACKUP_DIR: /data/backups
+      ATTACHMENTS_DIR: /data/attachments
+      SCRIPT_DIR: /tmp/ts
+      IN_BACKUP_CONTAINER: '1'
+      BACKUP_INTERVAL_SECONDS: '86400'
+    user: '${APP_UID:-1000}:${APP_GID:-1000}'
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /tmp/ts && for f in backup-db.sh backup-attachments.sh restore-db.sh backup-loop.sh; do tr -d '\r' < /scripts/$$f > /tmp/ts/$$f; done && exec sh /tmp/ts/backup-loop.sh
+    volumes:
+      - type: bind
+        source: ./data/backups
+        target: /data/backups
+      - type: bind
+        source: ./data/attachments
+        target: /data/attachments
+        read_only: true
+      - ./backup-db.sh:/scripts/backup-db.sh:ro
+      - ./backup-attachments.sh:/scripts/backup-attachments.sh:ro
+      - ./restore-db.sh:/scripts/restore-db.sh:ro
+      - ./backup-loop.sh:/scripts/backup-loop.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.28-alpine
+    ports:
+      - '${HOST_BIND:-127.0.0.1}:${TENTACLES_PORT:-8080}:8080'
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+      realtime:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Free Cloudflare quick tunnel: gives friends a public https://*.trycloudflare.com address
+  # without opening router ports. The address changes after each restart.
+    # tunnel:
+  #   image: cloudflare/cloudflared:latest
+  #   command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://gateway:8080"]
+  #   depends_on:
+  #     gateway:
+  #       condition: service_started
+  #   restart: unless-stopped
+
+volumes:
+  database:

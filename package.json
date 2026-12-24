@@ -1,0 +1,48 @@
+{
+  "name": "tentacles",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@scure/bip39": "^2.5.0",
+    "@types/libsodium-wrappers-sumo": "^0.7.8",
+    "@types/nodemailer": "^8.0.2",
+    "@types/qrcode": "^1.5.6",
+    "clsx": "^2.1.1",
+    "dotenv": "^17.3.1",
+    "drizzle-orm": "^0.45.2",
+    "fflate": "^0.8.4",
+    "hash-wasm": "^4.13.0",
+    "libsodium-wrappers-sumo": "^0.9.0",
+    "lucide-react": "^0.577.0",
+    "next": "^16.4.6",
+    "nodemailer": "^10.6.10",
+    "pg": "^8.20.0",
+    "qrcode": "^1.5.4",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "tailwind-merge": "^3.4.0",
+    "three": "^0.188.0",
+    "ws": "^8.23.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "@types/node": "22.19.17",
+    "@types/pg": "^8.18.0",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@types/three": "^0.188.0",
+    "drizzle-kit": "^0.31.10",
+    "postcss": "^8.5.23",
+    "tailwindcss": "4.1.17",
+    "typescript": "5.9.3"
+  }
+}

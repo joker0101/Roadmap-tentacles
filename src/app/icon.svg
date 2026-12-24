@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0e1a2b"/><stop offset="1" stop-color="#1b1433"/></linearGradient>
+    <linearGradient id="head" x1="10" y1="4" x2="38" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#67e8f9"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/></linearGradient>
+    <linearGradient id="limb" x1="0" y1="20" x2="0" y2="46" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="55%"><stop offset="0" stop-color="#c4b5fd" stop-opacity=".45"/><stop offset="1" stop-color="#c4b5fd" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="48" height="48" rx="11" fill="url(#bg)"/>
+  <circle cx="24" cy="22" r="21" fill="url(#glow)"/>
+  <g transform="translate(4.8 4.2) scale(.8)" >
+    <g stroke="url(#limb)" stroke-width="2.6" stroke-linecap="round" fill="none">
+      <path d="M17 28 C12 33 9 38 6 45"/><path d="M20 30 C18 36 16 40 14 46"/><path d="M24 31 C24 37 24 41 24 46"/>
+      <path d="M28 30 C30 36 32 40 34 46"/><path d="M31 28 C36 33 39 38 42 45"/><path d="M14 26 C9 26 5 30 3 35"/><path d="M34 26 C39 26 43 30 45 35"/>
+    </g>
+    <path d="M24 4 C35 4 40 12 40 21 C40 27 36 31 33 33 C31 34.4 27.5 34 24 34 C20.5 34 17 34.4 15 33 C12 31 8 27 8 21 C8 12 13 4 24 4 Z" fill="url(#head)"/>
+    <path d="M13.5 12.5 C16 8.5 19 7 23 6.6" stroke="#fff" stroke-opacity=".35" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="18.2" cy="20.5" rx="3.1" ry="3.7" fill="#0b1020"/><ellipse cx="29.8" cy="20.5" rx="3.1" ry="3.7" fill="#0b1020"/>
+    <circle cx="19.2" cy="19.4" r="1.1" fill="#e0f2fe"/><circle cx="30.8" cy="19.4" r="1.1" fill="#e0f2fe"/>
+  </g>
+</svg>

@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@font-face { font-family: "Unbounded"; font-style: normal; font-weight: 600; font-display: swap; src: url("/fonts/unbounded-600.ttf") format("truetype"); }
+@font-face { font-family: "Unbounded"; font-style: normal; font-weight: 700; font-display: swap; src: url("/fonts/unbounded-700.ttf") format("truetype"); }
+@font-face { font-family: "Unbounded"; font-style: normal; font-weight: 800; font-display: swap; src: url("/fonts/unbounded-800.ttf") format("truetype"); }
+
+.tentacles-wordmark {
+  font-family: "Unbounded", "IBM Plex Sans", sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  background: linear-gradient(92deg, #67e8f9 0%, #818cf8 52%, #c084fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 10px rgba(129, 140, 248, 0.35));
+}
+.tentacles-brand-logo { animation: tentaclesFloat 4.5s ease-in-out infinite; }
+@keyframes tentaclesFloat { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-1.5px) rotate(2deg); } }
+
+@theme {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.map-root-logo {
+  width: 34px;
+  height: 34px;
+}
+
+.mind-canvas svg text {
+  text-rendering: geometricPrecision;
+}
+
+.svg-control:hover circle:nth-of-type(2) {
+  stroke-width: 1.7px;
+}
+
+@keyframes magnetHalo {
+  0%, 100% { stroke-opacity: .35; }
+  50% { stroke-opacity: .9; }
+}
+
+.magnet-ring { animation: magnetHalo 1.8s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Smooth micro animations for floating IOctopus popovers */
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.14s ease-out forwards;
+}
+
+/* Subtle scrollbars inside popovers/notes */
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}
+
+/* Animated brand octopus: tentacles sway, head breathes. */
+@keyframes tl-sway {
+  0%, 100% { transform: rotate(-2.6deg); }
+  50% { transform: rotate(2.6deg); }
+}
+@keyframes tl-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-0.7px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tentacles-brand-logo path,
+  .tentacles-brand-logo g { animation: none !important; }
+}
+
+/* Inline node editor reset */
+.node-inline-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+  line-height: inherit;
+  font-weight: inherit;
+  font-size: inherit;
+  color: inherit;
+  width: 100%;
+}
