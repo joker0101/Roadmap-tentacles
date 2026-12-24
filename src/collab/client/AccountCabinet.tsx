@@ -10,6 +10,7 @@ import { clearSyncedMaps } from './account-sync';
 import { AlertTriangle, Check, Copy, Crown, Database, History, ImagePlus, LifeBuoy, LoaderCircle, Lock, LogOut, Mail, Monitor, Network, PencilLine, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, Trash2, User, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { AVATAR_LIBRARY, AVATAR_MASCOTS, MAIL_STATUS_LABEL, MAIL_TYPE_LABEL, type AccountInfo, type Directory, type ProjectSummary, type MailLogEntry, type MailStatus, type SupportTicket } from '../protocol';
+import { ThisDevice } from './ThisDevice';
 import { api, copyText, RequestFailure, sendJson } from './api';
 import { AuthPanel } from './AuthPanel';
 import { askRename, confirmAction } from './Confirm';
@@ -354,6 +355,7 @@ function DevicesTab({ run }: { run: Run }) {
   });
 
   return <div className="space-y-4">
+    <ThisDevice />
     <div className={card}>
       <div className={caption}>Добавить телефон или планшет</div>
       {!qr ? <>

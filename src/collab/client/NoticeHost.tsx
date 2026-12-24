@@ -33,12 +33,13 @@ export function NoticeHost() {
   const n = list[0];
   if (!n) return null;
   const mine = n.kind === 'login' || n.kind === 'password';
-  return createPortal(<div data-testid="app-notice" role="alert" className="fixed right-3 top-16 z-[84] w-[min(380px,94vw)] space-y-2 rounded-2xl border border-amber-400/50 bg-[#141f33] p-3.5 text-slate-100 shadow-2xl" onPointerDown={(e) => e.stopPropagation()}>
+  return createPortal(<div data-testid="app-notice" role="alert" className="fixed bottom-20 right-3 z-[84] w-[min(380px,94vw)] space-y-2 rounded-2xl border border-amber-400/50 bg-[#141f33] p-3.5 text-slate-100 shadow-2xl" onPointerDown={(e) => e.stopPropagation()}>
     <div className="flex items-start gap-2"><Bell size={15} className="mt-0.5 shrink-0 text-amber-300" /><b className="flex-1 text-[13px]">{n.title}</b><button type="button" aria-label="Скрыть" onClick={() => { void run(() => read(n)); }} className="rounded p-0.5 text-slate-400 hover:text-white"><X size={14} /></button></div>
     <p className="whitespace-pre-line text-[12px] leading-relaxed text-slate-300">{n.text}</p>
     <div className="flex flex-wrap gap-2">
       {n.kind.startsWith('approve') && n.refId && <button type="button" className={primary} onClick={() => { setApprove(n.refId); void run(() => read(n)); }}>Проверить запрос</button>}
       {n.kind === 'desk' && n.refId && <button type="button" className={primary} disabled={busy} onClick={() => { void run(async () => { await api(`keys/cancel/${n.refId}`, { method: 'POST' }); await read(n); }); }}>Отменить восстановление</button>}
+      {n.kind === 'mention' && n.refId && <button type="button" className={primary} onClick={() => { window.dispatchEvent(new CustomEvent('tentacles:open-map', { detail: { id: n.refId } })); void run(() => read(n)); }}>Открыть карту</button>}
       {n.kind === 'desk-new' && <button type="button" className={primary} onClick={() => { window.dispatchEvent(new CustomEvent('tentacles:open-account', { detail: { tab: 'encryption' } })); void run(() => read(n)); }}>Открыть запрос</button>}
       {mine && <><button type="button" className={secondary} disabled={busy} onClick={() => { void run(() => read(n)); }}>Это я</button>
         <button type="button" className={secondary} disabled={busy} onClick={() => { void (async () => {

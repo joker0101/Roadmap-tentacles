@@ -362,6 +362,7 @@ export function StartScreen({
   const [createOpen, setCreateOpen] = useState(false);
   const [calendar, setCalendar] = useState<CalendarSource[] | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  useEffect(() => { const open = (e: Event) => { if ((e as CustomEvent<string>).detail === 'template') setTemplateOpen(true); else setCreateOpen(true); }; window.addEventListener('tentacles:new-map', open); return () => window.removeEventListener('tentacles:new-map', open); }, []);
   const closeTemplate = useCallback(() => setTemplateOpen(false), []);
   const closeCalendar = useCallback(() => setCalendar(null), []);
   const [customTitle, setCustomTitle] = useState('');

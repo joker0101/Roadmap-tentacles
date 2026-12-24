@@ -7,6 +7,8 @@ import { decryptEmail } from './accounts';
 import { ApiError } from './http';
 import { enqueueMail } from './mail-queue';
 import { esc, renderMail } from './mail-templates';
+import { addNotice } from './notices';
+import { pushMention } from './push';
 import { publish } from './realtime';
 import { logSecurity } from './security';
 import { publicUrl } from './system';
@@ -54,6 +56,9 @@ async function notify(projectId: string, actor: Profile, mentions: string[]) {
   if (!ids.length) return;
   const people = await db.select({ id: profiles.id, name: profiles.name, emailEnc: profiles.emailEnc, emailNotify: profiles.emailNotify }).from(members)
     .innerJoin(profiles, eq(profiles.id, members.profileId)).where(and(eq(members.projectId, projectId), inArray(profiles.id, ids)));
+  // Push уходит без содержимого. Кто и где упомянул, человек видит уже в программе.
+  void pushMention(people.map((p) => p.id)).catch((e: unknown) => console.error('Push failed:', e instanceof Error ? e.message : e));
+  await Promise.all(people.map((p) => addNotice(p.id, 'mention', 'Вас упомянули в комментарии', `${actor.name} упоминает вас. Откройте карту, чтобы прочитать.`, projectId)));
   const online = new Set((await db.select({ id: devices.profileId }).from(devices).where(and(inArray(devices.profileId, ids), gt(devices.lastSeenAt, new Date(Date.now() - 120_000))))).map((r) => r.id));
   const url = await publicUrl().catch(() => null);
   for (const p of people) {

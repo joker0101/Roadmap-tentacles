@@ -36,6 +36,8 @@ import {
   CalendarDays,
   ChartGantt,
   History,
+  Crosshair,
+  Settings2,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -96,6 +98,7 @@ import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
 import { CalendarView } from './components/CalendarView';
+import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { GanttView } from './components/GanttView';
 import { buildTemplate } from './data/mapTemplates';
 import { HistoryWindow } from '@/collab/client/HistoryWindow';
@@ -113,7 +116,7 @@ import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as Shar
 import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
 import { newId } from '@/collab/protocol';
 import { acquireNodeLock, getForeignLock, getForeignLockInSubtree, lockBlockedMessage, releaseNodeLock, type LockSnapshot } from '@/collab/client/locks';
-import { diffDocuments, equal } from '@/collab/merge';
+import { diffDocuments, equal, rebase } from '@/collab/merge';
 import { store as deviceStore } from '@/collab/client/store';
 import { confirmAction } from '@/collab/client/Confirm';
 import { hasUnsentEdits, markDeletedForSync, rememberBase, syncAccountMaps, wasDeletedHere, wasOnServer } from '@/collab/client/account-sync';
@@ -294,6 +297,8 @@ export function App() {
   const [deadlinesOpen, setDeadlinesOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [ganttOpen, setGanttOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
   /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
@@ -382,12 +387,13 @@ export function App() {
   // snapshots from the collaboration bridge without treating them as local undo.
   useEffect(() => {
     const onRemoteMap = (event: Event) => {
-      const doc = (event as CustomEvent<MindMapDoc>).detail;
-      if (!doc?.id) return;
+      const { doc: incoming, baseline } = (event as CustomEvent<{ doc: MindMapDoc; baseline: MindMapDoc | null }>).detail;
+      if (!incoming?.id) return;
       // Apply the incoming document in place — never hijack the screen the user is on
       // (opening a shared project is handled by handleOpenSharedProject / enter-editor).
       setStore((s) => {
-        const idx = s.workspace.maps.findIndex((m) => m.id === doc.id);
+        const idx = s.workspace.maps.findIndex((m) => m.id === incoming.id);
+        const doc = idx >= 0 && baseline ? rebase(incoming, baseline, s.workspace.maps[idx]) : incoming;
         if (idx >= 0 && equal(s.workspace.maps[idx], doc)) return s;
         const maps = idx >= 0 ? s.workspace.maps.map((m, i) => (i === idx ? doc : m)) : [...s.workspace.maps, doc];
         return { ...s, workspace: { ...s.workspace, maps, updatedAt: doc.updatedAt } };
@@ -457,10 +463,10 @@ export function App() {
       const outcome = await syncAccountMaps(workspaceRef.current, liveProjectRef.current, force);
       if (outcome.put.length || outcome.remove.length) {
         // Результат накладывается на текущее состояние и сразу сохраняется: F5 не может его потерять.
-        const next = applySync(workspaceRef.current, outcome);
+        const next = applySync(workspaceRef.current, outcome, rebase);
         saveWorkspace(next);
         workspaceRef.current = next;
-        setStore((s) => ({ ...s, workspace: applySync(s.workspace, outcome) }));
+        setStore((s) => ({ ...s, workspace: applySync(s.workspace, outcome, rebase) }));
       }
       if (outcome.blocked && outcome.blocked !== blockedNoteRef.current) showToast(outcome.blocked, 'info');
       blockedNoteRef.current = outcome.blocked ?? '';
@@ -1646,15 +1652,17 @@ export function App() {
           target.isContentEditable);
 
       const mod = e.ctrlKey || e.metaKey;
-      const undoKey = e.code === 'KeyZ' || e.key.toLowerCase() === 'z';
-      const redoKey = e.code === 'KeyY' || e.key.toLowerCase() === 'y';
+      // Клавиша определяется по месту, поэтому сочетания работают и в русской раскладке.
+      const pressed = (letter: string) => e.code === `Key${letter}` || (!e.code && e.key.toLowerCase() === letter.toLowerCase());
+      const undoKey = pressed('Z'), redoKey = pressed('Y');
+      const dialogOpen = Boolean(document.querySelector('[aria-modal="true"]'));
 
-      if (mod && e.key.toLowerCase() === 's') {
+      if (mod && pressed('S')) {
         e.preventDefault();
         handleSave();
         return;
       }
-      if (mod && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'f')) {
+      if (mod && pressed('F') && !dialogOpen) {
         e.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -1694,19 +1702,19 @@ export function App() {
 
       // Undo/Redo work everywhere except inside text fields, where the browser
       // keeps its own native text history.
-      if (!inInput && !dragging && mod && undoKey && !e.shiftKey) {
+      if (!inInput && !dragging && !dialogOpen && mod && undoKey && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
         return;
       }
-      if (!inInput && !dragging && mod && (redoKey || (e.shiftKey && undoKey))) {
+      if (!inInput && !dragging && !dialogOpen && mod && (redoKey || (e.shiftKey && undoKey))) {
         e.preventDefault();
         handleRedo();
         return;
       }
 
-      if (inInput || target instanceof HTMLInputElement || target instanceof HTMLSelectElement || editingId || dragging) return;
-      if (mod && e.key.toLowerCase() === 'd' && selectedId && selectedId !== activeMap.rootId) {
+      if (inInput || target instanceof HTMLInputElement || target instanceof HTMLSelectElement || editingId || dragging || dialogOpen) return;
+      if (mod && pressed('D') && selectedId && selectedId !== activeMap.rootId) {
         e.preventDefault();
         handleDuplicateNode(selectedId);
         return;
@@ -1715,6 +1723,12 @@ export function App() {
         e.preventDefault();
         fitToScreen();
         return;
+      }
+
+      if (e.key === '?') { setHelpOpen(true); return; }
+      if (!mod && !e.altKey && !e.shiftKey && !e.repeat) {
+        if (pressed('N')) { e.preventDefault(); handleAddChild(selectedId ?? activeMap.rootId); return; }
+        if (pressed('F')) { e.preventDefault(); fitToScreen(); return; }
       }
 
       if (!selectedId) {
@@ -1757,8 +1771,6 @@ export function App() {
       ) {
         e.preventDefault();
         navigateByArrow(e.key);
-      } else if (e.key === '?') {
-        setHelpOpen(true);
       }
     };
 
@@ -1804,6 +1816,22 @@ export function App() {
 
   const rootCollapsed = Boolean(activeMap.nodes[activeMap.rootId].collapsed);
 
+  // Ctrl+K работает на стартовом экране и в карте. Поверх другого окна палитра не открывается.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !(e.code === 'KeyK' || (!e.code && e.key.toLowerCase() === 'k'))) return;
+      e.preventDefault();
+      if (!document.querySelector('[aria-modal="true"], [role="alertdialog"]')) setPaletteOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const openAnyMap = useCallback((mapId: string) => {
+    if (sharedProjects.some((p) => p.id === mapId)) void handleOpenSharedProject(mapId);
+    else { switchMap(mapId); setStartScreenOpen(false); }
+  }, [sharedProjects, handleOpenSharedProject, switchMap]);
+  useEffect(() => { const open = (e: Event) => { void handleOpenSharedProject((e as CustomEvent<{ id: string }>).detail.id); }; window.addEventListener('tentacles:open-map', open); return () => window.removeEventListener('tentacles:open-map', open); }, [handleOpenSharedProject]);
+
   useEffect(() => { const open = () => setHistoryOpen(true); window.addEventListener('tentacles:open-history', open); return () => window.removeEventListener('tentacles:open-history', open); }, []);
 
   // Переход из календаря или диаграммы: показать узел, когда его карта открыта.
@@ -1843,8 +1871,39 @@ export function App() {
 
   const hoursTotal = Object.values(activeMap.nodes).reduce((sum, n) => sum + (n.hours ?? 0), 0);
 
+  const paletteItems = (): PaletteItem[] => {
+    const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
+    const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
+    if (startScreenOpen) {
+      command('new-map', 'Новая карта', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'blank' })), undefined, 'создать');
+      command('template', 'Новая карта из шаблона', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'template' })), undefined, 'создать');
+    } else {
+      command('node', 'Новый узел', Plus, () => handleAddChild(selectedId ?? activeMap.rootId), 'N', 'добавить ветку');
+      command('fit', 'Вписать карту в экран', Maximize2, () => fitToScreen(), 'F', 'масштаб');
+      if (historyPast.length) command('undo', 'Отменить', Undo2, handleUndo, 'Ctrl+Z');
+      if (historyFuture.length) command('redo', 'Вернуть', Redo2, handleRedo, 'Ctrl+Y', 'повторить');
+      command('find', 'Найти и подсветить на карте', Search, () => { setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 60); }, 'Ctrl+F', 'поиск');
+      command('calendar', 'Календарь', CalendarDays, () => setCalendarOpen(true));
+      command('deadlines', 'Сроки', CalendarClock, () => setDeadlinesOpen(true), undefined, 'дедлайны');
+      command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
+      if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
+      for (const [id, label] of [['png', 'PNG'], ['svg', 'SVG'], ['pdf', 'PDF'], ['md', 'Markdown'], ['json', 'JSON']] as Array<[ExportFormat, string]>) command(`export-${id}`, `Экспорт в ${label}`, FileDown, () => { void handleExport(id); }, undefined, 'скачать сохранить');
+      command('home', 'Начальный экран', FolderOpen, () => setStartScreenOpen(true), undefined, 'все карты');
+      command('help', 'Горячие клавиши и подсказки', HelpCircle, () => setHelpOpen(true), '?', 'помощь');
+    }
+    command('account', 'Личный кабинет', Settings2, () => window.dispatchEvent(new CustomEvent('tentacles:open-account', { detail: { tab: 'profile' } })), undefined, 'аккаунт вход');
+    const titles = new Map([...sharedProjects.map((p): [string, string] => [p.id, p.title]), ...workspace.maps.map((m): [string, string] => [m.id, m.title])]);
+    for (const [id, title] of titles) if (startScreenOpen || id !== activeMap.id) out.push({ id: `map-${id}`, group: 'Карты', title, icon: icon(FolderOpen), run: () => openAnyMap(id) });
+    const maps = startScreenOpen ? workspace.maps : [activeMap, ...workspace.maps.filter((m) => m.id !== activeMap.id)];
+    for (const m of maps) for (const n of Object.values(m.nodes)) if (n.id !== m.rootId) out.push({ id: `node-${m.id}-${n.id}`, group: 'Узлы', title: n.text.replace(/\s+/g, ' ') || 'Без названия', hint: m.title, words: [n.note, ...(n.tasks ?? []).map((t) => t.text)].filter(Boolean).join(' '), icon: icon(Crosshair), run: () => { setGoTo({ mapId: m.id, nodeId: n.id }); if (startScreenOpen || m.id !== activeMap.id) openAnyMap(m.id); } });
+    return out;
+  };
+  const palette = paletteOpen && <CommandPalette items={paletteItems()} onClose={closePalette} />;
+
   if (startScreenOpen) {
     return (
+      <>
+      {palette}
       <StartScreen
         theme={theme}
         localMaps={workspace.maps}
@@ -1868,11 +1927,7 @@ export function App() {
         onImportJson={() => {
           void handleOpen();
         }}
-        onOpenNode={(mapId, nodeId) => {
-          setGoTo({ mapId, nodeId });
-          if (sharedProjects.some((p) => p.id === mapId)) void handleOpenSharedProject(mapId);
-          else { switchMap(mapId); setStartScreenOpen(false); }
-        }}
+        onOpenNode={(mapId, nodeId) => { setGoTo({ mapId, nodeId }); openAnyMap(mapId); }}
         onRefreshDirectory={async () => { await refreshDirectory(); }}
         signedIn={signedIn || !directoryLoaded}
         onSaveFile={() => { void handleSaveAs(); }}
@@ -1881,6 +1936,7 @@ export function App() {
           window.history.replaceState(null, '', window.location.pathname);
         }}
       />
+      </>
     );
   }
 
@@ -2390,7 +2446,7 @@ export function App() {
             setSearchOpen((o) => !o);
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
-          title="Поиск (Ctrl+K)"
+          title="Поиск на карте (Ctrl+F)"
           className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
@@ -2599,6 +2655,7 @@ export function App() {
         onClose={() => { setDeadlinesOpen(false); if (quickFilter === 'overdue' || quickFilter === 'soon') setQuickFilter('all'); }} />}
 
       {calendarOpen && <CalendarView maps={[activeMap]} onClose={() => setCalendarOpen(false)} onOpen={(mapId, nodeId) => { setCalendarOpen(false); setGoTo({ mapId, nodeId }); }} />}
+      {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist title={activeMap.nodes[aiNodeId].text} onClose={() => setAiNodeId(null)} />}

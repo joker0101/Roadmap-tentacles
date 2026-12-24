@@ -43,6 +43,15 @@ export const devices = pgTable('board_devices', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 }, (t) => [index().on(t.profileId), uniqueIndex('board_devices_profile_client_uq').on(t.profileId, t.clientId)]);
 
+/** Подписки на push. Адрес подписки зашифрован секретом сервера. Выход из аккаунта удаляет строку вместе с устройством. */
+export const pushSubscriptions = pgTable('board_push_subscriptions', {
+  endpointHash: varchar('endpoint_hash', { length: 64 }).primaryKey(),
+  profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  deviceId: uuid('device_id').notNull().references(() => devices.id, { onDelete: 'cascade' }),
+  endpoint: text().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index().on(t.profileId), index().on(t.deviceId)]);
+
 /** Браузеры, с которых уже входили: повторный вход после выхода не считается новым устройством. */
 export const knownDevices = pgTable('board_known_devices', {
   profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),

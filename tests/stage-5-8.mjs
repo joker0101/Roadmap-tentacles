@@ -9,7 +9,7 @@ import { mapBadge } from '../src/collab/map-status.ts';
 import { byDeadline, dueState, dueText, isFinished } from '../src/collab/deadlines.ts';
 import { mentionedIds } from '../src/collab/mentions.ts';
 import * as e from '../src/collab/crypto/envelope.ts';
-import { applyChanges, diffDocuments } from '../src/collab/merge.ts';
+import { applyChanges, diffDocuments, rebase } from '../src/collab/merge.ts';
 import { loadModel, normalizeModel, countTriangles, disposeModel } from '../src/collab/client/three/load-model.ts';
 import * as samples from './model-samples.mjs';
 
@@ -128,4 +128,22 @@ test('nginx: политика безопасности разрешает WebAss
   const csp = readFileSync(new URL('../deploy/nginx.conf', import.meta.url), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1];
   assert.match(csp, /script-src [^;]*'wasm-unsafe-eval'/);
   assert.match(csp, /connect-src [^;]*blob:/);
+});
+
+const doc58 = (nodes, updatedAt = '1') => ({ id: 'm', title: 'Карта', centers: [], layout: 'classic', links: [], updatedAt, nodes });
+const tasks58 = (...done) => done.map((d, i) => ({ id: `t${i}`, text: `${i}`, done: d }));
+test('rebase: правки, сделанные во время загрузки, ложатся на новую версию, чужие не откатываются', () => {
+  const before = doc58({ a: { id: 'a', tasks: tasks58(false, false) }, b: { id: 'b', text: 'старое' } });
+  const server = doc58({ a: { id: 'a', tasks: tasks58(true, false) }, b: { id: 'b', text: 'друг исправил' } }, '2');
+  const mine = doc58({ a: { id: 'a', tasks: tasks58(false, true) }, b: { id: 'b', text: 'старое' }, c: { id: 'c' } });
+  const next = rebase(server, before, mine);
+  assert.deepEqual(next.nodes.a.tasks.map((t) => t.done), [true, true]);
+  assert.equal(next.nodes.b.text, 'друг исправил'); assert.ok(next.nodes.c); assert.equal(next.updatedAt, '2');
+  const now = { maps: [mine], activeMapId: 'm' };
+  assert.deepEqual(applySync(now, { put: [{ baseline: before, doc: server }], remove: [] }, rebase).maps[0], next);
+});
+test('rebase: в споре за одно поле и при удалении остаётся то, что сделал пользователь', () => {
+  const before = doc58({ a: { id: 'a', text: '1' }, b: { id: 'b', text: '1' } });
+  const next = rebase(doc58({ a: { id: 'a', text: 'друг' }, b: { id: 'b', text: 'друг' } }), before, doc58({ a: { id: 'a', text: 'я' } }));
+  assert.equal(next.nodes.a.text, 'я'); assert.equal(next.nodes.b, undefined);
 });

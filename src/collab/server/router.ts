@@ -15,6 +15,7 @@ import { cancelByLink, cancelMine, closeExpiredViews, closeView, codeFinish, cod
 import { createLoginRequest, decideLoginRequest, finishSessionReset, pollLoginRequest, viewLoginRequest } from './login-requests';
 import { encryptionState, startEncryption } from './encrypt-server';
 import { listNotices, readNotice } from './notices';
+import { pushState, subscribePush, unsubscribePush } from './push';
 import { encryptedAt } from './settings';
 import { CHECK_ITEMS } from '../crypto/recovery-desk';
 import { addComment, commentCounts, deleteComment, listComments } from './comments';
@@ -49,6 +50,13 @@ async function dispatch(req: Request, { params }: Context) {
   }
   if (route === 'system' && path.length === 1 && method === 'GET') {
     return reply(await systemSnapshot());
+  }
+  if (route === 'push') {
+    const session = await getSession(req);
+    if (!session) throw new ApiError(401, 'Войдите в аккаунт.');
+    if (method === 'GET') return reply(await pushState(session.device.id));
+    if (method === 'POST') return reply(await subscribePush(session.profile.id, session.device.id, input(z.object({ endpoint: z.string().min(10).max(2000) }), await readJson(req)).endpoint));
+    if (method === 'DELETE') return reply(await unsubscribePush(session.profile.id, session.device.id));
   }
   if (route === 'calendar' && method === 'GET') return reply(await calendar((await requireProfile(req)).id));
   if (route === 'directory' && path.length === 1 && method === 'GET') {
