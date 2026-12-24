@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.docker.example
+/data/
+*.tsbuildinfo
+coverage/
+*.log
+ACCESS.txt
+backup/
+tentacles-8.05.zip
+tentacles-8.02.zip

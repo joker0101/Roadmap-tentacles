@@ -1,0 +1,1 @@
+ALTER TABLE "board_profiles" ADD COLUMN "email_notify" boolean DEFAULT true NOT NULL;

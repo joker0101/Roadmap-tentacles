@@ -1,0 +1,150 @@
+import { MindMapDoc, NodeSide } from '../types/mindmap';
+import { LayoutNode, MindLayoutResult, computeWorkspaceLayout, computeWorkspaceStats, getLayoutBounds, getNodeOffset, withNodeOffset } from './mindLayout';
+import { isDescendant, moveNode } from './mindOps';
+import { getLayoutMode } from './mapAppearance';
+import { resolveCollisions } from './collisionLayout';
+
+export interface LiveDrag {
+  id: string;
+  dx: number;
+  dy: number;
+  targetId: string | null;
+  motion?: { x: number; y: number };
+}
+
+function distanceToNode(x: number, y: number, n: LayoutNode) {
+  return Math.hypot(Math.max(n.x - x, 0, x - n.x - n.width), Math.max(n.y - y, 0, y - n.y - n.height));
+}
+
+/** Distances are measured in screen pixels, so snapping feels identical at any zoom. */
+export function findMagnetTarget(
+  map: MindMapDoc,
+  layout: MindLayoutResult,
+  dragId: string,
+  pointer: { x: number; y: number },
+  zoom: number,
+  previous: string | null
+): string | null {
+  let best: string | null = null;
+  let bestScore = Infinity;
+  for (const n of layout.list) {
+    if (isDescendant(map.nodes, dragId, n.id)) continue;
+    const distance = distanceToNode(pointer.x, pointer.y, n) * zoom;
+    if (distance > 30) continue;
+    const centerDistance = Math.hypot(pointer.x - n.x - n.width / 2, pointer.y - n.y - n.height / 2) * zoom;
+    const score = distance + centerDistance * .035;
+    if (score < bestScore) {
+      best = n.id;
+      bestScore = score;
+    }
+  }
+  // A wider release radius prevents noisy attach/detach flickering at the edge.
+  const prev = previous ? layout.nodes[previous] : null;
+  if (prev && !isDescendant(map.nodes, dragId, prev.id)) {
+    const previousDistance = distanceToNode(pointer.x, pointer.y, prev) * zoom;
+    if (previousDistance < 52 && (best === null || previousDistance < bestScore + 12)) return prev.id;
+  }
+  return best;
+}
+
+/** Translate the actual subtree and reconnect its incoming ribbon during dragging. */
+export function previewDragLayout(map: MindMapDoc, layout: MindLayoutResult, drag: LiveDrag | null): MindLayoutResult {
+  if (!drag) return layout;
+  const dragged = new Set(layout.list.filter((n) => isDescendant(map.nodes, drag.id, n.id)).map((n) => n.id));
+  const nodes = { ...layout.nodes };
+  for (const id of dragged) {
+    const n = layout.nodes[id];
+    nodes[id] = { ...n, x: n.x + drag.dx, y: n.y + drag.dy, lineY: n.lineY + drag.dy, inX: n.inX + drag.dx, outX: n.outX + drag.dx };
+  }
+  const list = layout.list.map((n) => nodes[n.id]);
+  const edges = layout.edges.map((e) => {
+    if (e.childId === drag.id) {
+      const parent = nodes[drag.targetId ?? e.parentId];
+      const child = nodes[e.childId];
+      if (!parent) return e;
+      const goesLeft = child.x + child.width / 2 < parent.x + parent.width / 2;
+      const isRoot = parent.depth === 0;
+      if (e.route === 'elbow' || e.route === 'rib' || e.route === 'bus') {
+        const up = child.y + child.height / 2 < parent.y + parent.height / 2;
+        const spine = parent.id === e.parentId && e.onSpine;
+        return {
+          ...e, parentId: parent.id, route: spine ? 'rib' as const : parent.id === e.parentId && e.route === 'bus' ? 'bus' as const : 'elbow' as const, onSpine: spine,
+          x0: spine ? e.x0 : isRoot ? parent.x + parent.width * (goesLeft ? .34 : .66) : parent.inX + (parent.side === 'left' ? -7 : 7),
+          y0: spine ? e.y0 : parent.y + (up ? 1 : parent.height - 1),
+          x1: goesLeft ? child.x + child.width - 1.6 : child.x + 1.6,
+          y1: child.y + (child.height + child.thumbHeight) / 2,
+        };
+      }
+      return {
+        ...e,
+        parentId: parent.id,
+        x0: isRoot ? parent.x + (goesLeft ? 7 : parent.width - 7) : goesLeft ? parent.x : parent.x + parent.width,
+        y0: parent.lineY,
+        x1: goesLeft ? child.x + child.width : child.x,
+        y1: child.lineY,
+        r0: isRoot ? 5.8 : parent.underlineWidth / 2,
+      };
+    }
+    return {
+      ...e,
+      x0: e.x0 + (dragged.has(e.parentId) ? drag.dx : 0),
+      y0: e.y0 + (dragged.has(e.parentId) ? drag.dy : 0),
+      x1: e.x1 + (dragged.has(e.childId) ? drag.dx : 0),
+      y1: e.y1 + (dragged.has(e.childId) ? drag.dy : 0),
+    };
+  });
+  return { nodes, list, edges, bounds: getLayoutBounds(list) };
+}
+
+/** Commit a drag once, retaining the pointer position instead of snapping back to auto layout. */
+export function placeDraggedNode(
+  map: MindMapDoc,
+  id: string,
+  position: { x: number; y: number },
+  targetId: string | null,
+  side?: NodeSide,
+  motion?: { x: number; y: number }
+): MindMapDoc {
+  if (!map.nodes[id]) return map;
+  const isCenter = map.nodes[id].parentId === null;
+  const mode = getLayoutMode(map);
+  let next = map;
+  if (!isCenter && targetId && targetId !== map.nodes[id].parentId) {
+    if (isDescendant(map.nodes, id, targetId)) return map;
+    next = moveNode(map, id, targetId, targetId === map.rootId ? side === 'left' ? 'root-left' : 'root-right' : 'inside');
+  } else if (!isCenter && map.nodes[id].parentId === map.rootId && side && side !== map.nodes[id].side) {
+    next = { ...map, nodes: { ...map.nodes, [id]: { ...map.nodes[id], side } } };
+  }
+  const cleared = { ...next, nodes: { ...next.nodes, [id]: withNodeOffset(next.nodes[id], mode) } };
+  const stats = computeWorkspaceStats(cleared);
+  const auto = computeWorkspaceLayout(cleared, stats, undefined, cleared.appearance).nodes[id];
+  if (!auto) return map;
+  const offset = isCenter
+    ? { x: position.x + auto.width / 2, y: position.y + auto.height / 2 }
+    : { x: position.x - auto.x, y: position.y - auto.y };
+  const placed = {
+    ...cleared,
+    nodes: { ...cleared.nodes, [id]: withNodeOffset(cleared.nodes[id], mode, offset) },
+    updatedAt: new Date().toISOString(),
+  };
+  if (!motion) return placed;
+  const final = computeWorkspaceLayout(placed, stats);
+  const displaced = resolveCollisions(final, placed, id, motion);
+  if (final === displaced) return placed;
+
+  // Store the displacement relative to each parent so a push survives release
+  // and remains part of the same undoable action as the drag.
+  const shifts = Object.fromEntries(displaced.list.map((n) => [n.id, { x: n.x - final.nodes[n.id].x, y: n.y - final.nodes[n.id].y }]));
+  const nodes = { ...placed.nodes };
+  for (const n of displaced.list) {
+    const node = nodes[n.id];
+    const parent = node.parentId ? shifts[node.parentId] : undefined;
+    const dx = shifts[n.id].x - (parent?.x ?? 0), dy = shifts[n.id].y - (parent?.y ?? 0);
+    if (Math.abs(dx) < .01 && Math.abs(dy) < .01) continue;
+    const prev = node.parentId === null && !node.offset
+      ? { x: final.nodes[n.id].x + n.width / 2, y: final.nodes[n.id].y + n.height / 2 }
+      : getNodeOffset(node, mode);
+    nodes[n.id] = withNodeOffset(node, mode, { x: prev.x + dx, y: prev.y + dy });
+  }
+  return { ...placed, nodes };
+}

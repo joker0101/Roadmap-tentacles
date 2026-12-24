@@ -1,0 +1,55 @@
+import { useState, type FormEvent } from 'react';
+import { CalendarClock, CheckSquare, Plus, Trash2 } from 'lucide-react';
+import type { Member } from '@/collab/protocol';
+import { dueState, dueText, ownTasks } from '@/collab/deadlines';
+import { ALL_STATUS_ORDER, type MindNode, NODE_STATUS_META, type NodeStatus, type ThemeDef, uid } from '../types/mindmap';
+
+export const DUE_COLOR = { overdue: '#fb7185', soon: '#fbbf24', later: '#7dd3fc', done: '#34d399' } as const;
+
+export function NodeTasks({ node, theme, accentColor, members, onUpdate }: { node: MindNode; theme: ThemeDef; accentColor: string; members: Member[]; onUpdate: (patch: Partial<MindNode>) => void }) {
+  const [draft, setDraft] = useState('');
+  const tasks = node.tasks ?? [];
+  const { done, total } = ownTasks(node);
+  const state = dueState(node);
+  const set = (next: typeof tasks) => onUpdate({ tasks: next.length ? next : undefined });
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || tasks.length >= 200) return;
+    set([...tasks, { id: uid('task'), text: text.slice(0, 500), done: false }]);
+    setDraft('');
+  };
+  const box = { borderColor: theme.border, backgroundColor: theme.isDark ? '#101b2c' : '#ffffff', color: theme.text, colorScheme: theme.isDark ? 'dark' : 'light' } as const;
+  const control = 'w-full min-w-0 rounded-lg border px-2 py-1.5 text-[11px] focus:outline-none';
+  return <div className="space-y-2 border-t pt-2.5" style={{ borderColor: theme.border }} data-testid="node-tasks">
+    <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: theme.text }}>
+      <CheckSquare className="h-3.5 w-3.5" style={{ color: accentColor }} />Задачи
+      {total > 0 && <span data-testid="node-progress" className="font-mono text-[10px] font-normal" style={{ color: theme.textMuted }}>{done}/{total}</span>}
+      {state && node.dueAt && <span data-testid="due-badge" className="ml-auto flex items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-semibold" style={{ background: `${DUE_COLOR[state]}22`, color: DUE_COLOR[state] }}><CalendarClock size={11} />{state === 'overdue' ? 'просрочено · ' : ''}{dueText(node.dueAt)}</span>}
+    </div>
+    {total > 0 && <div className="h-1 overflow-hidden rounded-full" style={{ background: theme.border }}><div className="h-full rounded-full transition-[width]" style={{ width: `${done / total * 100}%`, background: '#34c99b' }} /></div>}
+    <div className="grid grid-cols-2 gap-2">
+      <label className="text-[10px]" style={{ color: theme.textMuted }}>Статус
+        <select aria-label="Статус узла" value={node.status} onChange={(e) => onUpdate({ status: e.target.value as NodeStatus })} className={control} style={box}>{ALL_STATUS_ORDER.map((s) => <option key={s} value={s}>{NODE_STATUS_META[s].label}</option>)}</select></label>
+      <label className="text-[10px]" style={{ color: theme.textMuted }}>Срок
+        <input aria-label="Срок узла" type="date" value={node.dueAt ?? ''} onChange={(e) => onUpdate({ dueAt: e.target.value || undefined })} className={control} style={box} /></label>
+    </div>
+    {members.length > 1 && <label className="block text-[10px]" style={{ color: theme.textMuted }}>Исполнитель
+      <select aria-label="Исполнитель" value={node.assigneeId ?? ''} onChange={(e) => onUpdate({ assigneeId: e.target.value || undefined })} className={control} style={box}>
+        <option value="">Не назначен</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        {node.assigneeId && !members.some((m) => m.id === node.assigneeId) && <option value={node.assigneeId}>Бывший участник</option>}
+      </select></label>}
+    {tasks.length > 0 && <ul className="thin-scroll max-h-52 space-y-1 overflow-y-auto">
+      {tasks.map((t) => <li key={t.id} className="flex items-start gap-1.5 text-[11.5px]" data-testid="task-item">
+        <input type="checkbox" aria-label={`Готово: ${t.text}`} checked={t.done} onChange={() => set(tasks.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))} className="mt-1 shrink-0" style={{ accentColor: '#34c99b' }} />
+        <textarea rows={1} aria-label="Текст задачи" maxLength={500} value={t.text} onChange={(e) => set(tasks.map((x) => (x.id === t.id ? { ...x, text: e.target.value.replace(/\n/g, ' ') } : x)))}
+          className={`field-sizing-content min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 focus:outline-none ${t.done ? 'line-through opacity-60' : ''}`} style={{ color: theme.text }} />
+        <button type="button" aria-label={`Удалить задачу: ${t.text}`} onClick={() => set(tasks.filter((x) => x.id !== t.id))} className="rounded p-1 text-rose-400 opacity-70 hover:bg-rose-500/15 hover:opacity-100"><Trash2 size={12} /></button>
+      </li>)}
+    </ul>}
+    <form onSubmit={add} className="flex gap-1.5">
+      <input value={draft} maxLength={500} onChange={(e) => setDraft(e.target.value)} placeholder="Новая задача" aria-label="Новая задача" className={control} style={box} />
+      <button aria-label="Добавить задачу" className="rounded-lg border px-2" style={{ borderColor: theme.border, color: accentColor }}><Plus size={13} /></button>
+    </form>
+  </div>;
+}

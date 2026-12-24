@@ -1,0 +1,20 @@
+// 3. Ключ владельца: сервер знает только публичную часть, сменить его может только владелец, журнал пишется.
+import { readFileSync } from 'node:fs';
+import { assert, audit, browser, core, done, owner, recoveryKey, rows, user } from './lib-805.mjs';
+const o = await owner(), key = await recoveryKey(o);
+assert.equal(key.phrase.split(' ').length, 24);
+assert.equal(Buffer.compare(await core.recoverPrivateKeyFromPhrase(key.phrase, await core.toB64(key.publicKey)), Buffer.from(key.privateKey)), 0);
+assert.equal((await o.go('keys/encrypt-server')).key.saved, false);
+await o.post('keys/recovery-saved'); assert.equal((await o.go('keys/encrypt-server')).key.saved, true);
+const dump = JSON.stringify(await rows('select * from board_server_settings')) + JSON.stringify(await audit(o.id));
+assert(!dump.includes(await core.toB64(key.privateKey)) && !dump.includes(key.phrase), 'приватного ключа на сервере нет');
+const u = await user(o, 'plainuser');
+for (const [p, b] of [['keys/recovery', { publicKey: await core.toB64(key.publicKey) }], ['keys/encrypt-server', {}], ['keys/recovery-saved', {}]]) await u.go(p, b, 403);
+await u.go('keys/tickets', undefined, 403); await browser().go('keys/tickets', undefined, 401);
+const types = (await audit(o.id)).map((a) => a.type);
+assert(types.includes('recovery_key_created') && types.includes('recovery_key_saved'));
+const ui = readFileSync(new URL('../src/collab/client/ServerEncryption.tsx', import.meta.url), 'utf8');
+for (const t of ['Сделайте ДВЕ копии ключа на разных носителях и храните в РАЗНЫХ местах. Одна копия — единственная точка отказа: при её потере восстановление пользователей станет невозможным.', 'Я сохранил ключ в двух экземплярах в разных местах', 'Скопировать в буфер', 'Готов!', 'Сервер зашифрован!', 'Шифрование сервера не активировано', 'copied && saved']) assert(ui.includes(t), t);
+const ps = readFileSync(new URL('../deploy/start.ps1', import.meta.url));
+assert.deepEqual([...ps.subarray(0, 3)], [0xef, 0xbb, 0xbf]); assert(ps.toString().includes('Шифрование сервера не активировано'));
+await done('ключ владельца только у владельца, чужим закрыто, тексты окна на месте.');
