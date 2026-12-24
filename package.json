@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@iconify-icons/mdi": "^1.2.48",
     "@scure/bip39": "^2.5.0",
     "@types/libsodium-wrappers-sumo": "^0.7.8",
     "@types/nodemailer": "^8.0.2",
