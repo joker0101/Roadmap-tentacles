@@ -135,7 +135,7 @@ export async function exportDocument(doc: MindMapDoc, format: 'json' | 'png' | '
 }
 
 export async function copyText(text: string) {
-  if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return; }
+  if (navigator.clipboard && window.isSecureContext) { try { await navigator.clipboard.writeText(text); return; } catch { /* запрещено браузером: пробуем старый способ */ } }
   const el = document.createElement('textarea');
   el.value = text;
   el.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none';

@@ -1,5 +1,8 @@
 import { appendFile, mkdir, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { desc, eq } from 'drizzle-orm';
+import { db } from '@/db';
+import { auditLog, profiles } from '@/db/schema';
 
 /* ---------------- защита от подбора паролей ----------------
  * После 5 неудачных попыток подряд для ключа (логин, код владельца, секретное слово)
@@ -76,6 +79,9 @@ export interface SecurityEvent {
   ip?: string | null;
   device?: string | null;
   detail?: string | null;
+  /** Кто сделал: сам пользователь, владелец сервера или сервер. */
+  actor?: 'user' | 'owner' | 'server';
+  ticketId?: string | null;
 }
 
 const LOG_DIR = process.env.SECURITY_LOG_DIR?.trim() || join(process.cwd(), 'data', 'logs');
@@ -115,6 +121,19 @@ export async function logSecurity(event: Omit<SecurityEvent, 'at'>) {
   } catch (error) {
     console.warn('Security log write failed:', error instanceof Error ? error.message : error);
   }
+  // Второй экземпляр — неудаляемая таблица. Посторонние попытки входа в неё не пишем: ими журнал можно засорить.
+  if (event.profileId && !['access_denied', 'login_fail', 'login_blocked'].includes(event.type)) {
+    await db.insert(auditLog).values({
+      profileId: event.profileId, actor: event.actor ?? 'user', type: event.type.slice(0, 40), detail: event.detail ?? '',
+      ip: event.ip ?? null, device: event.device?.slice(0, 120) ?? null, ticketId: event.ticketId ?? null,
+    }).catch((error: unknown) => console.error('Audit log write failed:', error instanceof Error ? error.message : error));
+  }
+}
+/** Неудаляемый журнал: владелец видит всё, остальные — только своё. */
+export async function readAudit(profileId: string, all: boolean) {
+  const rows = await db.select({ e: auditLog, login: profiles.login, name: profiles.name }).from(auditLog).innerJoin(profiles, eq(profiles.id, auditLog.profileId))
+    .where(all ? undefined : eq(auditLog.profileId, profileId)).orderBy(desc(auditLog.at)).limit(300);
+  return rows.map(({ e, login, name }) => ({ id: e.id, at: e.at.toISOString(), actor: e.actor, type: e.type, detail: e.detail, ip: e.ip, device: e.device, login: login ?? name }));
 }
 
 /** Последние события (новые сверху). Читаем только хвост файла, чтобы он не рос в память. */

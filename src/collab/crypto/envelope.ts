@@ -22,8 +22,8 @@ export const cryptoReady = () => sodium.ready;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-const b64 = (bytes: Uint8Array) => sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
-const unb64 = (text: string) => sodium.from_base64(text, sodium.base64_variants.ORIGINAL);
+export const b64 = (bytes: Uint8Array) => sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
+export const unb64 = (text: string) => sodium.from_base64(text, sodium.base64_variants.ORIGINAL);
 
 export function isSealed(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith(PREFIX) && /^[A-Za-z0-9+/=]{32}","ciphertext":"[A-Za-z0-9+/=]{24,}"\}$/.test(value.slice(PREFIX.length));

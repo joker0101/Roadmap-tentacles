@@ -32,7 +32,9 @@ import type { NodeAttachment } from '@/legacy/types/mindmap';
 import { formatBytes } from '@/legacy/utils/attachments';
 import { playSound } from '@/legacy/utils/sound';
 import { MAX_FILE_BYTES, type ChatBootstrap, type ChatGroup, type ChatMessage, type Directory, type Profile } from '../protocol';
-import { api, copyText, sendJson } from './api';
+import { api, copyText, downloadData, sendJson } from './api';
+import { addChatMember, chatBootstrap, chatMessages, chatPeople, createGroup, openOne, removeChatMember, sendChat, uploadChatFile, type Person } from './chat-client';
+import { attachmentBytes, useAttachmentUrl } from './files';
 import { GROUP_EMOJIS, QUICK_REACTIONS, TelegramEmojiPicker } from './TelegramEmojiPicker';
 import { AuthPanel } from './AuthPanel';
 import { Avatar } from './Avatar';
@@ -137,6 +139,16 @@ function formatTime(iso: string): string {
   } catch { return ''; }
 }
 
+function ChatImage({ att, className }: { att: NodeAttachment; className: string }) {
+  const url = useAttachmentUrl(att);
+  return url ? <img src={url} alt={att.name} className={className} /> : <span className="block p-3 text-[10px]">Открываем картинку…</span>;
+}
+/** Открытый файл скачивает браузер, зашифрованный сначала расшифровывается на устройстве. */
+const downloadProps = (att: NodeAttachment) => ({
+  href: `${att.dataUrl}?download=1`, download: att.name,
+  onClick: att.fk ? (e: React.MouseEvent) => { e.preventDefault(); void attachmentBytes(att).then((b) => downloadData(new Blob([b]), att.name), () => {}); } : undefined,
+});
+
 export function ChatDrawer({ theme }: { theme: ThemeLike }) {
   const [open, setOpen] = useState(false);
   const [boot, setBoot] = useState<ChatBootstrap | null>(null);
@@ -190,6 +202,8 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
   notifyPrefRef.current = notifyPref;
   const profileRef = useRef<Profile | null>(null);
   profileRef.current = boot?.profile ?? null;
+  const groupsRef = useRef<ChatGroup[]>([]);
+  groupsRef.current = boot?.groups ?? [];
 
   useEffect(() => {
     setNotifyPref(readNotifyPref());
@@ -363,7 +377,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const data = await api<ChatBootstrap>('chat/bootstrap');
+      const data = await chatBootstrap();
       setBoot(data);
       if (data.groups.length > 0) {
         setActiveGroupId((prev) => (prev && data.groups.some((g) => g.id === prev) ? prev : data.groups[0].id));
@@ -377,7 +391,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
 
   const fetchMessages = useCallback(async (groupId: string, scrollBottom = false) => {
     try {
-      const res = await api<{ messages: ChatMessage[] }>(`chat/groups/${groupId}/messages`);
+      const res = { messages: await chatMessages(groupId) };
       setMessages(res.messages);
       const last = res.messages[res.messages.length - 1];
       if (last && openRef.current) writeSeen(groupId, last.createdAt);
@@ -391,9 +405,11 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
   useEffect(() => {
     void loadBootstrap();
     const onAuth = () => { void loadBootstrap(); };
+    const onKeys = () => { void loadBootstrap().then(() => { if (activeGroupRef.current) void fetchMessages(activeGroupRef.current); }); };
     window.addEventListener('tentacles:auth-changed', onAuth);
-    return () => window.removeEventListener('tentacles:auth-changed', onAuth);
-  }, [loadBootstrap]);
+    window.addEventListener('tentacles:keys-unlocked', onKeys);
+    return () => { window.removeEventListener('tentacles:auth-changed', onAuth); window.removeEventListener('tentacles:keys-unlocked', onKeys); };
+  }, [loadBootstrap, fetchMessages]);
 
   // Prompt user gently to enable chat notifications once signed in and chat opened first time
   useEffect(() => {
@@ -428,7 +444,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     let delay = 1500;
 
-    const handleRealtimeEvent = (evt: { kind?: string; groupId?: string; authorId?: string; authorName?: string; groupTitle?: string; preview?: string }) => {
+    const handleRealtimeEvent = (evt: { kind?: string; groupId?: string; authorId?: string; authorName?: string; groupTitle?: string; preview?: string; sealed?: boolean }) => {
       if (evt.kind === 'groups') {
         void loadBootstrap();
         return;
@@ -437,7 +453,9 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
         const isMine = evt.authorId === profileRef.current?.id;
         if (!isMine) {
           if (!openRef.current) setUnreadCount((c) => c + 1);
-          fireIncomingNotification(evt.authorName || 'Участник', evt.groupTitle || 'Чат', evt.preview || '');
+          // Текст зашифрованного сообщения сервер не знает: превью делаем здесь, после расшифровки.
+          if (evt.sealed && evt.groupId) void chatMessages(evt.groupId).then((list) => { const last = list[list.length - 1]; fireIncomingNotification(evt.authorName || 'Участник', groupsRef.current.find((g) => g.id === evt.groupId)?.title ?? 'Чат', last?.text.slice(0, 140) ?? ''); }, () => {});
+          else fireIncomingNotification(evt.authorName || 'Участник', evt.groupTitle || 'Чат', evt.preview || '');
         }
         if (evt.groupId && evt.groupId === activeGroupRef.current) {
           void fetchMessages(evt.groupId, true);
@@ -476,11 +494,12 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
     const poll = setInterval(() => {
       const gid = activeGroupRef.current;
       if (!gid || document.hidden) return;
-      void api<{ messages: ChatMessage[] }>(`chat/groups/${gid}/messages`)
-        .then((res) => {
-          if (!alive) return;
+      void chatMessages(gid)
+        .then((messages) => {
+          const res = { messages };
+          if (!alive || gid !== activeGroupRef.current) return;
           setMessages((prev) => {
-            if (prev.length === res.messages.length && prev[prev.length - 1]?.id === res.messages[res.messages.length - 1]?.id &&
+            if (prev.length === res.messages.length && prev[prev.length - 1]?.id === res.messages[res.messages.length - 1]?.id && prev[prev.length - 1]?.text === res.messages[res.messages.length - 1]?.text &&
                 JSON.stringify(prev[prev.length - 1]?.reactions) === JSON.stringify(res.messages[res.messages.length - 1]?.reactions)) {
               return prev;
             }
@@ -535,11 +554,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
           setError(`Файл «${file.name}» превышает 10 МБ.`);
           continue;
         }
-        const att = await api<NodeAttachment>(`chat/groups/${activeGroupId}/files`, {
-          method: 'POST',
-          headers: { 'X-File-Name': encodeURIComponent(file.name) },
-          body: file,
-        });
+        const att = await uploadChatFile(activeGroupId, file);
         uploaded.push(att);
       }
       if (uploaded.length) {
@@ -628,10 +643,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
     if (!text && pendingFiles.length === 0) return;
     setSending(true); setError('');
     try {
-      const msg = await api<ChatMessage>(
-        `chat/groups/${activeGroupId}/messages`,
-        sendJson('POST', { text, attachmentIds: pendingFiles.map((f) => f.id) })
-      );
+      const msg = await sendChat(activeGroupId, text, pendingFiles, boot?.people ?? []);
       setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       setDraft('');
       setPendingFiles([]);
@@ -650,10 +662,10 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
     if (!activeGroupId) return;
     setReactionPopover(null);
     try {
-      const updated = await api<ChatMessage>(
+      const updated = await openOne(await api<ChatMessage>(
         `chat/groups/${activeGroupId}/messages/${messageId}`,
         sendJson('PATCH', { emoji })
-      );
+      ));
       setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
       playSound('toggle');
     } catch { /* ignore */ }
@@ -664,12 +676,12 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
     if (!groupTitle.trim()) return;
     setLoading(true); setError('');
     try {
-      const created = await api<ChatGroup>('chat/groups', sendJson('POST', {
+      const created = await createGroup({
         title: groupTitle.trim(),
         emoji: groupEmoji,
         isPublic: groupPublic,
         memberIds: groupMembers,
-      }));
+      });
       await loadBootstrap();
       setActiveGroupId(created.id);
       setCreatingGroup(false);
@@ -699,13 +711,25 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
   const handleAddMember = async (profileId: string) => {
     if (!activeGroupId) return;
     try {
-      await api(`chat/groups/${activeGroupId}/members`, sendJson('POST', { memberIds: [profileId] }));
+      await addChatMember(activeGroupId, [profileId]);
       await loadBootstrap();
       setAddingMembersOpen(false);
       playSound('join');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось добавить участника.');
     }
+  };
+
+  // Участники закрытой группы: создатель может убрать любого, остальные — только себя.
+  const [groupPeople, setGroupPeople] = useState<Person[]>([]);
+  useEffect(() => {
+    if (!addingMembersOpen || !activeGroupId) return;
+    void chatPeople(activeGroupId).then((r) => setGroupPeople(r.people), () => setGroupPeople([]));
+  }, [addingMembersOpen, activeGroupId, boot]);
+  const handleRemoveMember = async (person: Person, group: ChatGroup) => {
+    if (!(await confirmAction({ title: 'Убрать из группы?', text: `«${person.name}» больше не увидит новые сообщения.${group.keyVersion ? ' Ключ группы сменится.' : ''}`, confirmText: 'Убрать', danger: true }))) return;
+    try { await removeChatMember(group.id, group.title, person.id); await loadBootstrap(); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Не удалось убрать участника.'); }
   };
 
   const pillStyle: CSSProperties = {
@@ -975,6 +999,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
                     >
                       <span>{g.emoji}</span>
                       <span className="max-w-[110px] truncate">{g.title}</span>
+                      {g.keyVersion > 0 && <Lock size={9} aria-label="Чат зашифрован" className="shrink-0 opacity-70" />}
                     </button>
                   );
                 })}
@@ -999,7 +1024,13 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
                     <button type="button" onClick={() => setAddingMembersOpen(false)}><X size={13} /></button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {people.filter((p) => p.id !== boot.profile?.id).map((p) => (
+                    {groupPeople.filter((p) => p.id !== boot.profile?.id).map((p) => (
+                      <span key={`in-${p.id}`} className="flex items-center gap-1.5 rounded-full border bg-emerald-500/10 px-2.5 py-1 text-[11px]" style={{ borderColor: theme.border }}>
+                        <Avatar id={p.id} name={p.name} color={p.color} avatar={p.avatar} size={18} />{p.name}
+                        {activeGroup.createdBy === boot.profile?.id && <button type="button" aria-label={`Убрать ${p.name}`} onClick={() => { void handleRemoveMember(p, activeGroup); }}><X size={11} /></button>}
+                      </span>
+                    ))}
+                    {people.filter((p) => p.id !== boot.profile?.id && !groupPeople.some((g) => g.id === p.id)).map((p) => (
                       <button
                         key={p.id}
                         type="button"
@@ -1221,11 +1252,11 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
                                     att.kind === 'image' ? (
                                       <div key={att.id} className="overflow-hidden rounded-xl border" style={{ borderColor: theme.border }}>
                                         <button type="button" onClick={() => setLightbox(att)} className="block w-full text-left">
-                                          <img src={att.dataUrl} alt={att.name} className="max-h-48 w-full object-cover" />
+                                          <ChatImage att={att} className="max-h-48 w-full object-cover" />
                                         </button>
                                         <div className="flex items-center justify-between px-2 py-1 text-[10px]" style={{ color: theme.textMuted }}>
                                           <span className="truncate">{att.name}</span>
-                                          <a href={`${att.dataUrl}?download=1`} download={att.name} className="ml-2 shrink-0 hover:underline" style={{ color: theme.accent }}>
+                                          <a {...downloadProps(att)} className="ml-2 shrink-0 hover:underline" style={{ color: theme.accent }}>
                                             Скачать
                                           </a>
                                         </div>
@@ -1233,8 +1264,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
                                     ) : (
                                       <a
                                         key={att.id}
-                                        href={`${att.dataUrl}?download=1`}
-                                        download={att.name}
+                                        {...downloadProps(att)}
                                         className="flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition-colors hover:bg-sky-500/10"
                                         style={{ borderColor: theme.border }}
                                       >
@@ -1289,7 +1319,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
                       {pendingFiles.map((att) => (
                         <div key={att.id} className="relative flex shrink-0 items-center gap-1.5 rounded-xl border pr-6 pl-2 py-1 text-[10px]" style={{ borderColor: theme.borderStrong }}>
                           {att.kind === 'image' ? (
-                            <img src={att.dataUrl} alt={att.name} className="h-8 w-8 rounded-md object-cover" />
+                            <ChatImage att={att} className="h-8 w-8 rounded-md object-cover" />
                           ) : (
                             <FileText size={14} style={{ color: theme.accent }} />
                           )}
@@ -1467,11 +1497,11 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
         >
           <div className="relative max-h-[90vh] max-w-[90vw]" onClick={(e) => e.stopPropagation()}>
-            <img src={lightbox.dataUrl} alt={lightbox.name} className="max-h-[82vh] max-w-[88vw] rounded-2xl object-contain shadow-2xl" />
+            <ChatImage att={lightbox} className="max-h-[82vh] max-w-[88vw] rounded-2xl object-contain shadow-2xl" />
             <div className="mt-2 flex items-center justify-between text-xs text-slate-200">
               <span className="truncate">{lightbox.name}</span>
               <div className="flex items-center gap-2">
-                <a href={`${lightbox.dataUrl}?download=1`} download={lightbox.name} className="flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 hover:bg-white/25">
+                <a {...downloadProps(lightbox)} className="flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 hover:bg-white/25">
                   <Download size={13} /> Скачать
                 </a>
                 <button type="button" onClick={() => setLightbox(null)} className="rounded-lg bg-white/15 px-2.5 py-1 hover:bg-white/25">

@@ -45,3 +45,10 @@ export async function vaultSet(name: string, value: unknown): Promise<void> {
 export async function vaultDelete(name: string): Promise<void> {
   try { if (secure()) await run('readwrite', (s) => s.delete(name)); else sessionStorage.removeItem(`${DB}:${name}`); } catch { /* ignore */ }
 }
+/** Сессию отозвали или вышли из аккаунта: ключей на устройстве не остаётся. */
+export async function vaultClear(): Promise<void> {
+  try {
+    if (secure()) await run('readwrite', (s) => s.clear());
+    else for (const name of Object.keys(sessionStorage)) if (name.startsWith(`${DB}:`)) sessionStorage.removeItem(name);
+  } catch { /* ignore */ }
+}

@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { db } from '@/db';
 import { attachments, devices, invites, mapKeys, members, presence, profiles, projects, versions } from '@/db/schema';
 import { logSecurity } from './security';
+import { encryptedAt } from './settings';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { findPlaintext } from '../crypto/envelope';
 import { docSchema } from '../document';
@@ -144,7 +145,11 @@ export async function deleteProject(projectId: string, actorId: string, permanen
   await publish(projectId, { deleted: true });
 }
 
+async function assertPlainAllowed() {
+  if (await encryptedAt()) throw new ApiError(428, 'Сервер зашифрован: открытую карту создать нельзя. Откройте ключи шифрования в кабинете.', { locked: true });
+}
 export async function createProject(actor: Profile, options: { title: string; description: string; color: string; template: TemplateId }) {
+  await assertPlainAllowed();
   return db.transaction(async (tx) => {
     await ownerQuota(tx, actor.id, 1);
     return insertProject(tx, actor, makeDocument(randomUUID(), options.title, options.template), options.description, options.color, 'Создана дорожная карта');
@@ -177,6 +182,7 @@ export async function importSealed(actor: Profile, docs: MindMapDoc[], grants: R
 }
 
 export async function importProjects(actor: Profile, original: MindMapDoc[]) {
+  await assertPlainAllowed();
   const staged: { id: string; doc: MindMapDoc; rows: Awaited<ReturnType<typeof stageImport>>['rows'] }[] = [];
   try {
     // Keep the client's map id when it is a free UUID: the local map and the server

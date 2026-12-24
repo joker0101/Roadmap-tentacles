@@ -3,16 +3,21 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { and, asc, count, desc, eq, gt, isNotNull, lt, ne } from 'drizzle-orm';
 import { db } from '@/db';
-import { devices, members, pairCodes, profiles, projects, resetCodes, supportTickets, userKeys } from '@/db/schema';
+import { actionTokens, devices, knownDevices, members, pairCodes, profiles, projects, resetCodes, supportTickets, userKeys } from '@/db/schema';
 import { clearFailures, lockSecondsLeft, lockedError, logSecurity, registerFailure, requestMeta } from './security';
 import { AVATAR_LIBRARY, AVATAR_MASCOTS, type AccountInfo, type Profile, type SupportTicket } from '../protocol';
 import { ApiError, checkSetup, createDevice, deviceLabel, hash, identity, publicProfile, token } from './http';
 import { acceptInvite, previewInvite } from './projects';
 import { enqueueMail, smtpConfigured } from './mail-queue';
-import { emailConfirmMail, inviteMail, mailConnectedMail, recoveryCodeMail, securityAlertMail, testMail } from './mail-templates';
+import { renderMail, emailConfirmMail, inviteMail, mailConnectedMail, recoveryCodeMail, securityAlertMail, testMail } from './mail-templates';
 import { publicUrl } from './system';
 import type { Wrap } from './keys';
 import { isSealed } from '../crypto/envelope';
+import { normalizeWord } from '../crypto/recovery-desk';
+import { isSupportSealed, readBox, writeBox } from '../crypto/support-box';
+import { addNotice, issueAction, origin, takeAction } from './notices';
+import { serverOpen, serverSeal, isServerSealed } from './secrets';
+import { sealSupportNow } from './encrypt-server';
 
 type ProfileRow = typeof profiles.$inferSelect;
 
@@ -34,7 +39,6 @@ export async function verifySecret(value: string, stored: string | null | undefi
   const want = Buffer.from(expected, 'base64');
   return want.length === key.length && timingSafeEqual(key, want);
 }
-const normalizeWord = (value: string) => value.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
 
 export function normalizeLogin(value: string) {
   const login = value.trim().toLowerCase();
@@ -200,7 +204,7 @@ export async function login(req: Request, body: { login: string; password: strin
   }
   clearFailures(keys);
   await logSecurity({ type: 'login_ok', profileId: row.id, login: name, ...meta });
-  await notifyNewDevice(row, req, 'Выполнен вход', false);
+  await notifyNewDevice(row, req, 'Выполнен вход по паролю', false);
   const made = await createDevice(row.id, req, body.deviceName);
   return { actor: publicProfile(row), credential: made.credential };
 }
@@ -232,6 +236,7 @@ export async function ownerLogin(req: Request, code: string, deviceName?: string
   }
   clearFailures(keys);
   await logSecurity({ type: 'owner_login_ok', profileId: owner.id, login: owner.login ?? null, ...meta });
+  await notifyNewDevice(owner, req, 'Выполнен вход по коду владельца', false);
   const made = await createDevice(owner.id, req, deviceName);
   return { actor: publicProfile(owner), credential: made.credential, needsPassword: !owner.passwordHash };
 }
@@ -256,10 +261,13 @@ export async function resetPassword(req: Request, profileId: string, newPassword
   checkPassword(newPassword);
   if (wrap) await db.update(userKeys).set(wrap).where(eq(userKeys.userId, profileId));
   await db.update(profiles).set({ passwordHash: await hashSecret(newPassword) }).where(eq(profiles.id, profileId));
-  await logSecurity({ type: 'recover_ok', profileId, ...requestMeta(req), detail: 'пароль восстановлен, старые устройства отключены' });
+  await logSecurity({ type: 'password_set', profileId, ...requestMeta(req), detail: 'задан новый пароль' });
+  await logSecurity({ type: 'sessions_revoked', profileId, ...requestMeta(req), detail: 'все прежние сессии отключены' });
   // Sign out every old device: whoever knew the old password loses access.
   await db.delete(devices).where(eq(devices.profileId, profileId));
   const [row] = await db.select().from(profiles).where(eq(profiles.id, profileId));
+  await db.delete(resetCodes).where(eq(resetCodes.profileId, profileId));
+  await logSecurity({ type: 'recover_ok', profileId, login: row.login, ...requestMeta(req), detail: 'вход после смены пароля' });
   await notifyNewDevice(row, req, 'Выполнено восстановление пароля', true);
   const made = await createDevice(profileId, req, deviceName);
   return { actor: publicProfile(row), credential: made.credential };
@@ -292,6 +300,7 @@ export async function startEmailReset(loginValue: string) {
   const code = String(randomInt(100000, 1000000));
   await db.insert(resetCodes).values({ profileId: row.id, codeHash: hash(code), attempts: 0, expiresAt: new Date(Date.now() + 15 * 60_000) })
     .onConflictDoUpdate({ target: resetCodes.profileId, set: { codeHash: hash(code), attempts: 0, expiresAt: new Date(Date.now() + 15 * 60_000) } });
+  await logSecurity({ type: 'recover_code', profileId: row.id, login: row.login, actor: 'server', detail: 'код для смены пароля отправлен на почту' });
   const mail = await recoveryCodeMail({ code, minutes: 15, login: row.login ?? '' });
   await enqueueMail('recoveryCode', email, mail.subject, mail.html, mail.text, { profileId: row.id });
   return { sentTo: maskEmail(email) };
@@ -308,7 +317,10 @@ export async function finishEmailReset(req: Request, body: { login: string; code
     throw new ApiError(401, 'Неверный код из письма.');
   }
   await db.delete(resetCodes).where(eq(resetCodes.profileId, row.id));
-  return resetPassword(req, row.id, body.newPassword, body.deviceName);
+  const made = await resetPassword(req, row.id, body.newPassword, body.deviceName);
+  // Только если владелец включил «Восстановление одним письмом»: пользователь доказал, что почта его.
+  const [keys] = await db.select({ mailCopy: userKeys.mailCopy }).from(userKeys).where(eq(userKeys.userId, row.id));
+  return { ...made, mailCopy: serverOpen('mail-copy', keys?.mailCopy) };
 }
 
 /* ---------------- cabinet: profile, password, secret, e-mail ---------------- */
@@ -360,19 +372,45 @@ export async function setCredentials(id: string, body: { login: string; password
   return accountInfo(updated);
 }
 
-export async function changePassword(id: string, currentDeviceId: string, body: { current: string; next: string; wrap?: Wrap }) {
+export async function changePassword(id: string, currentDeviceId: string, body: { current?: string; next: string; wrap?: Wrap }) {
   const row = await loadRow(id);
-  await requirePassword(row, body.current);
+  // Активная сессия сама подтверждает личность: прежний пароль проверяем, только если его ввели.
+  if (body.current !== undefined) await requirePassword(row, body.current);
   checkPassword(body.next);
   await db.update(profiles).set({ passwordHash: await hashSecret(body.next) }).where(eq(profiles.id, id));
   if (body.wrap) await db.update(userKeys).set(body.wrap).where(eq(userKeys.userId, id));
   await logSecurity({ type: 'settings_changed', profileId: id, detail: 'смена пароля (другие устройства отключены)' });
   // Other devices must sign in again with the new password.
   await db.delete(devices).where(and(eq(devices.profileId, id), ne(devices.id, currentDeviceId)));
+  await logSecurity({ type: 'sessions_revoked', profileId: id, detail: 'другие устройства отключены' });
+  if (body.current === undefined) await addNotice(id, 'password', 'Пароль сменён', 'Пароль сменили из активной сессии, без ввода прежнего.');
+  const address = decryptEmail(row.emailEnc);
+  if (body.current === undefined && address && row.emailVerified) {
+    const mail = await renderMail({ subject: 'ТЕНТАКЛИ: пароль сменён', heading: 'Пароль сменён', body: '<p style="margin:0;">Пароль вашего аккаунта сменили с устройства, где уже был выполнен вход. Другие устройства отключены.</p>', ctaLabel: 'Это не я', ctaUrl: await notMeUrl(id), note: 'Если это вы — ничего делать не нужно. Если не вы — запросите сброс пароля и смените пароль.' });
+    await enqueueMail('securityAlert', address, mail.subject, mail.html, mail.text, { profileId: id });
+  }
   return accountInfo(await loadRow(id));
 }
 
-export async function changeSecret(id: string, body: { password?: string; question: string; answer: string }) {
+/** «Это не я» в письме: старый пароль перестаёт работать, все устройства отключаются, на почту уходит код сброса. */
+export async function notMe(req: Request, secret: string) {
+  const action = await takeAction('not_me', secret);
+  const row = await loadRow(action.profileId);
+  await db.update(profiles).set({ passwordHash: `off$${randomBytes(8).toString('hex')}` }).where(eq(profiles.id, row.id));
+  await db.delete(devices).where(eq(devices.profileId, row.id));
+  await logSecurity({ type: 'not_me', profileId: row.id, login: row.login, ...requestMeta(req), detail: 'пользователь нажал «Это не я»: пароль отключён, все сессии отозваны' });
+  const sent = emailRecoveryEnabled() && row.login && decryptEmail(row.emailEnc) ? await startEmailReset(row.login) : null;
+  return { login: row.login, sentTo: sent?.sentTo ?? null };
+}
+/** «Это не я» внутри программы: отключаем остальные устройства, дальше окно сразу предлагает новый пароль. */
+export async function notMeHere(id: string, currentDeviceId: string) {
+  await db.delete(devices).where(and(eq(devices.profileId, id), ne(devices.id, currentDeviceId)));
+  await logSecurity({ type: 'not_me', profileId: id, detail: '«Это не я» в программе: остальные сессии отозваны' });
+  return { ok: true };
+}
+const notMeUrl = async (profileId: string) => { const base = await publicUrl().catch(() => null); return base ? `${base}/#not-me=${await issueAction('not_me', profileId, 7 * 86_400_000)}` : undefined; };
+
+export async function changeSecret(id: string, body: { password?: string; question: string; answer: string; wordWrap?: Wrap }) {
   const row = await loadRow(id);
   await requirePassword(row, body.password);
   await logSecurity({ type: 'settings_changed', profileId: id, detail: 'смена секретного слова' });
@@ -381,7 +419,34 @@ export async function changeSecret(id: string, body: { password?: string; questi
     secretQuestion: body.question.trim().slice(0, 120) || 'Секретное слово',
     secretHash: await hashSecret(normalizeWord(body.answer)),
   }).where(eq(profiles.id, id)).returning();
+  // Обёртка под прежним словом больше не нужна: без новой ключ словом не открыть.
+  await db.update(userKeys).set({ wordWrap: body.wordWrap ? serverSeal('word', JSON.stringify(body.wordWrap)) : null }).where(eq(userKeys.userId, id));
   return accountInfo(updated);
+}
+
+async function checkWord(req: Request, id: string, answer: string) {
+  const row = await loadRow(id), lock = [`word:${id}`];
+  const left = lockSecondsLeft(lock);
+  if (left) throw lockedApiError(left);
+  if (!(await verifySecret(normalizeWord(answer), row.secretHash))) {
+    registerFailure(lock); await slow();
+    await logSecurity({ type: 'recover_fail', profileId: id, ...requestMeta(req), detail: 'неверное секретное слово' });
+    throw new ApiError(401, 'Секретное слово не подходит. Регистр букв не важен — проверьте написание.');
+  }
+  clearFailures(lock);
+}
+/** Приватный ключ, закрытый секретным словом. Сервер хранит его под своим секретом и отдаёт только после проверки слова. */
+export async function saveWordWrap(req: Request, id: string, answer: string, wrap: Wrap) {
+  await checkWord(req, id, answer);
+  await db.update(userKeys).set({ wordWrap: serverSeal('word', JSON.stringify(wrap)) }).where(eq(userKeys.userId, id));
+  return { ok: true };
+}
+export async function readWordWrap(req: Request, id: string, answer: string) {
+  await checkWord(req, id, answer);
+  const [keys] = await db.select({ word: userKeys.wordWrap }).from(userKeys).where(eq(userKeys.userId, id));
+  const raw = serverOpen('word', keys?.word as string | null);
+  if (!raw) throw new ApiError(404, 'Секретное слово ещё не связано с вашими данными. Используйте другой способ.');
+  return { wrap: JSON.parse(raw) as Wrap };
 }
 
 export async function changeLogin(id: string, body: { password?: string; login: string }) {
@@ -396,11 +461,13 @@ export async function changeLogin(id: string, body: { password?: string; login: 
 
 export async function changeEmail(id: string, body: { password?: string; email: string | null }) {
   const row = await loadRow(id);
-  await requirePassword(row, body.password);
+  // Нужен пароль или активная сессия. Сюда попадают только с сессией, поэтому пароль необязателен.
+  if (body.password) await requirePassword(row, body.password);
   await logSecurity({ type: 'settings_changed', profileId: id, detail: body.email?.trim() ? 'смена или привязка почты' : 'отвязка почты' });
   const email = body.email?.trim().toLowerCase() || '';
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, 'Проверьте адрес электронной почты.');
   if (!email) {
+    await offerRollback(row, null);
     const [updated] = await db.update(profiles).set({
       emailEnc: null, emailVerified: false, emailPendingEnc: null, emailCodeHash: null, emailCodeExpiresAt: null, emailCodeAttempts: 0,
     }).where(eq(profiles.id, id)).returning();
@@ -473,23 +540,36 @@ export async function redeemQrLogin(req: Request, secret: string, deviceName?: s
     .returning({ profileId: pairCodes.profileId });
   if (!row) { await slow(); throw new ApiError(404, 'QR-код уже использован или истёк. Создайте новый в кабинете на компьютере.'); }
   const profile = await loadRow(row.profileId);
+  await logSecurity({ type: 'login_ok', profileId: profile.id, login: profile.login, ...requestMeta(req), detail: 'вход по QR-коду из кабинета' });
+  await notifyNewDevice(profile, req, 'Выполнен вход по QR-коду', false);
   const made = await createDevice(profile.id, req, deviceName);
   return { actor: publicProfile(profile), credential: made.credential };
 }
 
 /* ---------------- support ---------------- */
 
-const ticketView = (t: typeof supportTickets.$inferSelect): SupportTicket => ({
-  id: t.id, profileId: t.profileId, authorName: t.authorName, subject: t.subject, text: t.text, status: t.status,
-  reply: t.reply, createdAt: t.createdAt.toISOString(), repliedAt: t.repliedAt?.toISOString() ?? null, seenByAuthor: t.seenByAuthor,
+/** Обёртку, которую пока держит сервер («srv:»), отдаём её владельцу раскрытой: ключей у него ещё нет. */
+const unlockFor = (text: string, side: 'a' | 'o') => {
+  if (!isSupportSealed(text)) return text;
+  const box = readBox(text);
+  return isServerSealed(box[side]) ? writeBox({ ...box, [side]: `raw:${serverOpen('grant', box[side])}` }) : text;
+};
+const ticketView = (t: typeof supportTickets.$inferSelect, side: 'a' | 'o' = 'a'): SupportTicket => ({
+  id: t.id, profileId: t.profileId, authorName: t.authorName, subject: t.subject, text: unlockFor(t.text, side), status: t.status,
+  reply: t.reply && unlockFor(t.reply, side), createdAt: t.createdAt.toISOString(), repliedAt: t.repliedAt?.toISOString() ?? null, seenByAuthor: t.seenByAuthor,
 });
 
+async function ticketText(authorId: string, subject: string, text: string) {
+  if (isSupportSealed(text)) return { subject: 'Зашифровано', text };
+  const sealed = await sealSupportNow(authorId, JSON.stringify({ s: subject, t: text.slice(0, 4000) }));
+  return isSupportSealed(sealed) ? { subject: 'Зашифровано', text: sealed } : { subject, text: text.slice(0, 4000) };
+}
 export async function createTicket(actor: Profile, body: { subject: string; text: string }) {
   const [recent] = await db.select({ n: count() }).from(supportTickets)
     .where(and(eq(supportTickets.profileId, actor.id), gt(supportTickets.createdAt, new Date(Date.now() - 3600_000))));
   if (recent.n >= 10) throw new ApiError(429, 'Слишком много обращений за час. Подождите немного.');
   const [row] = await db.insert(supportTickets).values({
-    profileId: actor.id, authorName: actor.name, subject: body.subject.trim().slice(0, 120) || 'Без темы', text: body.text.trim().slice(0, 4000),
+    ...await ticketText(actor.id, body.subject.trim().slice(0, 120) || 'Без темы', body.text.trim()), profileId: actor.id, authorName: actor.name,
   }).returning();
   return ticketView(row);
 }
@@ -500,7 +580,7 @@ export async function listTickets(actorId: string) {
   const inbox = row.isAdmin ? await db.select().from(supportTickets).orderBy(desc(supportTickets.createdAt)).limit(200) : [];
   // Opening the list marks replies as read by the author.
   await db.update(supportTickets).set({ seenByAuthor: true }).where(and(eq(supportTickets.profileId, actorId), eq(supportTickets.seenByAuthor, false)));
-  return { isAdmin: row.isAdmin, mine: mine.map(ticketView), inbox: inbox.map(ticketView) };
+  return { isAdmin: row.isAdmin, mine: mine.map((t) => ticketView(t)), inbox: inbox.map((t) => ticketView(t, 'o')) };
 }
 
 export async function supportBadge(actorId: string) {
@@ -515,12 +595,14 @@ export async function answerTicket(actorId: string, ticketId: string, body: { re
   if (!row.isAdmin) throw new ApiError(403, 'Отвечать на обращения может только владелец сервера.');
   const patch: Partial<typeof supportTickets.$inferInsert> = {};
   if (body.reply !== undefined && body.reply.trim()) {
-    patch.reply = body.reply.trim().slice(0, 4000); patch.repliedAt = new Date(); patch.status = 'answered'; patch.seenByAuthor = false;
+    const [target] = await db.select({ author: supportTickets.profileId }).from(supportTickets).where(eq(supportTickets.id, ticketId));
+    const text = body.reply.trim();
+    patch.reply = isSupportSealed(text) ? text : await sealSupportNow(target?.author ?? null, text.slice(0, 4000)); patch.repliedAt = new Date(); patch.status = 'answered'; patch.seenByAuthor = false;
   }
   if (body.status) patch.status = body.status;
   const [updated] = await db.update(supportTickets).set(patch).where(eq(supportTickets.id, ticketId)).returning();
   if (!updated) throw new ApiError(404, 'Обращение не найдено.');
-  return ticketView(updated);
+  return ticketView(updated, 'o');
 }
 
 /* ---------------- connection statistics for the server owner ---------------- */
@@ -549,7 +631,10 @@ export async function startEmailConfirm(profileId: string, name: string, email: 
     emailCodeExpiresAt: new Date(Date.now() + CONFIRM_MINUTES * 60_000),
     emailCodeAttempts: 0,
   }).where(eq(profiles.id, profileId));
-  const mail = await emailConfirmMail({ name, code, minutes: CONFIRM_MINUTES });
+  await dropActions(profileId, 'email_confirm');
+  const base = await publicUrl().catch(() => null);
+  const url = base ? `${base}/#confirm-email=${await issueAction('email_confirm', profileId, CONFIRM_MINUTES * 60_000)}` : undefined;
+  const mail = await emailConfirmMail({ name, code, minutes: CONFIRM_MINUTES, url });
   await enqueueMail('emailConfirm', email, mail.subject, mail.html, mail.text, { profileId });
 }
 
@@ -565,13 +650,58 @@ export async function confirmEmail(profileId: string, code: string) {
     await slow();
     throw new ApiError(401, 'Неверный код. Проверьте письмо и попробуйте снова.');
   }
+  return applyPendingEmail(row);
+}
+/** Кнопка в письме: то же, что ввод кода. Открыть её можно на любом устройстве. */
+export async function confirmEmailByLink(secret: string) {
+  const action = await takeAction('email_confirm', secret);
+  const row = await loadRow(action.profileId);
+  if (!row.emailPendingEnc) throw new ApiError(404, 'Почта уже подтверждена или заявка отменена.');
+  await applyPendingEmail(row);
+  return { emailMasked: maskEmail(decryptEmail(row.emailPendingEnc)) };
+}
+async function applyPendingEmail(row: ProfileRow) {
   const address = decryptEmail(row.emailPendingEnc);
+  await dropActions(row.id, 'email_confirm');
   const [updated] = await db.update(profiles).set({
     emailEnc: row.emailPendingEnc, emailVerified: true, emailPendingEnc: null,
     emailCodeHash: null, emailCodeExpiresAt: null, emailCodeAttempts: 0,
-  }).where(eq(profiles.id, profileId)).returning();
-  if (address) await sendWelcomeEmail(address, row.name, profileId);
+  }).where(eq(profiles.id, row.id)).returning();
+  await logSecurity({ type: 'email_changed', profileId: row.id, detail: `подтверждена почта ${maskEmail(address)}` });
+  await offerRollback(row, address);
+  if (address) await sendWelcomeEmail(address, row.name, row.id);
   return accountInfo(updated);
+}
+const dropActions = (profileId: string, kind: string) => db.delete(actionTokens).where(and(eq(actionTokens.profileId, profileId), eq(actionTokens.kind, kind)));
+export const ROLLBACK_HOURS = 48;
+/** Письмо на прежнюю почту: смену можно отменить в течение 48 часов. */
+async function offerRollback(row: ProfileRow, next: string | null) {
+  const old = decryptEmail(row.emailEnc);
+  if (!old || !row.emailVerified || old === next) return;
+  const base = await publicUrl().catch(() => null);
+  // Каждая ссылка возвращает ту почту, на которую отправлена. Прежние не гасим: иначе вторая смена отняла бы откат у владельца.
+  const secret = await issueAction('email_rollback', row.id, ROLLBACK_HOURS * 3600_000, { data: row.emailEnc! });
+  const mail = await renderMail({
+    subject: 'ТЕНТАКЛИ: почта аккаунта сменена', heading: next ? 'Почта аккаунта сменена' : 'Почта отвязана от аккаунта',
+    body: `<p style="margin:0 0 10px;">Здравствуйте! ${next ? `Новый адрес: ${maskEmail(next)}. Письма аккаунта теперь приходят туда.` : 'Письма аккаунта больше сюда не приходят.'}</p><p style="margin:0;">Если это сделали не вы, верните прежнюю почту. Пароль отключится, все устройства выйдут из аккаунта.</p>`,
+    ctaLabel: base ? 'Вернуть прежнюю почту' : undefined, ctaUrl: base ? `${base}/#email-undo=${secret}` : undefined,
+    note: `Вернуть почту можно в течение ${ROLLBACK_HOURS} часов. Если это были вы — ничего делать не нужно.`,
+  });
+  await enqueueMail('securityAlert', old, mail.subject, mail.html, mail.text, { profileId: row.id });
+}
+export async function rollbackEmail(req: Request, secret: string) {
+  const action = await takeAction('email_rollback', secret);
+  const row = await loadRow(action.profileId);
+  await db.update(profiles).set({
+    emailEnc: action.data, emailVerified: true, emailPendingEnc: null, emailCodeHash: null, emailCodeExpiresAt: null,
+    passwordHash: row.passwordHash ? `off$${randomBytes(8).toString('hex')}` : null,
+  }).where(eq(profiles.id, row.id));
+  await db.delete(devices).where(eq(devices.profileId, row.id));
+  // Ссылки отката, выданные позже, вели на чужую почту.
+  await dropActions(row.id, 'email_rollback');
+  await logSecurity({ type: 'email_rollback', profileId: row.id, ...requestMeta(req), detail: 'прежняя почта возвращена, пароль отключён, все сессии отозваны' });
+  const sent = row.login && emailRecoveryEnabled() ? await startEmailReset(row.login) : null;
+  return { login: row.login, sentTo: sent?.sentTo ?? null };
 }
 
 export async function resendEmailCode(profileId: string) {
@@ -587,29 +717,30 @@ export async function resendEmailCode(profileId: string) {
 const NEW_DEVICE_DAYS = 90;
 
 /**
- * Письмо о входе с нового устройства (или о восстановлении пароля).
- * Шлётся только подтверждённой почте. Не бросает исключение.
+ * Вход с нового устройства (пароль, QR, код) или смена пароля: письмо и уведомление в программе.
+ * Вызывать до createDevice: он запоминает браузер. Не бросает исключение.
  */
-async function notifyNewDevice(row: ProfileRow, req: Request, reason: string, always: boolean) {
+export async function notifyNewDevice(row: ProfileRow, req: Request, reason: string, always: boolean) {
   try {
-    const address = decryptEmail(row.emailEnc);
-    if (!address || !row.emailVerified) return;
     const meta = deviceLabel(req);
     if (!always) {
       const since = new Date(Date.now() - NEW_DEVICE_DAYS * 86_400_000);
-      const known = await db.select({ id: devices.id }).from(devices)
-        .where(and(eq(devices.profileId, row.id), eq(devices.userAgent, meta.userAgent), gt(devices.createdAt, since)))
-        .limit(1);
+      // У браузера есть постоянный номер: одинаковая модель телефона у чужого человека не сойдёт за знакомое устройство.
+      const [mine] = meta.clientId ? await db.select({ id: devices.id }).from(devices).where(and(eq(devices.profileId, row.id), eq(devices.clientId, meta.clientId))).limit(1) : [];
+      if (mine) return;
+      const known = meta.clientId
+        ? await db.select({ id: knownDevices.clientId }).from(knownDevices).where(and(eq(knownDevices.profileId, row.id), eq(knownDevices.clientId, meta.clientId))).limit(1)
+        : await db.select({ id: devices.id }).from(devices).where(and(eq(devices.profileId, row.id), eq(devices.userAgent, meta.userAgent), gt(devices.createdAt, since))).limit(1);
       if (known.length) return;
     }
-    const base = await publicUrl().catch(() => null);
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'неизвестен';
-    const when = new Date().toLocaleString('ru-RU', {
-      timeZone: 'Asia/Krasnoyarsk', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
-    });
+    const from = origin(req);
+    await addNotice(row.id, 'login', 'Вход с нового устройства', `${reason}. ${from.when}. Регион: ${from.region} (IP ${from.ip}). Устройство: ${from.device}. Если это вы — ничего делать не нужно. Если не вы — запросите сброс пароля и смените пароль.`);
+    await logSecurity({ type: 'new_device', profileId: row.id, login: row.login, ...requestMeta(req), detail: `${reason}. Регион: ${from.region}` });
+    const address = decryptEmail(row.emailEnc);
+    if (!address || !row.emailVerified) return;
     const mail = await securityAlertMail({
-      name: row.name, login: row.login ?? row.name, reason, device: meta.name, when, ip,
-      resetUrl: base ? `${base}/#account=security` : null,
+      name: row.name, login: row.login ?? row.name, reason, device: from.device, when: from.when, ip: from.ip, region: from.region,
+      resetUrl: (await notMeUrl(row.id)) ?? null,
     });
     await enqueueMail('securityAlert', address, mail.subject, mail.html, mail.text, { profileId: row.id });
   } catch (error) {

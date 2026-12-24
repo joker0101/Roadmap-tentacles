@@ -7,6 +7,7 @@ import type { Collaborator, Directory, InviteRole, Member, Project, ProjectSumma
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
 import type { MindMapDoc, MindWorkspace } from '@/legacy/types/mindmap';
 import { api, copyText, sendJson } from './api';
+import { store } from './store';
 import { publicOrigin } from '../network';
 import { useOriginalSync } from './use-original-sync';
 import { AccountPanel } from './AccountPanel';
@@ -28,7 +29,7 @@ const roleName = (role: string) => (role === 'owner' ? 'Владелец' : role
 
 function localWorkspace(): MindWorkspace {
   try {
-    const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null');
+    const saved = JSON.parse(store.getItem(LOCAL_KEY) || 'null');
     if (saved?.maps?.length) return saved as MindWorkspace;
   } catch { /* ignore */ }
   return { schemaVersion: 4, activeMapId: '', theme: 'europa', maps: [], updatedAt: new Date().toISOString() };
@@ -37,7 +38,7 @@ function mapFromBrowser(id: string): MindMapDoc | null {
   try { return localWorkspace().maps.find((map) => map.id === id) ?? null; } catch { return null; }
 }
 function currentMapId() {
-  try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null')?.activeMapId ?? null; } catch { return null; }
+  try { return JSON.parse(store.getItem(LOCAL_KEY) || 'null')?.activeMapId ?? null; } catch { return null; }
 }
 
 export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
@@ -89,8 +90,8 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
       workspace.maps = local ? workspace.maps.map((m) => (m.id === id ? doc : m)) : [...workspace.maps, doc];
       workspace.activeMapId = id;
       workspace.updatedAt = new Date().toISOString();
-      localStorage.setItem(LOCAL_KEY, JSON.stringify(workspace));
-      localStorage.setItem(ACTIVE_KEY, id);
+      store.setItem(LOCAL_KEY, JSON.stringify(workspace));
+      store.setItem(ACTIVE_KEY, id);
       if (!dirty) rememberBase(project.document);
       setActiveId(id);
       markSynced([id]);
@@ -131,7 +132,7 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
     const data = await load();
     if (data?.profile) {
       setDirectory(data);
-      const saved = localStorage.getItem(ACTIVE_KEY);
+      const saved = store.getItem(ACTIVE_KEY);
       const chosen = data.projects.find((p) => p.id === saved) ?? null;
       setMode('lobby');
       if (chosen) setActiveId(chosen.id);
@@ -192,8 +193,8 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
       if (!data?.profile) return;
       setDirectory(data);
       // Новая версия всегда показывает стартовый экран и не открывает предыдущий проект автоматически.
-      const saved = localStorage.getItem(ACTIVE_KEY);
-      if (saved && !data.projects.some((p) => p.id === saved)) localStorage.removeItem(ACTIVE_KEY);
+      const saved = store.getItem(ACTIVE_KEY);
+      if (saved && !data.projects.some((p) => p.id === saved)) store.removeItem(ACTIVE_KEY);
       // The open shared map must keep syncing after a reload (phone, QR login, second tab).
       else if (saved) { setActiveId(saved); setMode('lobby'); }
       const url = await loadPublicUrl(); if (url) setPublicUrl(url);
@@ -238,7 +239,7 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
       await api(`projects/${project.id}`, { method: 'DELETE' });
       markDeletedForSync(project.id);
       window.dispatchEvent(new CustomEvent('tentacles:sync-now'));
-      if (activeId === project.id) { localStorage.removeItem(ACTIVE_KEY); setActiveId(null); }
+      if (activeId === project.id) { store.removeItem(ACTIVE_KEY); setActiveId(null); }
       setDirectory(await api<Directory>('directory'));
       setSaveLabel(`Проект «${project.title}» перемещён в корзину на 30 дней.`);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось удалить проект.'); }

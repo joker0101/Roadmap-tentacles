@@ -136,11 +136,12 @@ export async function recoveryCodeMail(params: { code: string; minutes: number; 
 }
 
 /** Код подтверждения почты (после регистрации или привязки адреса). */
-export async function emailConfirmMail(params: { name: string; code: string; minutes: number }): Promise<RenderedMail> {
+export async function emailConfirmMail(params: { name: string; code: string; minutes: number; url?: string }): Promise<RenderedMail> {
   return renderMail({
+    ctaLabel: params.url ? 'Подтвердить почту' : undefined, ctaUrl: params.url,
     subject: `${BRAND} — код подтверждения почты`,
     heading: 'Подтвердите адрес почты',
-    body: `<p style="margin:0 0 12px;">Здравствуйте, <b style="color:#e2e8f0;">${esc(params.name)}</b>! Введите этот код в личном кабинете ТЕНТАКЛИ, чтобы подтвердить почту:</p>
+    body: `<p style="margin:0 0 12px;">Здравствуйте, <b style="color:#e2e8f0;">${esc(params.name)}</b>! Введите этот код в личном кабинете ТЕНТАКЛИ${params.url ? ' или нажмите кнопку ниже' : ''}, чтобы подтвердить почту:</p>
       <p style="margin:0;text-align:center;font-family:'Courier New',monospace;font-size:30px;letter-spacing:.22em;font-weight:bold;color:#a5b4fc;padding:16px;background:#111c30;border:1px dashed #334155;border-radius:12px;">${esc(params.code)}</p>`,
     note: `Код действует ${params.minutes} минут. Если вы не добавляли почту в ТЕНТАКЛИ — проигнорируйте письмо: без подтверждения адрес не используется.`,
   });
@@ -186,31 +187,31 @@ export async function inviteMail(params: {
 
 /** «Это были вы?» — вход или восстановление с нового устройства. */
 export async function securityAlertMail(params: {
-  name: string; login: string; reason: string; device: string; when: string; ip: string; resetUrl: string | null;
+  name: string; login: string; reason: string; device: string; when: string; ip: string; region: string; resetUrl: string | null;
 }): Promise<RenderedMail> {
   return renderMail({
     subject: `${BRAND} — это были вы? Вход в аккаунт`,
     heading: 'Это были вы?',
     body: `<p style="margin:0 0 10px;">Здравствуйте, <b style="color:#e2e8f0;">${esc(params.name)}</b>!</p>
       <p style="margin:0 0 10px;">${esc(params.reason)} в аккаунт <b style="color:#e2e8f0;">${esc(params.login)}</b>:</p>
-      <p style="margin:0 0 4px;font-size:13.5px;">Устройство: <b style="color:#e2e8f0;">${esc(params.device)}</b></p>
+      <p style="margin:0 0 4px;font-size:13.5px;">Устройство и браузер: <b style="color:#e2e8f0;">${esc(params.device)}</b></p>
       <p style="margin:0 0 4px;font-size:13.5px;">Время: <b style="color:#e2e8f0;">${esc(params.when)}</b></p>
-      <p style="margin:0;font-size:13.5px;">IP-адрес: <b style="color:#e2e8f0;">${esc(params.ip)}</b></p>`,
-    ctaLabel: params.resetUrl ? 'Это не я — сменить пароль' : undefined,
+      <p style="margin:0;font-size:13.5px;">Регион: <b style="color:#e2e8f0;">${esc(params.region)}</b> (IP ${esc(params.ip)})</p>`,
+    ctaLabel: params.resetUrl ? 'Это не я' : undefined,
     ctaUrl: params.resetUrl ?? undefined,
-    note: 'Если это были вы — ничего делать не нужно. Если нет — смените пароль и отключите неизвестное устройство в личном кабинете (вкладка «Устройства»).',
+    note: 'Если это вы — ничего делать не нужно. Если не вы — запросите сброс пароля и смените пароль. Кнопка «Это не я» сразу отключит все устройства.',
   });
 }
 
 /** Упоминание в чате, когда пользователь не в сети. */
 export async function chatMentionMail(params: {
-  name: string; author: string; groupTitle: string; preview: string; url: string | null;
+  name: string; author: string; groupTitle: string | null; preview: string; url: string | null;
 }): Promise<RenderedMail> {
   return renderMail({
     subject: `${BRAND}: ${params.author} упоминает вас в чате`,
     heading: 'Вас упомянули в чате',
     body: `<p style="margin:0 0 10px;">Здравствуйте, <b style="color:#e2e8f0;">${esc(params.name)}</b>!</p>
-      <p style="margin:0 0 10px;"><b style="color:#e2e8f0;">${esc(params.author)}</b> написал(а) в чате «${esc(params.groupTitle)}»:</p>
+      <p style="margin:0 0 10px;"><b style="color:#e2e8f0;">${esc(params.author)}</b> написал(а) в чате${params.groupTitle ? ` «${esc(params.groupTitle)}»` : ''}:</p>
       <p style="margin:0;padding:12px 14px;background:#111c30;border-left:3px solid #6366f1;border-radius:8px;color:#cbd5e1;">${esc(params.preview)}</p>`,
     ctaLabel: params.url ? 'Открыть чат' : undefined,
     ctaUrl: params.url ?? undefined,

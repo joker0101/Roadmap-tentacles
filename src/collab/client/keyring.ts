@@ -1,17 +1,22 @@
 'use client';
 
 import { CONSENT_TEXT_VERSION } from '../crypto/recovery';
+import { normalizeWord } from '../crypto/recovery-desk';
+import { isSupportSealed, openSupport } from '../crypto/support-box';
+import { storeOwner, unlockStore } from './store';
 import { cryptoReady } from '../crypto/envelope';
-import { escrowPrivateKey, fromB64, generateKeyPair, newContentKey, openEscrow, phraseFromPrivateKey, privateKeyFromPhrase, recoverPrivateKeyFromPhrase, toB64, unwrapMapKey, unwrapPrivateKey, wrapMapKeyFor, wrapPrivateKey, type WrappedPrivateKey } from '../crypto/core';
+import { escrowPrivateKey, fromB64, generateKeyPair, newContentKey, openEscrow, phraseFromPrivateKey, publicKeyFromPrivate, recoverPrivateKeyFromPhrase, sealTo, toB64, unwrapMapKey, unwrapPrivateKey, wrapMapKeyFor, wrapPrivateKey, type WrappedPrivateKey } from '../crypto/core';
 import { rawApi, RequestFailure, sendJson } from './raw-api';
-import { vaultDelete, vaultGet, vaultSet } from './vault';
+import { vaultClear, vaultGet, vaultSet } from './vault';
 
 /** signed-out — нет сессии; none — ключи ещё не созданы; locked — созданы, но на этом устройстве не открыты. */
 export type KeyStatus = 'signed-out' | 'none' | 'locked' | 'unlocked';
 interface ServerKeys {
-  keys: { publicKey: string; wrap: WrappedPrivateKey; hasEscrow: boolean; escrowVersion: number; seedConfirmed: boolean } | null;
+  keys: { publicKey: string; wrap: WrappedPrivateKey; hasEscrow: boolean; escrowVersion: number; hasWord: boolean; hasMailCopy: boolean } | null;
   grants: { projectId: string; keyVersion: number; wrapped: string }[];
   recovery: { publicKey: string; version: number } | null;
+  mailRecovery: boolean;
+  serverEncrypted: boolean;
 }
 type MapKeys = Record<string, Record<string, string>>;
 
@@ -22,7 +27,7 @@ let mapKeys = new Map<string, Map<number, Uint8Array>>();
 let loading: Promise<void> | null = null;
 
 export const keyStatus = (): KeyStatus => (!server ? 'signed-out' : !server.keys ? 'none' : privateKey ? 'unlocked' : 'locked');
-export const keyInfo = () => ({ status: keyStatus(), seedConfirmed: server?.keys?.seedConfirmed ?? false, hasEscrow: server?.keys?.hasEscrow ?? false, recovery: server?.recovery ?? null });
+export const keyInfo = () => ({ status: keyStatus(), hasWord: server?.keys?.hasWord ?? false, serverEncrypted: server?.serverEncrypted ?? false, mailRecovery: server?.mailRecovery ?? false, hasEscrow: server?.keys?.hasEscrow ?? false, recovery: server?.recovery ?? null });
 const changed = () => window.dispatchEvent(new CustomEvent('tentacles:keys-changed'));
 const vaultName = (id: string) => `profile:${id}`;
 
@@ -51,7 +56,13 @@ export function loadKeys(force = false): Promise<void> {
   loading = (async () => {
     await cryptoReady();
     const me = (await rawApi<{ profile: { id: string } | null }>('directory')).profile;
-    if (!me) { profileId = null; server = null; privateKey = null; mapKeys = new Map(); changed(); return; }
+    if (!me) {
+      profileId = null; server = null; privateKey = null; mapKeys = new Map();
+      await vaultClear();
+      // Сессию отозвали («Это не я», смена пароля): открытых карт на экране остаться не должно.
+      if (storeOwner()) { window.location.reload(); return; }
+      changed(); return;
+    }
     if (me.id !== profileId) { privateKey = null; mapKeys = new Map(); profileId = me.id; }
     server = await rawApi<ServerKeys>('keys');
     const saved = await vaultGet<{ privateKey: string | null; maps: MapKeys }>(vaultName(me.id));
@@ -59,10 +70,10 @@ export function loadKeys(force = false): Promise<void> {
     if (!privateKey && saved?.privateKey && server.keys) {
       const candidate = await fromB64(saved.privateKey);
       // Ключ с устройства подходит, только если открывает текущую пару (аккаунт мог сбросить ключи).
-      try { await recoverPrivateKeyFromPhrase(phraseFromPrivateKey(candidate), server.keys.publicKey); privateKey = candidate; } catch { /* пара сменилась */ }
+      if (await toB64(await publicKeyFromPrivate(candidate)) === server.keys.publicKey) privateKey = candidate;
     }
     await openGrants();
-    if (privateKey) { await refreshEscrow(); await selfGrant(); }
+    if (privateKey) { unlockStore(me.id, privateKey); await refreshEscrow(); await refreshMailCopy(); await selfGrant(); }
     await persist();
     changed();
   })().catch((e) => { loading = null; throw e; });
@@ -76,6 +87,12 @@ async function refreshEscrow() {
   const escrow = await escrowPrivateKey(await fromB64(server.recovery.publicKey), privateKey);
   await rawApi('keys', sendJson('PATCH', { publicKey: server.keys.publicKey, escrow, escrowVersion: server.recovery.version }));
   server.keys.hasEscrow = true; server.keys.escrowVersion = server.recovery.version;
+}
+/** «Восстановление одним письмом»: владелец включил копию ключа под секретом сервера. */
+async function refreshMailCopy() {
+  if (!server?.keys || !privateKey || !server.mailRecovery || server.keys.hasMailCopy) return;
+  await rawApi('keys', sendJson('PATCH', { publicKey: server.keys.publicKey, mailCopy: await toB64(privateKey) }));
+  server.keys.hasMailCopy = true;
 }
 /** Ключ пришёл по ссылке (#key=): сохраняем обёртку для себя, чтобы карта открывалась на других устройствах. */
 async function selfGrant() {
@@ -99,26 +116,48 @@ export async function createUserKeys(password: string, replace = false) {
   };
   server = await rawApi<ServerKeys>('keys', sendJson('POST', body));
   privateKey = pair.privateKey;
-  await selfGrant(); await persist(); changed();
+  if (profileId) unlockStore(profileId, privateKey);
+  // Карты, которые сервер зашифровал до первого входа: их ключи уже переложены на новую пару.
+  await openGrants(); await refreshMailCopy(); await selfGrant(); await persist(); changed();
 }
 export async function unlockWithPassword(password: string) {
   await ensure();
   if (!server?.keys) throw new Error('Ключи ещё не созданы.');
   try { privateKey = await unwrapPrivateKey(password, server.keys.wrap); }
-  catch { throw new Error('Пароль не открывает ключ. Если вы недавно сбросили пароль, введите прежний пароль или фразу из 24 слов.'); }
+  catch { throw new Error('Пароль не открывает ключ. Если вы недавно сбросили пароль, откройте ключ секретным словом, другим устройством или прежним паролем.'); }
   await afterUnlock();
 }
-export async function unlockWithPhrase(phrase: string, currentPassword?: string) {
+/** Секретное слово: сервер проверяет его по хэшу и отдаёт ключ, закрытый этим словом. */
+export async function unlockWithWord(answer: string) {
   await ensure();
-  if (!server?.keys) throw new Error('Ключи ещё не созданы.');
-  privateKey = await recoverPrivateKeyFromPhrase(phrase, server.keys.publicKey);
-  if (currentPassword) await rewrapWith(currentPassword);
+  const { wrap } = await rawApi<{ wrap: WrappedPrivateKey }>('keys/word', sendJson('POST', { answer }));
+  privateKey = await unwrapPrivateKey(normalizeWord(answer), wrap);
   await afterUnlock();
 }
-/** Пароль, с которым вошли, если он не открыл ключ: им обернём ключ, когда пользователь откроет его старым паролем или фразой. */
+/** Ключ передало другое устройство или копия под секретом сервера. */
+export async function adoptPrivateKey(bytes: Uint8Array) {
+  await loadKeys(true);
+  if (!server?.keys || await toB64(await publicKeyFromPrivate(bytes)) !== server.keys.publicKey) throw new Error('Этот ключ от другого аккаунта.');
+  privateKey = bytes;
+  await afterUnlock();
+}
+export const wrapWithWord = async (answer: string) => (privateKey ? wrapPrivateKey(normalizeWord(answer), privateKey) : undefined);
+/** Связать секретное слово с ключом: после этого слово вернёт данные без владельца сервера. */
+export async function linkWord(answer: string) {
+  const wrap = await wrapWithWord(answer);
+  if (!wrap || !server?.keys) return;
+  await rawApi('keys/word', sendJson('PUT', { answer, wrap }));
+  server.keys.hasWord = true; changed();
+}
+/** Запечатать свой ключ на одноразовый ключ нового устройства. */
+export async function sealMyKeyFor(publicKey: string) { return privateKey ? sealTo(await fromB64(publicKey), privateKey) : undefined; }
+/** Открыть ключ, выданный мне: публичный ключ мой, приватный не покидает этот модуль. */
+export async function openForMe(wrapped: string) { return server?.keys && privateKey ? openEscrow(await fromB64(server.keys.publicKey), privateKey, wrapped) : null; }
+export const myKeyPair = async () => (server?.keys && privateKey ? { publicKey: await fromB64(server.keys.publicKey), privateKey } : null);
+/** Пароль, с которым вошли, если он не открыл ключ: им обернём ключ, когда пользователь откроет его старым паролем или словом. */
 let newPassword: string | null = null;
-async function afterUnlock() { if (newPassword) { await rewrapWith(newPassword); newPassword = null; } await openGrants(); await refreshEscrow(); await selfGrant(); await persist(); changed(); window.dispatchEvent(new CustomEvent('tentacles:keys-unlocked')); }
-/** Обернуть ключ новым паролем (после разблокировки прежним паролем или фразой). */
+async function afterUnlock() { if (newPassword) { await rewrapWith(newPassword); newPassword = null; } if (privateKey && profileId) unlockStore(profileId, privateKey); await openGrants(); await refreshEscrow(); await refreshMailCopy(); await selfGrant(); await persist(); changed(); window.dispatchEvent(new CustomEvent('tentacles:keys-unlocked')); }
+/** Обернуть ключ новым паролем (после разблокировки прежним паролем или словом). */
 export async function rewrapWith(password: string) {
   if (!server?.keys || !privateKey) return;
   const wrap = await wrapPrivateKey(password, privateKey);
@@ -139,13 +178,7 @@ export async function afterLogin(password: string): Promise<'created' | 'unlocke
   }
   try { await unlockWithPassword(password); return 'unlocked'; } catch { newPassword = password; return 'locked'; }
 }
-export function seedPhrase() { return privateKey ? phraseFromPrivateKey(privateKey) : null; }
-export async function confirmSeed() {
-  if (!server?.keys) return;
-  await rawApi('keys', sendJson('PATCH', { publicKey: server.keys.publicKey, seedConfirmed: true }));
-  server.keys.seedConfirmed = true; changed();
-}
-export async function forgetKeysOnDevice() { if (profileId) await vaultDelete(vaultName(profileId)); privateKey = null; mapKeys = new Map(); server = null; profileId = null; loading = null; changed(); }
+export async function forgetKeysOnDevice() { await vaultClear(); privateKey = null; mapKeys = new Map(); server = null; profileId = null; loading = null; changed(); }
 
 /* ---------- ключи карт ---------- */
 
@@ -159,7 +192,7 @@ export async function keysForMap(id: string, version: number): Promise<Uint8Arra
   const versions = mapKeys.get(id);
   if (!versions?.has(version)) {
     if (keyStatus() !== 'unlocked') window.dispatchEvent(new CustomEvent('tentacles:unlock-needed'));
-    throw new RequestFailure(428, keyStatus() === 'unlocked' ? 'Нет ключа этой карты. Попросите владельца открыть карту или прислать ссылку с ключом.' : 'Карта зашифрована. Разблокируйте ключи: введите пароль или фразу из 24 слов.', { locked: true });
+    throw new RequestFailure(428, keyStatus() === 'unlocked' ? 'Нет ключа этой карты. Попросите владельца открыть карту или прислать ссылку с ключом.' : 'Карта зашифрована. Разблокируйте ключи: введите пароль или секретное слово.', { locked: true });
   }
   return [...versions].sort((a, b) => b[0] - a[0]).map(([, key]) => key);
 }
@@ -211,36 +244,26 @@ export async function createRecoveryKey(): Promise<string> {
   pair.privateKey.fill(0);
   return phrase;
 }
-/** Открывает escrow-копию фразой владельца и оборачивает ключ пользователя одноразовым кодом. */
-export async function restoreFromEscrow(phrase: string, ticketId: string, reason: string) {
-  const recoveryPrivate = privateKeyFromPhrase(phrase);
-  try {
-    const recovery = server?.recovery;
-    if (!recovery) throw new Error('Ключ восстановления не настроен.');
-    await recoverPrivateKeyFromPhrase(phrase, recovery.publicKey).catch(() => { throw new Error('Это не действующий ключ восстановления сервера.'); });
-    const box = await rawApi<{ escrow: string; escrowVersion: number }>(`keys/tickets/${ticketId}`, { method: 'POST' });
-    if (box.escrowVersion !== recovery.version) throw new Error(`Копия сделана ключом восстановления версии ${box.escrowVersion}. Нужна фраза той версии.`);
-    const userPrivate = await openEscrow(await fromB64(recovery.publicKey), recoveryPrivate, box.escrow);
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => alphabet[n % 32]).join('').replace(/(.{4})(?=.)/g, '$1-');
-    const wrap = await wrapPrivateKey(code, userPrivate);
-    userPrivate.fill(0);
-    return { code, ...await rawApi<{ url: string; emailed: boolean }>(`keys/tickets/${ticketId}/complete`, sendJson('POST', { wrap, reason })) };
-  } finally { recoveryPrivate.fill(0); }
+/** Владелец закрыл окно с ключом: слова сохранены. */
+export const confirmRecoverySaved = () => rawApi('keys/recovery-saved', { method: 'POST' });
+/** Слова ключа владельца → приватный ключ. Проверяем, что ключ действующий. */
+export async function ownerKeyFromPhrase(phrase: string) {
+  await ensure();
+  const recovery = server?.recovery;
+  if (!recovery) throw new Error('Ключ владельца не создан.');
+  const bytes = await recoverPrivateKeyFromPhrase(phrase, recovery.publicKey).catch(() => { throw new Error('Это не действующий ключ владельца: проверьте слова и их порядок.'); });
+  return { publicKey: await fromB64(recovery.publicKey), privateKey: bytes, version: recovery.version };
 }
-/** Ссылка #recover= и код от владельца: ключ остаётся прежним, меняется только пароль. */
-export async function finishSupportReset(token: string, code: string, newPassword: string) {
-  const { wrap } = await rawApi<{ wrap: WrappedPrivateKey }>('auth/support/reset-view', sendJson('POST', { token }));
-  let key: Uint8Array;
-  try { key = await unwrapPrivateKey(code.trim().toUpperCase(), wrap); } catch { throw new Error('Код не подходит. Проверьте его у владельца сервера.'); }
-  return rawApi('auth/support/reset', sendJson('POST', { token, newPassword, wrap: await wrapPrivateKey(newPassword, key) }));
+export function makeCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => alphabet[n % 32]).join('').replace(/(.{4})(?=.)/g, '$1-');
 }
-/** «У меня есть секретная фраза»: доказываем владение ключом и задаём новый пароль. */
-export async function resetByPhrase(login: string, phrase: string, newPassword: string) {
-  const c = await rawApi<{ id: string; publicKey: string; challenge: string }>('auth/phrase/start', sendJson('POST', { login }));
-  const key = await recoverPrivateKeyFromPhrase(phrase, c.publicKey);
-  const answer = await toB64(await openEscrow(await fromB64(c.publicKey), key, c.challenge));
-  return rawApi('auth/phrase/finish', sendJson('POST', { id: c.id, answer, newPassword, wrap: await wrapPrivateKey(newPassword, key) }));
+/** Код из письма: ключ остаётся прежним, меняется только пароль. */
+export async function finishDeskReset(login: string, code: string, newPassword: string) {
+  const clean = code.trim().toUpperCase();
+  const { wrap } = await rawApi<{ wrap: WrappedPrivateKey | null }>('auth/support/reset-view', sendJson('POST', { login, code: clean }));
+  const key = wrap ? await unwrapPrivateKey(clean, wrap) : null;
+  return rawApi('auth/support/reset', sendJson('POST', { login, code: clean, newPassword, wrap: key ? await wrapPrivateKey(newPassword, key) : undefined }));
 }
 
 /* ---------- ключ в адресе (#key=) ---------- */
@@ -250,4 +273,19 @@ export async function keyFromHash(value: string | null): Promise<Uint8Array | nu
   if (!value || !/^[A-Za-z0-9_-]{43}$/.test(value)) return null;
   await cryptoReady();
   return fromB64(`${value.replace(/-/g, '+').replace(/_/g, '/')}=`);
+}
+
+/* ---------- обращения в поддержку ---------- */
+
+/** Обращение видят автор и владелец сервера. Без ключа показываем замок вместо шифртекста. */
+export async function openTicketText(t: { subject: string; text: string; reply: string | null }, side: 'a' | 'o') {
+  const pair = await myKeyPair();
+  const open = async (value: string) => {
+    if (!isSupportSealed(value)) return value;
+    try { return await openSupport(value, side, pair?.publicKey ?? new Uint8Array(32), pair?.privateKey ?? new Uint8Array(32)); } catch { return '🔒 Откройте данные во вкладке «Шифрование».'; }
+  };
+  const reply = t.reply && await open(t.reply), text = await open(t.text);
+  if (!isSupportSealed(t.text) || !text.startsWith('{')) return { reply, text };
+  const box = JSON.parse(text) as { s: string; t: string };
+  return { reply, subject: box.s, text: box.t };
 }

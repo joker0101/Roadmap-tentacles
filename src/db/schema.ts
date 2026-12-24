@@ -43,6 +43,13 @@ export const devices = pgTable('board_devices', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 }, (t) => [index().on(t.profileId), uniqueIndex('board_devices_profile_client_uq').on(t.profileId, t.clientId)]);
 
+/** Браузеры, с которых уже входили: повторный вход после выхода не считается новым устройством. */
+export const knownDevices = pgTable('board_known_devices', {
+  profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  clientId: varchar('client_id', { length: 64 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.profileId, t.clientId] })]);
+
 /** Short-lived, single-use codes that let a phone join an existing profile. */
 export const pairCodes = pgTable('board_pair_codes', {
   codeHash: varchar('code_hash', { length: 64 }).primaryKey(),
@@ -166,6 +173,10 @@ export const userKeys = pgTable('board_user_keys', {
   escrowVersion: integer('escrow_version').notNull().default(1),
   consentTextVersion: integer('consent_text_version'),
   seedConfirmed: boolean('seed_confirmed').notNull().default(false),
+  // Тот же приватный ключ, обёрнутый секретным словом (Argon2id) и сверху секретом сервера: сброс без владельца.
+  wordWrap: text('word_wrap'),
+  // Копия под секретом сервера. Есть, только если владелец включил «Восстановление одним письмом».
+  mailCopy: text('mail_copy'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -216,6 +227,17 @@ export const recoveryTickets = pgTable('board_recovery_tickets', {
   resetTokenHash: varchar('reset_token_hash', { length: 64 }),
   resetExpiresAt: timestamp('reset_expires_at', { withTimezone: true }),
   resetWrapped: jsonb('reset_wrapped'),
+  // ---- 8.05: опросник ----
+  lostEmailEnc: text('lost_email_enc'),
+  contactEmailEnc: text('contact_email_enc'),
+  // Ответы о картах: sealed box на ключ владельца. Без ключа владельца сервер их не прочитает.
+  answers: text(),
+  wordOk: boolean('word_ok').notNull().default(false),
+  emailOk: boolean('email_ok').notNull().default(false),
+  checks: jsonb().$type<Record<string, boolean>>().notNull().default({}),
+  waitUntil: timestamp('wait_until', { withTimezone: true }),
+  waitSkippedAt: timestamp('wait_skipped_at', { withTimezone: true }),
+  viewUntil: timestamp('view_until', { withTimezone: true }),
 }, (t) => [index().on(t.userId, t.createdAt)]);
 
 // Журнал восстановлений: записи не удаляются (onDelete restrict), видны пользователю.
@@ -230,9 +252,66 @@ export const recoveryLog = pgTable('board_recovery_log', {
   visibleToUser: boolean('visible_to_user').notNull().default(true),
 });
 
+/** Неудаляемый журнал: UPDATE, DELETE и TRUNCATE запрещены триггером (миграция 0010). */
+export const auditLog = pgTable('board_audit_log', {
+  id: uuid().primaryKey().defaultRandom(),
+  at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'restrict' }),
+  actor: varchar({ length: 10 }).$type<'user' | 'owner' | 'server'>().notNull().default('user'),
+  type: varchar({ length: 40 }).notNull(),
+  detail: text().notNull().default(''),
+  ip: varchar({ length: 64 }),
+  device: varchar({ length: 120 }),
+  ticketId: uuid('ticket_id'),
+}, (t) => [index().on(t.profileId, t.at), index().on(t.at)]);
+
+/** Уведомления внутри программы: вход с нового устройства, тикет, просмотр владельцем. */
+export const notices = pgTable('board_notices', {
+  id: uuid().primaryKey().defaultRandom(),
+  profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  kind: varchar({ length: 24 }).notNull(),
+  title: varchar({ length: 160 }).notNull(),
+  text: text().notNull(),
+  refId: uuid('ref_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  readAt: timestamp('read_at', { withTimezone: true }),
+}, (t) => [index().on(t.profileId, t.createdAt)]);
+
+/** Одноразовые ссылки из писем: откат почты, «Это не я», отмена восстановления. Хранится только хэш. */
+export const actionTokens = pgTable('board_action_tokens', {
+  tokenHash: varchar('token_hash', { length: 64 }).primaryKey(),
+  kind: varchar({ length: 24 }).notNull(),
+  profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  refId: uuid('ref_id'),
+  data: text(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (t) => [index().on(t.profileId)]);
+
+/** Запрос нового устройства на вход. Одобряет устройство с активной сессией. */
+export const loginRequests = pgTable('board_login_requests', {
+  id: uuid().primaryKey().defaultRandom(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+  codeHash: varchar('code_hash', { length: 64 }).notNull().unique(),
+  pollHash: varchar('poll_hash', { length: 64 }).notNull().unique(),
+  purpose: varchar({ length: 10 }).$type<'login' | 'reset'>().notNull(),
+  // Одноразовый публичный ключ нового устройства: на него запечатывается приватный ключ пользователя.
+  publicKey: text('public_key').notNull(),
+  device: varchar({ length: 120 }).notNull(),
+  ip: varchar({ length: 64 }).notNull(),
+  region: varchar({ length: 120 }).notNull(),
+  status: varchar({ length: 10 }).$type<'waiting' | 'approved' | 'denied'>().notNull().default('waiting'),
+  profileId: uuid('profile_id').references(() => profiles.id, { onDelete: 'cascade' }),
+  sealedKey: text('sealed_key'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (t) => [index().on(t.expiresAt)]);
+
 export const chatGroups = pgTable('board_chat_groups', {
   id: uuid().primaryKey().defaultRandom(),
-  title: varchar({ length: 80 }).notNull(),
+  // В зашифрованной группе — шифртекст названия вместе со значком.
+  title: text().notNull(),
+  // 0 — открытая группа, >= 1 — номер действующего ключа диалога.
+  keyVersion: integer('key_version').notNull().default(0),
   emoji: varchar({ length: 16 }).notNull().default('🐙'),
   isGeneral: boolean('is_general').notNull().default(false),
   isPublic: boolean('is_public').notNull().default(true),
@@ -246,13 +325,22 @@ export const chatGroupMembers = pgTable('board_chat_group_members', {
   joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [primaryKey({ columns: [t.groupId, t.profileId] }), index().on(t.profileId)]);
 
+/** Ключ диалога, обёрнутый публичным ключом участника (dialog_key_grants). */
+export const dialogKeys = pgTable('board_dialog_keys', {
+  groupId: uuid('group_id').notNull().references(() => chatGroups.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  keyVersion: integer('key_version').notNull(),
+  wrappedKey: text('wrapped_key').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.groupId, t.userId, t.keyVersion] }), index().on(t.userId)]);
+
 export const chatMessages = pgTable('board_chat_messages', {
   id: uuid().primaryKey().defaultRandom(),
   groupId: uuid('group_id').notNull().references(() => chatGroups.id, { onDelete: 'cascade' }),
   authorId: uuid('author_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
   authorName: varchar('author_name', { length: 60 }).notNull(),
   authorColor: varchar('author_color', { length: 12 }).notNull(),
-  text: varchar({ length: 8000 }).notNull().default(''),
+  text: text().notNull().default(''),
   attachments: jsonb().$type<NodeAttachment[]>().notNull().default([]),
   reactions: jsonb().$type<Record<string, string[]>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -273,9 +361,10 @@ export const supportTickets = pgTable('board_support_tickets', {
   profileId: uuid('profile_id').references(() => profiles.id, { onDelete: 'set null' }),
   authorName: varchar('author_name', { length: 60 }).notNull(),
   subject: varchar({ length: 120 }).notNull(),
-  text: varchar({ length: 4000 }).notNull(),
+  // После шифрования сервера text и reply — «sup1:…»: их открывают только автор и владелец.
+  text: text().notNull(),
   status: varchar({ length: 12 }).$type<'open' | 'answered' | 'closed'>().notNull().default('open'),
-  reply: varchar({ length: 4000 }),
+  reply: text(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   repliedAt: timestamp('replied_at', { withTimezone: true }),
   seenByAuthor: boolean('seen_by_author').notNull().default(true),

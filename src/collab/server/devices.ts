@@ -3,6 +3,8 @@ import { and, desc, eq, gt, lt, ne } from 'drizzle-orm';
 import { db } from '@/db';
 import { pairCodes, profiles, devices } from '@/db/schema';
 import { ApiError, clearSessionCookie, createDevice, hash, publicProfile } from './http';
+import { notifyNewDevice } from './accounts';
+import { logSecurity, requestMeta } from './security';
 import type { Profile } from '../protocol';
 import type { NextRequest } from 'next/server';
 
@@ -32,11 +34,13 @@ export async function listDevices(profileId: string, currentDeviceId: string | u
 export async function revokeDevice(profileId: string, deviceId: string) {
   const [row] = await db.delete(devices).where(and(eq(devices.id, deviceId), eq(devices.profileId, profileId))).returning({ id: devices.id });
   if (!row) throw new ApiError(404, 'Устройство не найдено.');
+  await logSecurity({ type: 'sessions_revoked', profileId, detail: 'отключено одно устройство' });
 }
 
 /** Отключает все устройства, кроме текущего (в том числе дубли из старых версий). */
 export async function revokeOtherDevices(profileId: string, currentId: string) {
   const rows = await db.delete(devices).where(and(eq(devices.profileId, profileId), ne(devices.id, currentId))).returning({ id: devices.id });
+  await logSecurity({ type: 'sessions_revoked', profileId, detail: `отключены другие устройства: ${rows.length}` });
   return { removed: rows.length };
 }
 
@@ -64,6 +68,8 @@ export async function redeemPairCode(request: Req, code: string, deviceName?: st
   if (!row) { await failDelay(); throw new ApiError(404, 'Код не найден или истёк. Создайте новый код на основном устройстве.'); }
   const [profile] = await db.select().from(profiles).where(eq(profiles.id, row.profileId));
   if (!profile) throw new ApiError(404, 'Профиль не найден.');
+  await logSecurity({ type: 'login_ok', profileId: profile.id, login: profile.login, ...requestMeta(request as Request), detail: 'вход по одноразовому коду' });
+  await notifyNewDevice(profile, request as Request, 'Выполнен вход по одноразовому коду', false);
   const made = await createDevice(profile.id, request as Request, deviceName);
   return { profile: publicProfile(profile) as Profile, credential: made.credential };
 }

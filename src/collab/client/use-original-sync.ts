@@ -8,6 +8,7 @@ import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
 import { newId, type NodeLock } from '../protocol';
 import { deviceLabel, osPart } from '../device';
 import { api, RequestFailure, sendJson } from './api';
+import { store } from './store';
 import { applyLockList, getTabClientId, refreshProjectLocks, releaseAllHeldLocks, renewHeldLocks, setActiveLockContext } from './locks';
 
 const WORKSPACE_KEY = WORKSPACE_STORAGE_KEY;
@@ -16,24 +17,24 @@ const COARSE = typeof window !== 'undefined' && window.matchMedia('(pointer: coa
 const baseKey = (id: string) => `tentacles-shared-base:${id}`;
 const offlineKey = (id: string) => `tentacles-offline-draft:${id}`;
 function getBase(id: string): MindMapDoc | null {
-  try { const value = JSON.parse(localStorage.getItem(baseKey(id)) || 'null'); return value?.id === id ? value as MindMapDoc : null; }
+  try { const value = JSON.parse(store.getItem(baseKey(id)) || 'null'); return value?.id === id ? value as MindMapDoc : null; }
   catch { return null; }
 }
-function setBase(doc: MindMapDoc) { try { localStorage.setItem(baseKey(doc.id), JSON.stringify(doc)); } catch { /* rebuilt from server after restart */ } }
+function setBase(doc: MindMapDoc) { try { store.setItem(baseKey(doc.id), JSON.stringify(doc)); } catch { /* rebuilt from server after restart */ } }
 function mapFromBrowser(id: string): MindMapDoc | null {
-  try { const ws = JSON.parse(localStorage.getItem(WORKSPACE_KEY) || 'null'); return ws?.maps?.find((map: MindMapDoc) => map.id === id) ?? null; }
+  try { const ws = JSON.parse(store.getItem(WORKSPACE_KEY) || 'null'); return ws?.maps?.find((map: MindMapDoc) => map.id === id) ?? null; }
   catch { return null; }
 }
 function replaceBrowserMap(doc: MindMapDoc) {
   try {
-    const ws = JSON.parse(localStorage.getItem(WORKSPACE_KEY) || 'null');
+    const ws = JSON.parse(store.getItem(WORKSPACE_KEY) || 'null');
     if (!ws || !Array.isArray(ws.maps)) return;
     const exists = ws.maps.some((map: MindMapDoc) => map.id === doc.id);
     ws.maps = exists ? ws.maps.map((map: MindMapDoc) => map.id === doc.id ? doc : map) : [...ws.maps, doc];
     // Never steal the map the user is looking at — only refresh the shared copy.
     if (!ws.maps.some((map: MindMapDoc) => map.id === ws.activeMapId)) ws.activeMapId = doc.id;
     ws.updatedAt = new Date().toISOString();
-    localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws));
+    store.setItem(WORKSPACE_KEY, JSON.stringify(ws));
     window.dispatchEvent(new CustomEvent('tentacles:remote-map', { detail: doc }));
   } catch { /* keep local state if browser storage is full */ }
 }
@@ -239,7 +240,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         if (!base) return;
         // Only re-parse / re-diff the (large) workspace when it actually changed:
         // this keeps phones smooth instead of deep-comparing 166 nodes every tick.
-        const raw = localStorage.getItem(WORKSPACE_KEY) ?? '';
+        const raw = store.getItem(WORKSPACE_KEY) ?? '';
         if (raw !== lastRaw) { lastRaw = raw; lastLocal = mapFromBrowser(projectId); }
         const current = lastLocal;
         if (!current) return;
@@ -261,7 +262,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           if (!alive) return;
           pendingOperation = ''; revision = saved.revision; base = saved.document; setBase(base);
           if (!equal(saved.document, current)) replaceBrowserMap(saved.document);
-          localStorage.removeItem(offlineKey(projectId));
+          store.removeItem(offlineKey(projectId));
           statusRef.current('Все изменения сохранены на сервере');
         }
       } catch (error) {
@@ -288,14 +289,14 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         } else if (error instanceof RequestFailure && error.status === 428) {
           statusRef.current(error.message);
         } else if (error instanceof RequestFailure && [401, 403, 404].includes(error.status)) {
-          localStorage.removeItem(ACTIVE_KEY);
+          store.removeItem(ACTIVE_KEY);
           statusRef.current('Доступ к общей карте недоступен. Обновите список общих карт.');
         } else {
           // Offline: keep an explicit local draft (survives reloads), it is cleared once changes reach the server.
           statusRef.current('Нет связи с сервером. Черновик сохранён на этом устройстве и отправится, когда связь вернётся.');
           const local = mapFromBrowser(projectId);
           if (local) {
-            try { localStorage.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local })); }
+            try { store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local })); }
             catch { /* browser storage full: the main workspace copy still holds the edits */ }
           }
         }

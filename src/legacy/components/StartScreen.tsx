@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Maximize, Minimize,   ArrowRight,
   FolderOpen,
   LoaderCircle,
+  Lock,
   Monitor,
   Plus,
   Sparkles,
@@ -448,7 +449,7 @@ export function StartScreen({
                 color: isGroup ? '#c7d2fe' : '#67e8f9',
               }}
             >
-              {badge} КАРТА
+              {badge} КАРТА{card.kind === 'shared' && (card.project.keyVersion ?? 0) > 0 && <Lock size={9} role="img" aria-label="Карта зашифрована" className="ml-1 inline align-[-1px]" />}
             </span>
             <ArrowRight size={12} className="text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-300" />
           </div>

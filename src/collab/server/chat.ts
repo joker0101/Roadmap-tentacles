@@ -3,20 +3,23 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { and, asc, count, desc, eq, gt, inArray, max, or, sum } from 'drizzle-orm';
 import { db } from '@/db';
-import { chatFiles, chatGroupMembers, chatGroups, chatMessages, devices, profiles } from '@/db/schema';
+import { chatFiles, chatGroupMembers, chatGroups, chatMessages, devices, dialogKeys, profiles, userKeys } from '@/db/schema';
 import type { NodeAttachment } from '@/legacy/types/mindmap';
+import { isSealed, isSealedFile, FILE_OVERHEAD } from '../crypto/envelope';
 import { MAX_FILE_BYTES, type ChatBootstrap, type ChatGroup, type ChatMessage, type Profile } from '../protocol';
 import { ApiError, publicProfile } from './http';
 import { publishChat, realtimeEnabled } from './realtime';
 import { decryptEmail } from './accounts';
 import { enqueueMail } from './mail-queue';
 import { chatMentionMail } from './mail-templates';
+import { ENCRYPTED_MIME } from './files';
+import { encryptedAt } from './settings';
 import { publicUrl } from './system';
 
 const GROUP_QUOTA = 250 * 1024 * 1024;
 const uploadRoot = process.env.UPLOAD_DIR ? resolve(/* turbopackIgnore: true */ process.env.UPLOAD_DIR) : join(process.cwd(), 'data/attachments');
 const chatFolder = (groupId: string) => join(/* turbopackIgnore: true */ uploadRoot, 'chat', groupId);
-const chatFilePath = (groupId: string, fileId: string) => join(/* turbopackIgnore: true */ chatFolder(groupId), fileId);
+export const chatFilePath = (groupId: string, fileId: string) => join(/* turbopackIgnore: true */ chatFolder(groupId), fileId);
 
 function detectMime(bytes: Buffer, fallbackName: string): string {
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
@@ -54,6 +57,7 @@ const serializeMessage = (m: typeof chatMessages.$inferSelect): ChatMessage => (
 export async function ensureGeneralGroup() {
   const [existing] = await db.select().from(chatGroups).where(eq(chatGroups.isGeneral, true)).limit(1);
   if (existing) return existing;
+  // Группа появляется при первом запросе. Шифрует её кнопка «Зашифровать сервер».
   const [created] = await db.insert(chatGroups).values({
     title: 'Общий чат',
     emoji: '🐙',
@@ -107,6 +111,7 @@ async function accessibleGroups(actorId: string): Promise<ChatGroup[]> {
     createdBy: g.createdBy,
     memberCount: g.isPublic ? allCount : Math.max(1, countMap.get(g.id) ?? 1),
     lastMessageAt: lastMap.get(g.id) ?? null,
+    keyVersion: g.keyVersion,
   }));
 }
 
@@ -139,13 +144,17 @@ export async function getChatBootstrap(actor: Profile | null): Promise<ChatBoots
 
 export async function createChatGroup(
   actor: Profile,
-  options: { title: string; emoji: string; isPublic: boolean; memberIds: string[] }
+  options: { id?: string; title: string; emoji: string; isPublic: boolean; memberIds: string[]; grants?: Grant[] }
 ): Promise<ChatGroup> {
+  // Название шифруется вместе с id группы, поэтому id зашифрованной группы выбирает клиент.
+  if (options.grants ? !options.id || !isSealed(options.title) || !options.grants.some((g) => g.userId === actor.id) : options.title.length > 80) throw new ApiError(400, 'Проверьте название группы.');
+  if (!options.grants && await encryptedAt()) throw new ApiError(428, 'Сервер зашифрован: сначала откройте ключи шифрования в кабинете.', { locked: true });
   const existingCount = await db.select({ n: count() }).from(chatGroups);
   if ((existingCount[0]?.n ?? 0) >= 40) throw new ApiError(409, 'Достигнут лимит: 40 групп чата.');
 
   const group = await db.transaction(async (tx) => {
     const [created] = await tx.insert(chatGroups).values({
+      ...(options.grants ? { id: options.id!, keyVersion: 1 } : {}),
       title: options.title.trim(),
       emoji: options.emoji.trim() || '💬',
       isGeneral: false,
@@ -158,6 +167,7 @@ export async function createChatGroup(
     if (validProfiles.length) {
       await tx.insert(chatGroupMembers).values(validProfiles.map((p) => ({ groupId: created.id, profileId: p.id }))).onConflictDoNothing();
     }
+    if (options.grants) await insertGrants(tx, created, 1, options.grants);
     return created;
   });
 
@@ -165,8 +175,95 @@ export async function createChatGroup(
   const list = await accessibleGroups(actor.id);
   return list.find((g) => g.id === group.id) ?? {
     id: group.id, title: group.title, emoji: group.emoji, isGeneral: false,
-    isPublic: group.isPublic, createdBy: group.createdBy, memberCount: 1, lastMessageAt: null,
+    isPublic: group.isPublic, createdBy: group.createdBy, memberCount: 1, lastMessageAt: null, keyVersion: group.keyVersion,
   };
+}
+
+/* ---------- ключи диалогов ---------- */
+
+export interface Grant { userId: string; wrapped: string }
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type GroupRow = typeof chatGroups.$inferSelect;
+/** Кому доступна группа: публичная — всем, закрытая — участникам и создателю. null — всем. */
+async function audience(tx: Tx | typeof db, group: Pick<GroupRow, 'id' | 'isPublic' | 'createdBy'>): Promise<Set<string> | null> {
+  if (group.isPublic) return null;
+  const rows = await tx.select({ id: chatGroupMembers.profileId }).from(chatGroupMembers).where(eq(chatGroupMembers.groupId, group.id));
+  return new Set([...rows.map((r) => r.id), ...(group.createdBy ? [group.createdBy] : [])]);
+}
+async function insertGrants(tx: Tx, group: GroupRow, version: number, grants: Grant[]) {
+  const allowed = await audience(tx, group);
+  if (allowed && grants.some((g) => !allowed.has(g.userId))) throw new ApiError(400, 'Ключ можно выдать только участнику группы.');
+  const real = new Set((await tx.select({ id: profiles.id }).from(profiles).where(inArray(profiles.id, grants.map((g) => g.userId)))).map((r) => r.id));
+  const rows = grants.filter((g) => real.has(g.userId)).map((g) => ({ groupId: group.id, userId: g.userId, keyVersion: version, wrappedKey: g.wrapped }));
+  // Уже выданный ключ не перезаписывается: чужая испорченная обёртка его не заменит.
+  if (rows.length) await tx.insert(dialogKeys).values(rows).onConflictDoNothing();
+}
+/** Мои ключи диалогов и те, кому ключ ещё не выдан (их допишет клиент любого участника с ключом). */
+export async function chatKeys(actorId: string) {
+  const mine = await db.select({ groupId: dialogKeys.groupId, keyVersion: dialogKeys.keyVersion, wrapped: dialogKeys.wrappedKey }).from(dialogKeys).where(eq(dialogKeys.userId, actorId));
+  const ids = [...new Set(mine.map((m) => m.groupId))];
+  if (!ids.length) return { grants: [], missing: [] };
+  const [groups, everyone, given] = await Promise.all([
+    db.select().from(chatGroups).where(inArray(chatGroups.id, ids)),
+    db.select({ userId: userKeys.userId, publicKey: userKeys.publicKey }).from(userKeys),
+    db.select({ groupId: dialogKeys.groupId, userId: dialogKeys.userId, keyVersion: dialogKeys.keyVersion }).from(dialogKeys).where(inArray(dialogKeys.groupId, ids)),
+  ]);
+  const have = new Set(given.map((g) => `${g.groupId}:${g.userId}:${g.keyVersion}`));
+  const missing: { groupId: string; keyVersion: number; userId: string; publicKey: string }[] = [];
+  const open = new Set<string>();
+  for (const group of groups) {
+    const allowed = await audience(db, group);
+    if (allowed && !allowed.has(actorId)) continue;
+    open.add(group.id);
+    const versions = mine.filter((m) => m.groupId === group.id).map((m) => m.keyVersion);
+    // Новому участнику выдаём и прежние ключи: он видит всю историю группы.
+    for (const person of everyone) if (!allowed || allowed.has(person.userId)) for (const v of versions) if (!have.has(`${group.id}:${person.userId}:${v}`)) missing.push({ groupId: group.id, keyVersion: v, ...person });
+  }
+  return { grants: mine.filter((m) => open.has(m.groupId)), missing: missing.slice(0, 200) };
+}
+export async function addChatGrants(actor: Profile, groupId: string, keyVersion: number, grants: Grant[]) {
+  await requireGroupAccess(groupId, actor.id);
+  await db.transaction(async (tx) => {
+    const [group] = await tx.select().from(chatGroups).where(eq(chatGroups.id, groupId)).for('update');
+    const [own] = await tx.select({ v: dialogKeys.keyVersion }).from(dialogKeys).where(and(eq(dialogKeys.groupId, groupId), eq(dialogKeys.userId, actor.id), eq(dialogKeys.keyVersion, keyVersion)));
+    if (!group || !own) throw new ApiError(403, 'Выдать ключ может только тот, у кого он есть.');
+    await insertGrants(tx, group, keyVersion, grants);
+  });
+  await publishChat({ kind: 'groups', groupId });
+  return { ok: true };
+}
+/** Новый ключ диалога, например после удаления участника. Прежние сообщения остаются под старым ключом. */
+export async function rotateChatKey(actor: Profile, groupId: string, body: { keyVersion: number; title: string; grants: Grant[] }) {
+  if (!isSealed(body.title)) throw new ApiError(400, 'Название группы должно быть зашифровано.');
+  await db.transaction(async (tx) => {
+    const [group] = await tx.select().from(chatGroups).where(eq(chatGroups.id, groupId)).for('update');
+    if (!group) throw new ApiError(404, 'Группа чата не найдена.');
+    if (group.createdBy !== actor.id) throw new ApiError(403, 'Ключ группы меняет только её создатель.');
+    if (!group.keyVersion || body.keyVersion !== group.keyVersion + 1) throw new ApiError(409, 'Ключ чата уже сменился.', { code: 'key_rotated' });
+    if (!body.grants.some((g) => g.userId === actor.id)) throw new ApiError(400, 'Неверный список получателей ключа.');
+    await insertGrants(tx, group, body.keyVersion, body.grants);
+    await tx.update(chatGroups).set({ keyVersion: body.keyVersion, title: body.title }).where(eq(chatGroups.id, groupId));
+  });
+  await publishChat({ kind: 'groups', groupId });
+  return { ok: true };
+}
+export async function groupPeople(actor: Profile, groupId: string) {
+  const group = await requireGroupAccess(groupId, actor.id);
+  const allowed = await audience(db, group);
+  const rows = await db.select({ id: profiles.id, name: profiles.name, color: profiles.color, avatar: profiles.avatar, publicKey: userKeys.publicKey }).from(profiles).leftJoin(userKeys, eq(userKeys.userId, profiles.id));
+  return { people: rows.filter((r) => !allowed || allowed.has(r.id)), createdBy: group.createdBy, isPublic: group.isPublic };
+}
+export async function removeGroupMember(actor: Profile, groupId: string, profileId: string) {
+  const [group] = await db.select().from(chatGroups).where(eq(chatGroups.id, groupId));
+  if (!group || group.isPublic) throw new ApiError(400, 'Из общей группы нельзя убрать участника.');
+  if (group.createdBy !== actor.id && profileId !== actor.id) throw new ApiError(403, 'Убрать участника может только создатель группы.');
+  if (profileId === group.createdBy) throw new ApiError(400, 'Создателя группы убрать нельзя.');
+  await db.transaction(async (tx) => {
+    await tx.delete(chatGroupMembers).where(and(eq(chatGroupMembers.groupId, groupId), eq(chatGroupMembers.profileId, profileId)));
+    await tx.delete(dialogKeys).where(and(eq(dialogKeys.groupId, groupId), eq(dialogKeys.userId, profileId)));
+  });
+  await publishChat({ kind: 'groups', groupId });
+  return { ok: true, rotate: group.keyVersion > 0 };
 }
 
 export async function deleteChatGroup(actor: Profile, groupId: string) {
@@ -215,13 +312,16 @@ const MENTION_MAX = 12;
 const MENTION_RE = /@([\p{L}\p{N}_.-]{2,40})/gu;
 
 async function notifyMentions(
-  group: { id: string; title: string; isPublic: boolean },
+  group: { id: string; title: string; isPublic: boolean; keyVersion: number },
   text: string,
-  actor: Profile
+  actor: Profile,
+  mentions: string[]
 ) {
-  if (!text.includes('@')) return;
+  // Текст зашифрованного чата сервер не видит: кого упомянули, сообщает клиент.
+  const sealed = group.keyVersion > 0;
+  if (sealed ? !mentions.length : !text.includes('@')) return;
   const tokens = [...new Set(Array.from(text.matchAll(MENTION_RE), (m) => m[1].toLocaleLowerCase('ru')))];
-  if (!tokens.length) return;
+  if (!sealed && !tokens.length) return;
 
   const select = { id: profiles.id, name: profiles.name, login: profiles.login, emailEnc: profiles.emailEnc, emailNotify: profiles.emailNotify };
   const people = group.isPublic
@@ -245,7 +345,7 @@ async function notifyMentions(
     if (Date.now() - last < MENTION_COOLDOWN_MS) continue;
     const name = (person.name || '').toLocaleLowerCase('ru');
     const login = (person.login || '').toLocaleLowerCase('ru');
-    const hit = tokens.some((t) =>
+    const hit = sealed ? mentions.includes(person.id) : tokens.some((t) =>
       login === t || name.startsWith(t) || name.split(/\s+/).some((part) => t.length >= 3 && part.startsWith(t))
     );
     if (!hit) continue;
@@ -255,7 +355,7 @@ async function notifyMentions(
     sent += 1;
     // Письмо уходит через очередь: сломанный SMTP не влияет на чат.
     void chatMentionMail({
-      name: person.name, author: actor.name, groupTitle: group.title, preview, url: base,
+      name: person.name, author: actor.name, groupTitle: sealed ? null : group.title, preview: sealed ? 'Текст зашифрован, поэтому в письме его нет. Откройте чат, чтобы прочитать.' : preview, url: base,
     }).then((mail) => enqueueMail('chatMention', email, mail.subject, mail.html, mail.text, { profileId: person.id }))
       .catch((error: unknown) => console.error('Chat mention enqueue failed:', error));
   }
@@ -264,9 +364,12 @@ async function notifyMentions(
 export async function sendChatMessage(
   actor: Profile,
   groupId: string,
-  payload: { text: string; attachmentIds: string[] }
+  payload: { text: string; attachmentIds: string[]; names?: Record<string, string>; mentions?: string[]; keyVersion?: number }
 ): Promise<ChatMessage> {
   const group = await requireGroupAccess(groupId, actor.id);
+  const sealed = group.keyVersion > 0;
+  if (sealed && payload.keyVersion !== group.keyVersion) throw new ApiError(409, 'Ключ чата сменился. Получаем новый.', { code: 'key_rotated', keyVersion: group.keyVersion });
+  if (sealed ? payload.text !== '' && !isSealed(payload.text) : payload.text.length > 8000) throw new ApiError(400, 'Сообщение должно быть зашифровано и не длиннее 8000 символов.');
   const text = payload.text.trim();
   const ids = [...new Set(payload.attachmentIds)];
   if (!text && !ids.length) throw new ApiError(400, 'Введите сообщение или прикрепите файл.');
@@ -276,10 +379,19 @@ export async function sendChatMessage(
     const rows = await db.select().from(chatFiles).where(and(eq(chatFiles.groupId, groupId), inArray(chatFiles.id, ids)));
     if (rows.length !== ids.length) throw new ApiError(400, 'Некоторые вложения не найдены.');
     const byId = new Map(rows.map((r) => [r.id, toAttachmentRef(r)]));
-    attachments = ids.map((id) => byId.get(id)!);
+    attachments = ids.map((id) => {
+      const ref = byId.get(id)!, name = payload.names?.[id];
+      if (!sealed) return ref;
+      if (!isSealed(name) || ref.mime !== ENCRYPTED_MIME) throw new ApiError(400, 'Вложение должно быть зашифровано.');
+      return { ...ref, name };
+    });
   }
 
-  const [inserted] = await db.insert(chatMessages).values({
+  const inserted = await db.transaction(async (tx) => {
+    // Шифрование сервера и смена ключа держат эту строку: открытое сообщение не проскочит следом.
+    const [now] = await tx.select({ v: chatGroups.keyVersion }).from(chatGroups).where(eq(chatGroups.id, groupId)).for('share');
+    if (now?.v !== group.keyVersion) throw new ApiError(409, 'Ключ чата сменился. Получаем новый.', { code: 'key_rotated', keyVersion: now?.v ?? 0 });
+    return (await tx.insert(chatMessages).values({
     groupId,
     authorId: actor.id,
     authorName: actor.name,
@@ -287,7 +399,8 @@ export async function sendChatMessage(
     text,
     attachments,
     reactions: {},
-  }).returning();
+  }).returning())[0];
+  });
 
   const message = serializeMessage(inserted);
   const preview = (text || (attachments[0] ? `📎 ${attachments[0].name}` : '')).slice(0, 120);
@@ -297,10 +410,10 @@ export async function sendChatMessage(
     messageId: message.id,
     authorId: actor.id,
     authorName: actor.name,
-    groupTitle: group.title,
-    preview,
+    // Зашифрованный текст клиент получает отдельным запросом и расшифровывает сам.
+    ...(sealed ? { sealed: true } : { groupTitle: group.title, preview }),
   });
-  void notifyMentions(group, text, actor).catch((error: unknown) => console.error('Chat mention notify failed:', error));
+  void notifyMentions(group, text, actor, payload.mentions ?? []).catch((error: unknown) => console.error('Chat mention notify failed:', error));
   return message;
 }
 
@@ -335,16 +448,18 @@ export async function toggleChatReaction(
 }
 
 export async function uploadChatFile(actor: Profile, groupId: string, name: string, bytes: Buffer): Promise<NodeAttachment> {
-  await requireGroupAccess(groupId, actor.id);
-  if (!bytes.length || bytes.length > MAX_FILE_BYTES) {
+  const group = await requireGroupAccess(groupId, actor.id);
+  const sealed = group.keyVersion > 0;
+  if (sealed && !isSealedFile(bytes)) throw new ApiError(400, 'Чат зашифрован: файл должен быть зашифрован на устройстве.');
+  if (!bytes.length || bytes.length > MAX_FILE_BYTES + (sealed ? FILE_OVERHEAD : 0)) {
     throw new ApiError(413, 'Допустимый размер файла — до 10 МБ.');
   }
   const safeName = Array.from(name.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim()).slice(0, 120).join('') || 'Вложение';
   const row: typeof chatFiles.$inferSelect = {
     id: randomUUID(),
     groupId,
-    name: safeName,
-    mime: detectMime(bytes, safeName),
+    name: sealed ? 'encrypted' : safeName,
+    mime: sealed ? ENCRYPTED_MIME : detectMime(bytes, safeName),
     size: bytes.length,
     createdAt: new Date(),
   };

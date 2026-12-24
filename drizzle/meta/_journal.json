@@ -71,6 +71,13 @@
       "when": 1798045595610,
       "tag": "0009_encryption_devices_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798090004950,
+      "tag": "0010_encrypt_all_recovery_qr",
+      "breakpoints": true
     }
   ]
 }

@@ -219,9 +219,10 @@ if (-not $publicUrl) {
 }
 try {
     $keyState = Invoke-RestMethod -Uri ($browserUrl + '/api/board/keys/status') -UseBasicParsing -TimeoutSec 5
-    if ($keyState.recoveryConfigured -eq $false) {
-        Write-WarnLine 'Ключ восстановления владельца не создан. Без него нельзя помочь тому, кто забыл и пароль, и фразу.'
-        Write-Host '  Создать: войдите как владелец -> кабинет -> вкладка «Шифрование».' -ForegroundColor Gray
+    if ($keyState.activated -eq $false) {
+        Write-WarnLine 'Шифрование сервера не активировано.'
+        Write-Host '  Включить: войдите как владелец -> кабинет -> вкладка «Шифрование» -> «Зашифровать».' -ForegroundColor Gray
+        Write-Host '  Без ключа владельца нельзя вернуть доступ тому, кто забыл и пароль, и секретное слово.' -ForegroundColor Gray
     }
 } catch {
     # Проверка необязательная: сервер уже запущен.

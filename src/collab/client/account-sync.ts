@@ -6,6 +6,7 @@ import type { Directory, Project } from '../protocol';
 import { newId } from '../protocol';
 import { planUnion, type SyncResult } from '../sync-merge';
 import { api, createServerMap, RequestFailure, sendJson } from './api';
+import { store } from './store';
 import { grantMissing, keyStatus, loadKeys } from './keyring';
 
 /**
@@ -21,10 +22,10 @@ const DELETED_KEY = 'tentacles-deleted-ids';
 const TOMBSTONE_MS = 10 * 60_000;
 
 function readJson<T>(name: string, fallback: T): T {
-  try { return (JSON.parse(localStorage.getItem(name) || 'null') ?? fallback) as T; } catch { return fallback; }
+  try { return (JSON.parse(store.getItem(name) || 'null') ?? fallback) as T; } catch { return fallback; }
 }
 function writeJson(name: string, value: unknown) {
-  try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* места нет: повторим при следующем проходе */ }
+  try { store.setItem(name, JSON.stringify(value)); } catch { /* места нет: повторим при следующем проходе */ }
 }
 const knownIds = () => new Set(readJson<string[]>(KNOWN_KEY, []));
 
@@ -54,9 +55,9 @@ export async function clearSyncedMaps() {
   if (!ws?.maps || !directory?.profile) return;
   const online = new Set(directory.projects.map((p) => p.id));
   const maps = ws.maps.filter((m) => !online.has(m.id) || hasUnsentEdits(m));
-  for (const id of online) if (!maps.some((m) => m.id === id)) localStorage.removeItem(`tentacles-shared-base:${id}`);
+  for (const id of online) if (!maps.some((m) => m.id === id)) store.removeItem(`tentacles-shared-base:${id}`);
   writeJson('tentacles_workspace_v1', { ...ws, maps, activeMapId: maps[0]?.id ?? '' });
-  for (const name of ['tentacles_directory_cache_v1', 'tentacles_active_project', 'tentacles_local_backup']) localStorage.removeItem(name);
+  for (const name of ['tentacles_directory_cache_v1', 'tentacles_active_project', 'tentacles_local_backup']) store.removeItem(name);
 }
 
 const baseOf = (id: string) => readJson<MindMapDoc | null>(`tentacles-shared-base:${id}`, null);
@@ -73,8 +74,8 @@ function migrateMapKeys(oldId: string, id: string) {
   if (oldId === id) return;
   try {
     for (const name of ['tentacles-style', 'tentacles-offline-draft']) {
-      const value = localStorage.getItem(`${name}:${oldId}`);
-      if (value !== null) { localStorage.setItem(`${name}:${id}`, value); localStorage.removeItem(`${name}:${oldId}`); }
+      const value = store.getItem(`${name}:${oldId}`);
+      if (value !== null) { store.setItem(`${name}:${id}`, value); store.removeItem(`${name}:${oldId}`); }
     }
   } catch { /* только оформление */ }
 }

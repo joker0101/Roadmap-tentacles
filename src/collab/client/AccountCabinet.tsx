@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { createPortal } from 'react-dom';
 import { BackupsTab, JournalTab } from './SafetyTabs';
 import { EncryptionTab } from './EncryptionTab';
-import { afterLogin, forgetKeysOnDevice, wrapForNewPassword } from './keyring';
+import { afterLogin, forgetKeysOnDevice, linkWord, loadKeys, openTicketText, wrapForNewPassword, wrapWithWord } from './keyring';
+import { ApproveDevice } from './ApproveDevice';
 import { clearSyncedMaps } from './account-sync';
 import { AlertTriangle, Check, Copy, Crown, Database, History, ImagePlus, LifeBuoy, LoaderCircle, Lock, LogOut, Mail, Monitor, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, Trash2, User, X } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -235,6 +236,7 @@ function SecurityTab({ account, run, changed }: { account: AccountInfo; run: Run
       if (next !== next2) throw new Error('Пароли не совпадают.');
       changed(await api<AccountInfo>('account/credentials', sendJson('POST', { login, password: next, secretQuestion: question, secretAnswer: answer })), 'Готово! Теперь входите на любом устройстве по логину и паролю.');
       await afterLogin(next).catch(() => {});
+      await linkWord(answer).catch(() => {});
       window.dispatchEvent(new CustomEvent('tentacles:keys-unlocked'));
       setNext(''); setNext2(''); setAnswer('');
     })}>
@@ -251,17 +253,18 @@ function SecurityTab({ account, run, changed }: { account: AccountInfo; run: Run
   return <div className="space-y-4">
     <form className={`${card} space-y-2`} onSubmit={submit(async () => {
       if (next !== next2) throw new Error('Новые пароли не совпадают.');
-      changed(await api<AccountInfo>('account/password', sendJson('POST', { current, next, wrap: await wrapForNewPassword(next) })), 'Пароль изменён. Остальные устройства вышли из аккаунта.');
+      changed(await api<AccountInfo>('account/password', sendJson('POST', { current: current || undefined, next, wrap: await wrapForNewPassword(next) })), 'Пароль изменён. Остальные устройства вышли из аккаунта.');
       setCurrent(''); setNext(''); setNext2('');
     })}>
       <div className={caption}>Сменить пароль</div>
-      {pw(current, setCurrent, 'Текущий пароль')}
+      {pw(current, setCurrent, 'Текущий пароль (можно не вводить: вы уже вошли)')}
+      <p className="text-[11px] text-slate-400">Без текущего пароля мы предупредим вас письмом и уведомлением.</p>
       <div className="grid gap-2 sm:grid-cols-2">{pw(next, setNext, 'Новый пароль', 'new-password')}{pw(next2, setNext2, 'Повторите новый', 'new-password')}</div>
       <button className={primary}>Сменить пароль</button>
     </form>
 
     <form className={`${card} space-y-2`} onSubmit={submit(async () => {
-      changed(await api<AccountInfo>('account/secret', sendJson('POST', { password: confirm, question, answer })), 'Секретное слово обновлено.');
+      changed(await api<AccountInfo>('account/secret', sendJson('POST', { password: confirm, question, answer, wordWrap: await wrapWithWord(answer) })), 'Секретное слово обновлено. Оно вернёт и пароль, и зашифрованные данные.');
       setAnswer(''); setConfirm('');
     })}>
       <div className={caption}>Секретное слово (резерв, если нет доступа к почте)</div>
@@ -274,7 +277,7 @@ function SecurityTab({ account, run, changed }: { account: AccountInfo; run: Run
 
     <form className={`${card} space-y-2`} onSubmit={submit(async () => {
       const pendingEmail = email.trim();
-      const updated = await api<AccountInfo>('account/email', sendJson('POST', { password: confirm, email: pendingEmail || null }));
+      const updated = await api<AccountInfo>('account/email', sendJson('POST', { password: confirm || undefined, email: pendingEmail || null }));
       changed(updated, pendingEmail ? 'Код отправлен на почту. Подтвердите адрес.' : 'Почта отвязана.');
       if (pendingEmail) requestEmailConfirmation(pendingEmail);
       setEmail(''); setConfirm('');
@@ -282,7 +285,8 @@ function SecurityTab({ account, run, changed }: { account: AccountInfo; run: Run
       <div className={caption}>Электронная почта для восстановления</div>
       <p className="text-[11px] text-slate-400">{account.emailMasked ? `Привязана: ${account.emailMasked}` : 'Почта не привязана.'} {account.emailRecovery ? '' : 'Отправку писем владелец сервера пока не настроил — используйте секретное слово.'}</p>
       <input type="email" className={field} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Новый адрес (пусто — отвязать)" />
-      {pw(confirm, setConfirm, 'Текущий пароль для подтверждения')}
+      {pw(confirm, setConfirm, 'Текущий пароль (необязательно)')}
+      <p className="text-[11px] text-slate-400">Пароль можно не вводить: вы уже вошли. Прежняя почта работает, пока вы не подтвердите новую. На прежнюю придёт письмо, по которому смену можно отменить 48 часов.</p>
       <button className={primary}>Сохранить почту</button>
       {account.emailPendingMasked && <div className="space-y-2 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">
         <div className="text-[12px] leading-relaxed text-amber-200">Мы отправили код на <b>{account.emailPendingMasked}</b>. Введите его, чтобы подтвердить почту — до этого адрес для восстановления не используется.</div>
@@ -313,6 +317,8 @@ function DevicesTab({ run }: { run: Run }) {
   const [joined, setJoined] = useState(false);
   const [copied, setCopied] = useState(false);
   const baseline = useRef(0);
+  const [code, setCode] = useState('');
+  const [approving, setApproving] = useState('');
 
   const load = useCallback(async () => {
     const res = await api<{ devices: Device[] }>('devices');
@@ -375,6 +381,14 @@ function DevicesTab({ run }: { run: Run }) {
         </div>
         <button type="button" className="text-[11px] text-slate-400 hover:text-slate-200" onClick={() => setQr(null)}>Отмена</button>
       </div>}
+    </div>
+
+    <div className={card}>
+      <div className={caption}>Пустить другое устройство</div>
+      {approving ? <ApproveDevice by={{ code: approving }} onClose={() => { setApproving(''); setCode(''); void run(async () => { await load(); }); }} /> : <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); setApproving(code.trim()); }}>
+        <p className="text-[12px] leading-relaxed text-slate-300">На новом устройстве нажмите «Войти» → «Войти с другого устройства». Наведите на QR камеру телефона, где вы вошли, или введите код здесь.</p>
+        <div className="flex gap-2"><input required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX" maxLength={12} autoCapitalize="characters" autoComplete="off" className={`${field} font-mono`} /><button className={primary}>Проверить</button></div>
+      </form>}
     </div>
 
     <div className={card}>
@@ -492,7 +506,12 @@ function SupportTab({ account, run }: { account: AccountInfo; run: Run }) {
   const [data, setData] = useState<{ isAdmin: boolean; mine: SupportTicket[]; inbox: SupportTicket[] } | null>(null);
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [view, setView] = useState<'mine' | 'inbox'>(account.isAdmin ? 'inbox' : 'mine');
-  const load = useCallback(async () => setData(await api('support')), []);
+  const load = useCallback(async () => {
+    const res = await api<{ isAdmin: boolean; mine: SupportTicket[]; inbox: SupportTicket[] }>('support');
+    await loadKeys().catch(() => {});
+    const open = (list: SupportTicket[], side: 'a' | 'o') => Promise.all(list.map(async (t) => ({ ...t, ...await openTicketText(t, side) })));
+    setData({ ...res, mine: await open(res.mine, 'a'), inbox: await open(res.inbox, 'o') });
+  }, []);
   useEffect(() => { void run(load); }, [load, run]);
 
   const ticket = (t: SupportTicket, admin: boolean) => <div key={t.id} className="space-y-1.5 rounded-xl border border-white/8 p-3 text-[12px]">
@@ -516,7 +535,7 @@ function SupportTab({ account, run }: { account: AccountInfo; run: Run }) {
   return <div className="space-y-4">
     <form className={`${card} space-y-2`} onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('support', sendJson('POST', { subject, text })); setSubject(''); setText(''); await load(); setView('mine'); }); }}>
       <div className={caption}>Написать в поддержку</div>
-      <p className="text-[11px] text-slate-400">Сообщение получит владелец сервера и автор программы. Ответ появится здесь же.</p>
+      <p className="text-[11px] text-slate-400">Сообщение получит владелец сервера. Ответ появится здесь же.</p>
       <input className={field} maxLength={120} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Тема (например: не открывается карта)" />
       <textarea rows={4} required maxLength={4000} className={field} value={text} onChange={(e) => setText(e.target.value)} placeholder="Опишите, что случилось или что хотите предложить" />
       <button className={primary}><Send size={14} />Отправить</button>

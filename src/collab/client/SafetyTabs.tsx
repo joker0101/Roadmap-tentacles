@@ -42,6 +42,29 @@ const EVENT_LABEL: Record<string, { text: string; tone: 'ok' | 'warn' | 'bad' | 
   recovery_request: { text: 'Запрос на восстановление доступа', tone: 'warn' },
   recovery_consent: { text: 'Согласие на восстановление', tone: 'warn' },
   recovery_declined: { text: 'Отказ от восстановления', tone: 'info' },
+  new_device: { text: 'Вход с нового устройства', tone: 'warn' },
+  not_me: { text: '«Это не я»: доступ закрыт', tone: 'bad' },
+  sessions_revoked: { text: 'Отключены устройства', tone: 'warn' },
+  password_set: { text: 'Задан новый пароль', tone: 'warn' },
+  email_changed: { text: 'Сменена почта', tone: 'warn' },
+  email_rollback: { text: 'Возвращена прежняя почта', tone: 'warn' },
+  recover_code: { text: 'Запрошен код для сброса пароля', tone: 'info' },
+  qr_approved: { text: 'Подтверждено новое устройство', tone: 'ok' },
+  qr_denied: { text: 'Новое устройство отклонено', tone: 'warn' },
+  comment_deleted: { text: 'Удалён комментарий', tone: 'info' },
+  owner_key_used: { text: 'Использован ключ владельца', tone: 'bad' },
+  recovery_cancelled: { text: 'Восстановление отменено', tone: 'info' },
+  recovery_checks: { text: 'Владелец сверил ответы', tone: 'info' },
+  recovery_wait_skipped: { text: 'Ожидание пропущено', tone: 'warn' },
+  recovery_rejected: { text: 'Восстановление отклонено', tone: 'info' },
+  recovery_view_open: { text: 'Владелец открыл просмотр данных', tone: 'bad' },
+  recovery_view_close: { text: 'Просмотр данных закрыт', tone: 'warn' },
+  recovery_pressed: { text: 'Владелец восстановил доступ', tone: 'warn' },
+  recovery_code_sent: { text: 'Отправлен код восстановления', tone: 'warn' },
+  recovery_code_used: { text: 'Код восстановления введён', tone: 'warn' },
+  recovery_key_saved: { text: 'Владелец сохранил ключ', tone: 'ok' },
+  server_encrypt_start: { text: 'Начато шифрование сервера', tone: 'info' },
+  server_encrypt_done: { text: 'Сервер зашифрован', tone: 'ok' },
   recovery_escrow_read: { text: 'Владелец открыл копию ключа', tone: 'warn' },
   recovery_done: { text: 'Доступ восстановлен через поддержку', tone: 'warn' },
   recovery_key_created: { text: 'Ключ восстановления сервера', tone: 'warn' },
@@ -64,9 +87,10 @@ function Empty({ children }: { children: ReactNode }) {
 
 export function JournalTab() {
   const [data, setData] = useState<JournalData | null>(null);
+  const [audit, setAudit] = useState<(SecurityEvent & { id: string; actor: string })[] | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
-    try { setData(await api<JournalData>('account/security')); setError(''); }
+    try { setData(await api<JournalData>('account/security')); setAudit((await api<{ audit: (SecurityEvent & { id: string; actor: string })[] }>('account/audit')).audit); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить журнал.'); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -131,6 +155,16 @@ export function JournalTab() {
             </ul>
           </div>
         ))}
+      </div>
+
+      <div className={card} data-testid="audit-log">
+        <div className={caption}>Важные действия · запись нельзя изменить или удалить</div>
+        <p className="mb-2.5 text-[11.5px] leading-snug text-slate-400">Входы, пароль, почта, восстановление, просмотр данных владельцем и ключ владельца. База данных не даёт программе править эти записи.</p>
+        {audit && (audit.length === 0 ? <Empty>Записей пока нет.</Empty> : <ul className="thin-scroll max-h-80 space-y-1.5 overflow-y-auto">
+          {audit.map((e) => { const label = EVENT_LABEL[e.type] ?? { text: e.type, tone: 'info' as const }; return <li key={e.id} className="rounded-lg bg-black/20 px-2.5 py-1.5 text-[11.5px] text-slate-300">
+            <div className="flex flex-wrap items-baseline gap-x-2"><span className="whitespace-nowrap text-slate-500">{stamp(e.at)}</span><span className={`font-semibold ${TONE_CLASS[label.tone]}`}>{label.text}</span>{data?.scope === 'all' && e.login && <span className="text-slate-400">{e.login}</span>}</div>
+            <div className="mt-0.5 text-[10.5px] text-slate-500">{[e.actor === 'owner' ? 'владелец сервера' : e.actor === 'server' ? 'программа' : null, e.ip && `IP ${e.ip}`, e.device, e.detail].filter(Boolean).join(' · ')}</div></li>; })}
+        </ul>)}
       </div>
     </div>
   );

@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { db } from '@/db';
-import { attachments, backups, drafts, invites, mapKeys, members, profiles, projects, serverSettings, userKeys, versions } from '@/db/schema';
+import { attachments, backups, dialogKeys, drafts, invites, mapKeys, members, profiles, projects, supportTickets, userKeys, versions } from '@/db/schema';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { findPlaintext, isSealedFile } from '../crypto/envelope';
 import { docSchema } from '../document';
@@ -10,8 +10,14 @@ import type { Profile } from '../protocol';
 import { ENCRYPTED_MIME, storedPath } from './files';
 import { ApiError } from './http';
 import { conflict, lockProject, summary, writeVersion } from './projects';
-import { publish } from './realtime';
+import { publish, publishChat } from './realtime';
+import { fromB64, sealTo } from '../crypto/core';
+import { isSupportSealed, readBox, writeBox } from '../crypto/support-box';
 import { logSecurity } from './security';
+import { isServerSealed, serverOpen, serverSeal } from './secrets';
+import { encryptedAt, mailRecoveryOn, recoveryKey, requireAdmin, saveRecoveryKey } from './settings';
+
+export { recoveryKey } from './settings';
 
 /* ---------- ключи пользователя: сервер хранит только обёртки ---------- */
 
@@ -24,36 +30,44 @@ export const wrapSchema = z.object({
 });
 export type Wrap = z.infer<typeof wrapSchema>;
 export const createKeysSchema = z.object({ publicKey: b64(32), wrap: wrapSchema, escrow: wrappedMapKey.or(z.literal('')), escrowVersion: z.number().int().min(0), consentTextVersion: z.number().int().optional(), replace: z.boolean().default(false) });
-export const updateKeysSchema = z.object({ publicKey: b64(32), wrap: wrapSchema.optional(), escrow: wrappedMapKey.optional(), escrowVersion: z.number().int().min(1).optional(), seedConfirmed: z.boolean().optional() });
+export const updateKeysSchema = z.object({ publicKey: b64(32), wrap: wrapSchema.optional(), escrow: wrappedMapKey.optional(), escrowVersion: z.number().int().min(1).optional(), mailCopy: b64(32).optional() });
 
-const RECOVERY_KEY = 'recovery_public_key';
-export async function recoveryKey(): Promise<{ publicKey: string; version: number } | null> {
-  const [row] = await db.select().from(serverSettings).where(eq(serverSettings.key, RECOVERY_KEY));
-  if (!row) return null;
-  try { return JSON.parse(row.value) as { publicKey: string; version: number }; } catch { return null; }
-}
 export async function setRecoveryKey(actorId: string, publicKey: string) {
-  const [me] = await db.select({ isAdmin: profiles.isAdmin }).from(profiles).where(eq(profiles.id, actorId));
-  if (!me?.isAdmin) throw new ApiError(403, 'Ключ восстановления создаёт только владелец сервера.');
-  const value = { publicKey, version: ((await recoveryKey())?.version ?? 0) + 1 };
-  await db.insert(serverSettings).values({ key: RECOVERY_KEY, value: JSON.stringify(value), updatedAt: new Date() })
-    .onConflictDoUpdate({ target: serverSettings.key, set: { value: JSON.stringify(value), updatedAt: new Date() } });
-  await logSecurity({ type: 'recovery_key_created', profileId: actorId, detail: `ключ восстановления, версия ${value.version}` });
-  return value;
+  await requireAdmin(actorId);
+  const value = { publicKey, version: ((await recoveryKey())?.version ?? 0) + 1, saved: false };
+  await saveRecoveryKey(value);
+  await logSecurity({ type: 'recovery_key_created', profileId: actorId, actor: 'owner', detail: `ключ владельца, версия ${value.version}` });
+  return { publicKey, version: value.version };
+}
+/** Владелец закрыл окно с ключом: слова скопированы, галочка стоит. Сами слова сюда не приходят. */
+export async function confirmRecoverySaved(actorId: string) {
+  await requireAdmin(actorId);
+  const key = await recoveryKey();
+  if (!key) throw new ApiError(409, 'Ключ владельца ещё не создан.');
+  await saveRecoveryKey({ ...key, saved: true });
+  await logSecurity({ type: 'recovery_key_saved', profileId: actorId, actor: 'owner', detail: 'владелец подтвердил, что сохранил ключ в двух экземплярах в разных местах' });
+  return { ok: true };
 }
 
-export async function myKeys(actorId: string) {
-  const [[row], grants, recovery] = await Promise.all([
+export async function myKeys(actorId: string): Promise<Awaited<ReturnType<typeof readMyKeys>>> {
+  const mine = await readMyKeys(actorId);
+  // Ключи создали в ту минуту, когда шло шифрование сервера: забираем обёртки, оставшиеся у сервера.
+  if (!mine.keys || !mine.grants.some((g) => isServerSealed(g.wrapped))) return mine;
+  await db.transaction((tx) => adoptServerGrants(tx, actorId, mine.keys!.publicKey));
+  return readMyKeys(actorId);
+}
+async function readMyKeys(actorId: string) {
+  const [[row], grants, recovery, mailRecovery, sealedAt] = await Promise.all([
     db.select().from(userKeys).where(eq(userKeys.userId, actorId)),
     db.select({ projectId: mapKeys.projectId, keyVersion: mapKeys.keyVersion, wrapped: mapKeys.wrappedKey }).from(mapKeys).where(eq(mapKeys.userId, actorId)),
-    recoveryKey(),
+    recoveryKey(), mailRecoveryOn(), encryptedAt(),
   ]);
   return {
     keys: row ? {
       publicKey: row.publicKey, wrap: { encryptedPrivateKey: row.encryptedPrivateKey, salt: row.salt, kdfParams: row.kdfParams },
-      hasEscrow: Boolean(row.escrowedPrivateKey), escrowVersion: row.escrowVersion, seedConfirmed: row.seedConfirmed,
+      hasEscrow: Boolean(row.escrowedPrivateKey), escrowVersion: row.escrowVersion, hasWord: Boolean(row.wordWrap), hasMailCopy: Boolean(row.mailCopy),
     } : null,
-    grants, recovery,
+    grants, recovery: recovery && { publicKey: recovery.publicKey, version: recovery.version }, mailRecovery, serverEncrypted: Boolean(sealedAt),
   };
 }
 
@@ -66,20 +80,52 @@ export async function createKeys(actor: Profile, body: z.infer<typeof createKeys
     if (body.replace) {
       // Осознанный сброс: старые обёртки ключей карт новым ключом не открыть.
       await tx.delete(mapKeys).where(eq(mapKeys.userId, actor.id));
+      await tx.delete(dialogKeys).where(eq(dialogKeys.userId, actor.id));
       await tx.delete(userKeys).where(eq(userKeys.userId, actor.id));
     }
     const made = await tx.insert(userKeys).values(values).onConflictDoNothing().returning({ userId: userKeys.userId });
     if (!made.length) throw new ApiError(409, 'Ключи этого аккаунта уже созданы на другом устройстве.', { code: 'keys_exist' });
+    await adoptServerGrants(tx, actor.id, body.publicKey);
   });
+  // Участники в сети сразу выдадут новичку ключи общих чатов.
+  await publishChat({ kind: 'groups' });
   await logSecurity({ type: 'encryption_keys', profileId: actor.id, detail: body.replace ? 'ключи шифрования созданы заново' : 'созданы ключи шифрования' });
   return myKeys(actor.id);
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/** Первый вход после шифрования сервера: ключи, которые держал сервер, переходят на публичный ключ пользователя. */
+async function adoptServerGrants(tx: Tx, userId: string, publicKey: string) {
+  const pub = await fromB64(publicKey);
+  const move = async (stored: string) => { const raw = serverOpen('grant', stored); return raw ? sealTo(pub, await fromB64(raw)) : null; };
+  for (const g of await tx.select().from(mapKeys).where(eq(mapKeys.userId, userId))) {
+    const next = isServerSealed(g.wrappedKey) && await move(g.wrappedKey);
+    if (next) await tx.update(mapKeys).set({ wrappedKey: next }).where(and(eq(mapKeys.projectId, g.projectId), eq(mapKeys.userId, userId), eq(mapKeys.keyVersion, g.keyVersion)));
+  }
+  for (const g of await tx.select().from(dialogKeys).where(eq(dialogKeys.userId, userId))) {
+    const next = isServerSealed(g.wrappedKey) && await move(g.wrappedKey);
+    if (next) await tx.update(dialogKeys).set({ wrappedKey: next }).where(and(eq(dialogKeys.groupId, g.groupId), eq(dialogKeys.userId, userId), eq(dialogKeys.keyVersion, g.keyVersion)));
+  }
+  const [me] = await tx.select({ isAdmin: profiles.isAdmin }).from(profiles).where(eq(profiles.id, userId));
+  for (const t of await tx.select().from(supportTickets).where(me?.isAdmin ? undefined : eq(supportTickets.profileId, userId))) {
+    const fix = async (text: string | null) => {
+      if (!text || !isSupportSealed(text)) return text;
+      const box = readBox(text);
+      if (t.profileId === userId && isServerSealed(box.a)) box.a = (await move(box.a)) ?? box.a;
+      if (me?.isAdmin && isServerSealed(box.o)) box.o = (await move(box.o)) ?? box.o;
+      return writeBox(box);
+    };
+    const text = await fix(t.text), reply = await fix(t.reply);
+    if (text !== t.text || reply !== t.reply) await tx.update(supportTickets).set({ text: text!, reply }).where(eq(supportTickets.id, t.id));
+  }
 }
 
 export async function updateKeys(actorId: string, body: z.infer<typeof updateKeysSchema>) {
   const patch: Partial<typeof userKeys.$inferInsert> = {};
   if (body.wrap) Object.assign(patch, { encryptedPrivateKey: body.wrap.encryptedPrivateKey, salt: body.wrap.salt, kdfParams: body.wrap.kdfParams });
   if (body.escrow && body.escrowVersion) Object.assign(patch, { escrowedPrivateKey: body.escrow, escrowVersion: body.escrowVersion });
-  if (body.seedConfirmed !== undefined) patch.seedConfirmed = body.seedConfirmed;
+  // Копия для «Восстановления одним письмом»: принимаем, только пока владелец держит эту настройку включённой.
+  if (body.mailCopy && await mailRecoveryOn()) patch.mailCopy = serverSeal('mail-copy', body.mailCopy);
   if (!Object.keys(patch).length) throw new ApiError(400, 'Нечего сохранять.');
   const saved = await db.update(userKeys).set(patch).where(and(eq(userKeys.userId, actorId), eq(userKeys.publicKey, body.publicKey))).returning({ id: userKeys.userId });
   if (!saved.length) throw new ApiError(409, 'Ключи аккаунта изменились. Обновите страницу.');
@@ -131,7 +177,7 @@ export async function rekeyProject(projectId: string, actor: Profile, body: { cu
     if (!body.grants.some((g) => g.userId === actor.id) || body.grants.some((g) => !list.has(g.userId))) throw new ApiError(400, 'Неверный список получателей ключа.');
     const first = project.keyVersion === 0;
     const saved = await writeVersion(tx, project, checked.data as MindMapDoc, actor, first ? 'Карта зашифрована' : 'Ключ карты сменён', body.operationId);
-    await tx.update(projects).set({ keyVersion: body.keyVersion, ...(first ? { publishToken: null, publishedAt: null, publishedRevision: null, publishedDocument: null } : {}) }).where(eq(projects.id, projectId));
+    await tx.update(projects).set({ keyVersion: body.keyVersion, ...(first ? { publishToken: null, publishedAt: null, publishedRevision: null, publishedDocument: null, description: '' } : {}) }).where(eq(projects.id, projectId));
     // Старые ссылки-приглашения несут старый ключ: после смены ключа они бесполезны.
     await tx.update(invites).set({ revoked: true }).where(eq(invites.projectId, projectId));
     await tx.insert(mapKeys).values(body.grants.map((g) => ({ projectId, userId: g.userId, keyVersion: body.keyVersion, wrappedKey: g.wrapped })));

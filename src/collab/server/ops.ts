@@ -67,7 +67,7 @@ export async function listBackups(profileId: string) {
 }
 
 /** Ставит задачу в очередь и ждёт результат (до WAIT_MS). */
-export async function runBackupJob(profileId: string, action: 'backup' | 'restore', file?: string) {
+export async function runBackupJob(profileId: string, action: 'backup' | 'restore', file?: string, waitMs = WAIT_MS) {
   await requireOwner(profileId);
   if (action === 'restore' && (!file || !DB_FILE.test(file))) throw new ApiError(400, 'Выберите файл резервной копии базы данных.');
   if (action === 'restore' && !(await stat(backupPath(file!)).catch(() => null))) {
@@ -86,7 +86,7 @@ export async function runBackupJob(profileId: string, action: 'backup' | 'restor
     detail: action === 'restore' ? `восстановление из ${file}` : 'ручной запуск резервного копирования',
   });
 
-  const deadline = Date.now() + WAIT_MS;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     const done = await readText(join(QUEUE_DIR, `${id}.done`));
     if (done !== null) {

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, gt } from 'drizzle-orm';
 import type { z } from 'zod';
 import { db } from '@/db';
-import { devices, profiles } from '@/db/schema';
+import { devices, knownDevices, profiles } from '@/db/schema';
 import { PROJECT_COLORS, type Profile } from '../protocol';
 
 const SESSION = 'tentacles_session';
@@ -101,6 +101,7 @@ export async function createDevice(profileId: string, request: Request, wanted?:
   // Тот же браузер = та же строка: старая сессия заменяется новой, дубль не появляется.
   const [device] = await db.insert(devices).values({ profileId, clientId, ...fresh })
     .onConflictDoUpdate({ target: [devices.profileId, devices.clientId], set: fresh }).returning();
+  if (clientId) await db.insert(knownDevices).values({ profileId, clientId }).onConflictDoNothing();
   return { device, credential };
 }
 export function clearSessionCookie(response: Response, request: Request) {

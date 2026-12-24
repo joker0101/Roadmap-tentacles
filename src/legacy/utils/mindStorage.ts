@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { store } from '@/collab/client/store';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MapArtwork } from '../components/MapArtwork';
 import { iconLabel } from '../components/TaskIcon';
@@ -85,13 +86,13 @@ export function normalizeWorkspace(ws: MindWorkspace): MindWorkspace {
 
 export function loadWorkspace(): MindWorkspace | null {
   try {
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    const raw = store.getItem(WORKSPACE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (isValidWorkspace(parsed)) return normalizeWorkspace(parsed);
     // Одна повреждённая карта не должна уносить остальные. Исходные данные сохраняем рядом.
     const maps = Array.isArray(parsed?.maps) ? parsed.maps.filter((m: MindMapDoc) => isValidWorkspace({ ...parsed, activeMapId: String(m?.id), maps: [m] })) : [];
-    if (Array.isArray(parsed?.maps) && parsed.maps.length > maps.length) localStorage.setItem(`${WORKSPACE_STORAGE_KEY}_damaged`, raw);
+    if (Array.isArray(parsed?.maps) && parsed.maps.length > maps.length) store.setItem(`${WORKSPACE_STORAGE_KEY}_damaged`, raw);
     return maps.length ? normalizeWorkspace({ ...parsed, theme: parsed.theme ?? 'europa', maps }) : null;
   } catch {
     return null;
@@ -100,7 +101,7 @@ export function loadWorkspace(): MindWorkspace | null {
 
 export function saveWorkspace(ws: MindWorkspace): boolean {
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+    store.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
     return true;
   } catch {
     return false;

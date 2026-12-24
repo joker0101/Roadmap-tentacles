@@ -6,23 +6,28 @@ import { docSchema, mutationSchema, safeId, titleSchema, uuid } from '@/collab/d
 import { MAX_FILE_BYTES, MAX_IMPORT_BYTES, MAX_SEALED_BYTES, PROJECT_COLORS, type Profile } from '@/collab/protocol';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { eq } from 'drizzle-orm';
-import { addMembersToGroup, createChatGroup, deleteChatGroup, getChatBootstrap, listChatMessages, sendChatMessage, serveChatFile, toggleChatReaction, uploadChatFile } from './chat';
+import { addChatGrants, addMembersToGroup, chatKeys, groupPeople, removeGroupMember, rotateChatKey, createChatGroup, deleteChatGroup, getChatBootstrap, listChatMessages, sendChatMessage, serveChatFile, toggleChatReaction, uploadChatFile } from './chat';
 import { serveFile, uploadFile } from './files';
 import { publicUrl, publicHosts, systemSnapshot } from './system';
 import { ApiError, checkSetup, clearSessionCookie, deviceLabel, enforceOrigin, getProfile, getSession, input, json, publicProfile, readBytes, readJson, readSession, renewDevice, requireProfile } from './http';
-import { addGrants, archiveFile, archiveList, archiveRead, archiveWrite, createKeys, createKeysSchema, grantSchema, myKeys, projectKeys, recoveryKey, rekeyProject, setRecoveryKey, updateKeys, updateKeysSchema, wrappedMapKey, wrapSchema } from './keys';
-import { completeRecovery, decideConsent, myRecoveryLog, ownerTickets, phraseChallenge, phraseFinish, requestRecovery, resetFinish, resetView, ticketEscrow, viewConsent } from './recovery-access';
+import { addGrants, archiveFile, archiveList, archiveRead, archiveWrite, confirmRecoverySaved, createKeys, createKeysSchema, grantSchema, myKeys, projectKeys, recoveryKey, rekeyProject, setRecoveryKey, updateKeys, updateKeysSchema, wrappedMapKey, wrapSchema } from './keys';
+import { cancelByLink, cancelMine, closeExpiredViews, closeView, codeFinish, codeView, deskSettings, deskTickets, myRecoveryLog, openView, rejectTicket, requestDesk, saveChecks, saveDeskSettings, sendRecoveryCode, skipWait, viewData, viewMessages } from './recovery-desk';
+import { createLoginRequest, decideLoginRequest, finishSessionReset, pollLoginRequest, viewLoginRequest } from './login-requests';
+import { encryptionState, startEncryption } from './encrypt-server';
+import { listNotices, readNotice } from './notices';
+import { encryptedAt } from './settings';
+import { CHECK_ITEMS } from '../crypto/recovery-desk';
 import { addComment, commentCounts, deleteComment, listComments } from './comments';
 import { acceptInvite, bootstrap, createInvite, createProject, deleteProject, directory, editProject, getProject, heartbeat, importProjects, importSealed, listMembers, listVersions, previewInvite, removeMember, removeUntouchedDemo, restoreVersion, revokeInvite, roleFor } from './projects';
 import { createPairCode, createRecoveryKey, listDevices, recoverWithKey, redeemPairCode, revokeDevice, revokeOtherDevices } from './devices';
 import { changeRole, dropDraft, publication, publishProject, readDraft, readPublished, restoreProject, saveDraft, servePublishedFile, trashList, unpublishProject } from './sharing';
 import { listBackups, maintenance, restoreBackup, snapshotProject } from './backups';
 import { listBackups as listBackupFiles, runBackupJob } from './ops';
-import { readSecurityEvents } from './security';
+import { readAudit, readSecurityEvents } from './security';
 import { acquireLock, listLocks, releaseClientLocks, releaseLock } from './locks';
 import { deviceLabel as uaDeviceLabel } from '../device';
 import { listMailLog, retryMail, startMailQueue } from './mail-queue';
-import { assertInviteMailAllowed, confirmEmail, resendEmailCode, sendProjectInvite } from './accounts';
+import { assertInviteMailAllowed, confirmEmail, confirmEmailByLink, notMe, notMeHere, readWordWrap, rollbackEmail, saveWordWrap, resendEmailCode, sendProjectInvite } from './accounts';
 import { answerTicket, changeEmail, changeLogin, changePassword, changeSecret, createQrLogin, createTicket, emailRecoveryEnabled, finishEmailReset, getAccount, listTickets, login, logout, ownerLogin, recoverBySecret, redeemQrLogin, register, removeAvatarFile, secretQuestionFor, serveAvatar, sendTestEmail, setCredentials, startEmailReset, supportBadge, updateProfile, uploadAvatar } from './accounts';
 
 type Context = { params: Promise<{ segments: string[] }> };
@@ -119,8 +124,12 @@ async function dispatch(req: Request, { params }: Context) {
   }
   // ===== Ключи шифрования =====
   if (route === 'keys') {
-    // Публично только «создан ли ключ восстановления»: этим пользуется start.bat.
-    if (id === 'status' && path.length === 2 && method === 'GET') return reply({ recoveryConfigured: Boolean(await recoveryKey()) });
+    // Публично только состояние шифрования: им пользуются start.bat и форма обращения в поддержку.
+    if (id === 'status' && path.length === 2 && method === 'GET') {
+      const key = await recoveryKey();
+      // publicKey нужен форме «Не могу войти»: ответы о картах шифруются для владельца. Он открытый по своей природе.
+      return reply({ recoveryConfigured: Boolean(key), activated: Boolean(key && await encryptedAt()), publicKey: key?.publicKey ?? null });
+    }
     const actor = await requireProfile(req);
     if (path.length === 1 && method === 'GET') return reply(await myKeys(actor.id));
     if (path.length === 1 && method === 'POST') return reply(await createKeys(actor, input(createKeysSchema, await readJson(req))), 201);
@@ -129,12 +138,39 @@ async function dispatch(req: Request, { params }: Context) {
       const body = input(z.object({ publicKey: createKeysSchema.shape.publicKey }), await readJson(req));
       return reply(await setRecoveryKey(actor.id, body.publicKey), 201);
     }
+    if (id === 'recovery-saved' && path.length === 2 && method === 'POST') return reply(await confirmRecoverySaved(actor.id));
+    if (id === 'encrypt-server' && path.length === 2 && method === 'GET') return reply(await encryptionState(actor.id));
+    if (id === 'encrypt-server' && path.length === 2 && method === 'POST') return reply(await startEncryption(actor), 202);
+    if (id === 'word' && path.length === 2 && method === 'POST') return reply(await readWordWrap(req, actor.id, input(z.object({ answer: z.string().min(1).max(120) }), await readJson(req)).answer));
+    if (id === 'word' && path.length === 2 && method === 'PUT') {
+      const body = input(z.object({ answer: z.string().min(1).max(120), wrap: wrapSchema }), await readJson(req));
+      return reply(await saveWordWrap(req, actor.id, body.answer, body.wrap));
+    }
     if (id === 'log' && path.length === 2 && method === 'GET') return reply(await myRecoveryLog(actor.id));
-    if (id === 'tickets' && path.length === 2 && method === 'GET') return reply(await ownerTickets(actor.id));
-    if (id === 'tickets' && op && path.length === 3 && method === 'POST') return reply(await ticketEscrow(actor.id, input(uuid, op)));
-    if (id === 'tickets' && op && resource === 'complete' && path.length === 4 && method === 'POST') {
-      const body = input(z.object({ wrap: wrapSchema, reason: z.string().trim().max(400).default('') }), await readJson(req));
-      return reply(await completeRecovery(actor.id, input(uuid, op), body.wrap, body.reason, req));
+    if (id === 'cancel' && op && path.length === 3 && method === 'POST') return reply(await cancelMine(req, actor.id, input(uuid, op)));
+    if (id === 'settings' && path.length === 2 && method === 'GET') return reply(await deskSettings(actor.id));
+    if (id === 'settings' && path.length === 2 && method === 'PATCH') {
+      return reply(await saveDeskSettings(actor.id, input(z.object({ minItems: z.number().int().min(1).max(4).optional(), waitHours: z.number().int().min(0).max(160).optional(), mailRecovery: z.boolean().optional() }), await readJson(req))));
+    }
+    if (id === 'tickets') {
+      if (path.length === 2 && method === 'GET') return reply(await deskTickets(actor.id));
+      const ticket = input(uuid, op);
+      if (path.length === 3 && method === 'PATCH') {
+        const body = input(z.object({ checks: z.partialRecord(z.enum(CHECK_ITEMS), z.boolean()) }), await readJson(req));
+        return reply(await saveChecks(actor.id, ticket, body.checks));
+      }
+      if (path.length === 4 && method === 'POST') {
+        if (resource === 'skip-wait') return reply(await skipWait(actor.id, ticket));
+        if (resource === 'reject') return reply(await rejectTicket(actor.id, ticket));
+        if (resource === 'open') return reply(await openView(actor.id, ticket));
+        if (resource === 'close') return reply(await closeView(actor.id, ticket, url.searchParams.get('auto') === '1'));
+        if (resource === 'restore') {
+          const body = input(z.object({ code: z.string().regex(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/), wrap: wrapSchema.nullable(), reason: z.string().trim().max(400).default('') }), await readJson(req));
+          return reply(await sendRecoveryCode(req, actor.id, ticket, body));
+        }
+      }
+      if (path.length === 4 && resource === 'data' && method === 'GET') return reply(await viewData(actor.id, ticket));
+      if (path.length === 5 && resource === 'chat' && method === 'GET') return reply(await viewMessages(actor.id, ticket, input(uuid, subOp)));
     }
     throw new ApiError(404, 'Маршрут ключей не найден.');
   }
@@ -189,26 +225,41 @@ async function dispatch(req: Request, { params }: Context) {
     if (id === 'recover' && op === 'email-finish' && path.length === 3 && method === 'POST') {
       const body = input(z.object({ login: loginField, code: z.string().min(4).max(12), newPassword: pwd, deviceName }), await readJson(req));
       const made = await finishEmailReset(req, body);
+      return reply({ ...await directory(made.actor), mailCopy: made.mailCopy }, 200, made.credential);
+    }
+    // Вход и сброс с помощью устройства, где уже выполнен вход.
+    if (id === 'request' && path.length === 2 && method === 'POST') {
+      const body = input(z.object({ publicKey: createKeysSchema.shape.publicKey, purpose: z.enum(['login', 'reset']), login: loginField.optional(), origin: z.string().max(300).optional() }), await readJson(req));
+      return reply(await createLoginRequest(req, body), 201);
+    }
+    if (id === 'request' && op === 'poll' && method === 'POST') {
+      const { credential: session, actor, ...made } = { credential: undefined, actor: null, ...await pollLoginRequest(req, ...(({ poll, deviceName: d }) => [poll, d] as const)(input(z.object({ poll: credential, deviceName }), await readJson(req)))) };
+      return reply({ ...made, ...(actor ? await directory(actor) : {}) }, 200, session);
+    }
+    if (id === 'recover' && op === 'session-finish' && method === 'POST') {
+      const made = await finishSessionReset(req, input(z.object({ grant: credential, newPassword: pwd, wrap: wrapSchema.optional(), email: z.email().max(200).optional(), deviceName }), await readJson(req)));
       return reply(await directory(made.actor), 200, made.credential);
     }
-    if (id === 'phrase' && op === 'start' && method === 'POST') return reply(await phraseChallenge(input(z.object({ login: loginField }), await readJson(req)).login));
-    if (id === 'phrase' && op === 'finish' && method === 'POST') {
-      const made = await phraseFinish(req, input(z.object({ id: uuid, answer: z.string().max(64), newPassword: pwd, wrap: wrapSchema, deviceName }), await readJson(req)));
-      return reply(await directory(made.actor), 200, made.credential);
+    // Кнопки из писем. Срабатывают по нажатию в программе, а не при открытии ссылки почтовым сканером.
+    if (id === 'link' && path.length === 3 && method === 'POST') {
+      const { token: secret } = input(z.object({ token: credential }), await readJson(req));
+      if (op === 'not-me') return reply(await notMe(req, secret));
+      if (op === 'email-undo') return reply(await rollbackEmail(req, secret));
+      if (op === 'confirm-email') return reply(await confirmEmailByLink(secret));
+      if (op === 'cancel-recovery') return reply(await cancelByLink(req, secret));
     }
     if (id === 'support' && method === 'POST') {
       if (op === 'request') {
-        const body = input(z.object({ email: z.email().max(200), description: z.string().trim().max(1000).default('') }), await readJson(req));
-        return reply(await requestRecovery(body.email, body.description, req));
+        const body = input(z.object({
+          login: loginField, lostEmail: z.email().max(200), contactEmail: z.email().max(200), word: z.string().trim().max(120).optional(),
+          answers: z.string().regex(/^[A-Za-z0-9+/=]+$/).max(8000).optional(), consent: z.boolean(), textVersion: z.number().int(),
+        }), await readJson(req));
+        return reply(await requestDesk(req, body));
       }
-      if (op === 'consent-view') return reply(await viewConsent(input(z.object({ token: credential }), await readJson(req)).token));
-      if (op === 'consent') {
-        const body = input(z.object({ token: credential, accept: z.boolean(), checkbox: z.boolean(), textVersion: z.number().int() }), await readJson(req));
-        return reply(await decideConsent(body.token, req, body));
-      }
-      if (op === 'reset-view') return reply(await resetView(input(z.object({ token: credential }), await readJson(req)).token));
+      const code = z.string().trim().min(16).max(24);
+      if (op === 'reset-view') { const body = input(z.object({ login: loginField, code }), await readJson(req)); return reply(await codeView(req, body.login, body.code)); }
       if (op === 'reset') {
-        const made = await resetFinish(req, input(z.object({ token: credential, newPassword: pwd, wrap: wrapSchema, deviceName }), await readJson(req)));
+        const made = await codeFinish(req, input(z.object({ login: loginField, code, newPassword: pwd, wrap: wrapSchema.optional(), deviceName }), await readJson(req)));
         return reply(await directory(made.actor), 200, made.credential);
       }
     }
@@ -229,11 +280,11 @@ async function dispatch(req: Request, { params }: Context) {
       return reply(await setCredentials(me, body));
     }
     if (id === 'password' && method === 'POST') {
-      const body = input(z.object({ current: z.string().max(128).default(''), next: pwd, wrap: wrapSchema.optional() }), await readJson(req));
+      const body = input(z.object({ current: z.string().max(128).optional(), next: pwd, wrap: wrapSchema.optional() }), await readJson(req));
       return reply(await changePassword(me, session.device.id, body));
     }
     if (id === 'secret' && method === 'POST') {
-      const body = input(z.object({ password: z.string().max(128).optional(), question: z.string().trim().max(120).default('Секретное слово'), answer: z.string().min(1).max(120) }), await readJson(req));
+      const body = input(z.object({ password: z.string().max(128).optional(), question: z.string().trim().max(120).default('Секретное слово'), answer: z.string().min(1).max(120), wordWrap: wrapSchema.optional() }), await readJson(req));
       return reply(await changeSecret(me, body));
     }
     if (id === 'login' && method === 'POST') {
@@ -244,6 +295,11 @@ async function dispatch(req: Request, { params }: Context) {
       const body = input(z.object({ password: z.string().max(128).optional(), email: z.string().trim().max(200).nullable() }), await readJson(req));
       return reply(await changeEmail(me, body));
     }
+    if (id === 'notices' && path.length === 2 && method === 'GET') return reply({ notices: await listNotices(me) });
+    if (id === 'notices' && op && path.length === 3 && method === 'POST') return reply(await readNotice(me, input(uuid, op)));
+    if (id === 'not-me' && path.length === 2 && method === 'POST') return reply(await notMeHere(me, session.device.id));
+    // Неудаляемый журнал. Владелец видит всё, остальные — только своё.
+    if (id === 'audit' && path.length === 2 && method === 'GET') return reply({ audit: await readAudit(me, (await getAccount(me)).isAdmin) });
     if (id === 'avatar' && method === 'POST') return reply(await uploadAvatar(me, await readBytes(req, 2 * 1024 * 1024)));
     if (id === 'email-test' && method === 'POST') {
       const row = await getAccount(me);
@@ -290,6 +346,12 @@ async function dispatch(req: Request, { params }: Context) {
     await requireProfile(req);
     return serveAvatar(input(uuid, id));
   }
+  if (route === 'devices' && id === 'approve' && method === 'POST') {
+    const actor = await requireProfile(req);
+    const by = { token: credential.optional(), code: z.string().max(20).optional(), id: uuid.optional() };
+    if (op === 'view') return reply(await viewLoginRequest(actor.id, input(z.object(by), await readJson(req))));
+    if (path.length === 2) return reply(await decideLoginRequest(req, actor.id, input(z.object({ ...by, accept: z.boolean(), sealedKey: wrappedMapKey.optional() }), await readJson(req))));
+  }
   if (route === 'devices' && id === 'qr' && path.length === 2 && method === 'POST') {
     const actor = await requireProfile(req);
     const body = input(z.object({ origin: z.string().max(300).optional() }), await readJson(req).catch(() => ({})));
@@ -305,11 +367,11 @@ async function dispatch(req: Request, { params }: Context) {
     if (path.length === 1 && method === 'GET') return reply(await listTickets(actor.id));
     if (id === 'badge' && path.length === 2 && method === 'GET') return reply(await supportBadge(actor.id));
     if (path.length === 1 && method === 'POST') {
-      const body = input(z.object({ subject: z.string().trim().max(120).default(''), text: z.string().trim().min(1).max(4000) }), await readJson(req, 64 * 1024));
+      const body = input(z.object({ subject: z.string().trim().max(120).default(''), text: z.string().trim().min(1).max(20_000) }), await readJson(req, 64 * 1024));
       return reply(await createTicket(actor, body), 201);
     }
     if (path.length === 2 && method === 'PATCH') {
-      const body = input(z.object({ reply: z.string().max(4000).optional(), status: z.enum(['open', 'answered', 'closed']).optional() }), await readJson(req, 64 * 1024));
+      const body = input(z.object({ reply: z.string().max(20_000).optional(), status: z.enum(['open', 'answered', 'closed']).optional() }), await readJson(req, 64 * 1024));
       return reply(await answerTicket(actor.id, input(uuid, id), body));
     }
     throw new ApiError(404, 'Маршрут поддержки не найден.');
@@ -337,9 +399,11 @@ async function dispatch(req: Request, { params }: Context) {
       return reply(publicProfile(actor));
     }
     const actor = await requireProfile(req);
+    if (id === 'keys' && path.length === 2 && method === 'GET') return reply(await chatKeys(actor.id));
     if (id === 'groups' && path.length === 2 && method === 'POST') {
       const body = input(z.object({
-        title: z.string().trim().min(1).max(80),
+        id: uuid.optional(), grants: z.array(grantSchema).min(1).max(500).optional(),
+        title: z.string().trim().min(1).max(600),
         emoji: z.string().trim().max(16).default('💬'),
         isPublic: z.boolean().default(true),
         memberIds: z.array(uuid).max(80).default([]),
@@ -357,13 +421,24 @@ async function dispatch(req: Request, { params }: Context) {
         await addMembersToGroup(actor, groupId, body.memberIds);
         return reply({ ok: true });
       }
+      if (resource === 'members' && path.length === 4 && method === 'GET') return reply(await groupPeople(actor, groupId));
+      if (resource === 'members' && subOp && path.length === 5 && method === 'DELETE') return reply(await removeGroupMember(actor, groupId, input(uuid, subOp)));
+      if (resource === 'keys' && path.length === 4 && method === 'POST') {
+        const body = input(z.object({ keyVersion: z.number().int().min(1), grants: z.array(grantSchema).min(1).max(200) }), await readJson(req));
+        return reply(await addChatGrants(actor, groupId, body.keyVersion, body.grants));
+      }
+      if (resource === 'rekey' && path.length === 4 && method === 'POST') {
+        const body = input(z.object({ keyVersion: z.number().int().min(2), title: z.string().max(600), grants: z.array(grantSchema).min(1).max(500) }), await readJson(req));
+        return reply(await rotateChatKey(actor, groupId, body));
+      }
       if (resource === 'messages' && path.length === 4 && method === 'GET') {
         return reply({ messages: await listChatMessages(actor, groupId, url.searchParams.get('after')) });
       }
       if (resource === 'messages' && path.length === 4 && method === 'POST') {
         const body = input(z.object({
-          text: z.string().max(8000).default(''),
+          text: z.string().max(60_000).default(''),
           attachmentIds: z.array(uuid).max(12).default([]),
+          names: z.record(uuid, z.string().max(1000)).optional(), mentions: z.array(uuid).max(20).optional(), keyVersion: z.number().int().min(1).optional(),
         }), await readJson(req, 128 * 1024));
         return reply(await sendChatMessage(actor, groupId, body), 201);
       }
@@ -375,7 +450,7 @@ async function dispatch(req: Request, { params }: Context) {
       if (resource === 'files' && path.length === 4 && method === 'POST') {
         let fileName = 'Вложение';
         try { fileName = decodeURIComponent(req.headers.get('x-file-name') ?? fileName); } catch { /* fallback */ }
-        const bytes = await readBytes(req, MAX_FILE_BYTES);
+        const bytes = await readBytes(req, MAX_FILE_BYTES + 64);
         return reply(await uploadChatFile(actor, groupId, fileName, bytes), 201);
       }
       if (resource === 'files' && subOp && path.length === 5 && method === 'GET') {
@@ -539,11 +614,20 @@ async function dispatch(req: Request, { params }: Context) {
   throw new ApiError(404, 'Маршрут не найден.');
 }
 
+let viewsAt = 0;
+/** Просмотр данных владельцем закрывается через 15 минут, даже если браузер выключили. */
+function expireViews() {
+  if (Date.now() - viewsAt < 60_000) return;
+  viewsAt = Date.now();
+  void closeExpiredViews().catch((error: unknown) => console.error('View expiry failed:', error));
+}
+
 export async function handle(req: Request, context: Context) {
   try {
     await ensureSchema();
     maintenance();
     startMailQueue();
+    expireViews();
     return await dispatch(req, context);
   }
   catch (error) {

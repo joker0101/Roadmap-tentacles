@@ -73,6 +73,7 @@ import {
   exportMapPng,
   exportMapSvg,
   loadWorkspace,
+  normalizeWorkspace,
   openJsonWithPicker,
   saveJsonAs,
   saveJsonToHandle,
@@ -105,6 +106,7 @@ import { mapKeyVersion, api, offlineDocument, RequestFailure } from '@/collab/cl
 import { newId } from '@/collab/protocol';
 import { acquireNodeLock, getForeignLock, getForeignLockInSubtree, lockBlockedMessage, releaseNodeLock, type LockSnapshot } from '@/collab/client/locks';
 import { equal } from '@/collab/merge';
+import { store as deviceStore } from '@/collab/client/store';
 import { confirmAction } from '@/collab/client/Confirm';
 import { hasUnsentEdits, markDeletedForSync, rememberBase, syncAccountMaps, wasDeletedHere, wasOnServer } from '@/collab/client/account-sync';
 import { mapBadge } from '@/collab/map-status';
@@ -136,7 +138,7 @@ interface DirectoryCache { projects: SharedProjectSummary[]; signedIn: boolean }
 /** Последний список карт с сервера. Читается синхронно при монтировании, чтобы стартовый экран после F5 не был пустым до ответа API. */
 function readDirectoryCache(): DirectoryCache | null {
   try {
-    const raw = localStorage.getItem(DIRECTORY_CACHE_KEY);
+    const raw = deviceStore.getItem(DIRECTORY_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<DirectoryCache>;
     return Array.isArray(parsed.projects) ? { projects: parsed.projects, signedIn: Boolean(parsed.signedIn) } : null;
@@ -146,7 +148,7 @@ function readDirectoryCache(): DirectoryCache | null {
 }
 
 function writeDirectoryCache(cache: DirectoryCache) {
-  try { localStorage.setItem(DIRECTORY_CACHE_KEY, JSON.stringify(cache)); } catch { /* private mode */ }
+  try { deviceStore.setItem(DIRECTORY_CACHE_KEY, JSON.stringify(cache)); } catch { /* private mode */ }
 }
 
 export function App() {
@@ -303,7 +305,7 @@ export function App() {
     // Empty workspace is a valid start-screen state. Do not invent a map and
     // do not let account sync upload it automatically.
     setStartScreenOpen(true);
-    try { localStorage.removeItem(WORKSPACE_STORAGE_KEY); } catch { /* ignore */ }
+    try { deviceStore.removeItem(WORKSPACE_STORAGE_KEY); } catch { /* ignore */ }
   }, [workspace.maps.length, startScreenOpen]);
 
   const theme = THEMES[workspace.theme] ?? THEMES.europa;
@@ -311,13 +313,13 @@ export function App() {
   // never sent to collaborators. Only `layout` (spatial arrangement) is shared.
   const [localStyle, setLocalStyle] = useState<Partial<MapAppearance>>({});
   useEffect(() => {
-    try { setLocalStyle(JSON.parse(localStorage.getItem(`tentacles-style:${activeMap.id}`) || '{}') as Partial<MapAppearance>); }
+    try { setLocalStyle(JSON.parse(deviceStore.getItem(`tentacles-style:${activeMap.id}`) || '{}') as Partial<MapAppearance>); }
     catch { setLocalStyle({}); }
   }, [activeMap.id]);
   const setStyle = useCallback((patch: Partial<MapAppearance>) => {
     setLocalStyle((prev) => {
       const next = { ...prev, ...patch };
-      try { localStorage.setItem(`tentacles-style:${activeMap.id}`, JSON.stringify(next)); } catch { /* private mode */ }
+      try { deviceStore.setItem(`tentacles-style:${activeMap.id}`, JSON.stringify(next)); } catch { /* private mode */ }
       return next;
     });
   }, [activeMap.id]);
@@ -486,8 +488,18 @@ export function App() {
         return extra.length ? { ...s, workspace: { ...s.workspace, maps: [...s.workspace.maps, ...extra] } } : s;
       });
     };
+    // Ключ открыли уже после запуска: возвращаем карты, которые лежали на устройстве зашифрованными.
+    const onUnlocked = (event: Event) => {
+      const maps = (event as CustomEvent<{ maps: MindMapDoc[] }>).detail.maps;
+      setStore((s) => {
+        const have = new Set(s.workspace.maps.map((m) => m.id));
+        const extra = maps.filter((m) => !have.has(m.id));
+        return extra.length ? { ...s, workspace: normalizeWorkspace({ ...s.workspace, maps: [...s.workspace.maps, ...extra] }) } : s;
+      });
+    };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener('tentacles:maps-unlocked', onUnlocked);
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('tentacles:maps-unlocked', onUnlocked); };
   }, []);
 
   // Открытая карта, у которой есть серверная копия, синхронизируется вживую; остальные — фоновым проходом.
@@ -496,8 +508,8 @@ export function App() {
   useEffect(() => {
     if (startScreenOpen || (!signedIn && !directoryLoaded)) return;
     try {
-      if (liveProjectId) localStorage.setItem('tentacles_active_project', liveProjectId);
-      else localStorage.removeItem('tentacles_active_project');
+      if (liveProjectId) deviceStore.setItem('tentacles_active_project', liveProjectId);
+      else deviceStore.removeItem('tentacles_active_project');
     } catch { /* private mode */ }
     window.dispatchEvent(new CustomEvent('tentacles:active-project', { detail: { projectId: liveProjectId } }));
     setCommentCounts({});
@@ -1265,7 +1277,7 @@ export function App() {
       playSound('delete');
       const remaining = workspace.maps.filter((m) => m.id !== mapId);
       if (remaining.length === 0) {
-        try { localStorage.removeItem(WORKSPACE_STORAGE_KEY); } catch { /* ignore */ }
+        try { deviceStore.removeItem(WORKSPACE_STORAGE_KEY); } catch { /* ignore */ }
         setWorkspace({ ...workspace, maps: [], activeMapId: '', updatedAt: new Date().toISOString() }, true);
         setStartScreenOpen(true);
         showToast('Карта удалена', 'info');
@@ -1358,7 +1370,7 @@ export function App() {
       }
     }
     markDeletedForSync(mapId);
-    try { if (localStorage.getItem('tentacles_active_project') === mapId) localStorage.removeItem('tentacles_active_project'); } catch { /* ignore */ }
+    try { if (deviceStore.getItem('tentacles_active_project') === mapId) deviceStore.removeItem('tentacles_active_project'); } catch { /* ignore */ }
     window.dispatchEvent(new CustomEvent('tentacles:project-deleted', { detail: { projectId: mapId } }));
     if (local) handleDeleteMap(mapId);
     await refreshDirectory();

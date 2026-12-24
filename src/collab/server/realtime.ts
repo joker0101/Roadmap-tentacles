@@ -24,6 +24,7 @@ export interface ChatRealtimeEvent {
   authorName?: string;
   groupTitle?: string;
   preview?: string;
+  sealed?: boolean;
 }
 
 export async function publishChat(event: ChatRealtimeEvent) {

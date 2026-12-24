@@ -48,6 +48,8 @@ export interface ChatGroup {
   createdBy: string | null;
   memberCount: number;
   lastMessageAt: string | null;
+  /** 0 — открытая группа, >= 1 — номер действующего ключа диалога. */
+  keyVersion: number;
 }
 
 export interface ChatMessage {
@@ -98,6 +100,7 @@ export interface AccountInfo {
   emailVerified: boolean;
   emailPendingMasked: string | null;
 }
+export interface AppNotice { id: string; kind: string; title: string; text: string; refId: string | null; createdAt: string; read: boolean }
 export interface SupportTicket {
   id: string;
   profileId: string | null;
