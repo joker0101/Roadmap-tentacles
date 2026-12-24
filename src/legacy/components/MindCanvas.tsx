@@ -7,7 +7,8 @@ import { LiveDrag, findMagnetTarget, previewDragLayout } from '../utils/dragLayo
 import { MapArtwork } from './MapArtwork';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
 import { resolveCollisions } from '../utils/collisionLayout';
-import type { Collaborator, NodeLock } from '@/collab/protocol';
+import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
+import { usePeerDrags } from '../utils/usePeerDrags';
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -53,6 +54,9 @@ interface MindCanvasProps {
   /** Low-power / touch devices: skip continuous tentacle sway. */
   reduceMotion?: boolean;
 }
+
+/** Сдвиг уходит остальным участникам; частоту ограничивает use-original-sync. */
+const shareDrag = (drag: PeerDrag | null) => window.dispatchEvent(new CustomEvent('tentacles:drag', { detail: drag }));
 
 export function MindCanvas(props: MindCanvasProps) {
   const { map, layout, stats, theme, camera, selectedId, editingId, filterInfo, linkFromId } = props;
@@ -100,11 +104,14 @@ export function MindCanvas(props: MindCanvasProps) {
     return () => cancelAnimationFrame(frame);
   }, [foldAnimation?.token]);
 
+  const peerDrags = usePeerDrags(map, Boolean(props.reduceMotion));
   const liveLayout = useMemo(() => {
     const base = foldAnimation ? buildFoldTransitionLayout(foldAnimation.plan, foldAnimation.progress) : layout;
-    if (!drag || foldAnimation) return base;
-    return resolveCollisions(previewDragLayout(map, base, drag), map, drag.id, drag.motion, base);
-  }, [map, layout, drag, foldAnimation]);
+    if ((!drag && !peerDrags.length) || foldAnimation) return base;
+    // Свой узел последним: его положение главнее чужого.
+    return [...peerDrags.filter((d) => d.id !== drag?.id && base.nodes[d.id]), ...(drag ? [drag] : [])]
+      .reduce((next, d) => resolveCollisions(previewDragLayout(map, next, d), map, d.id, d.motion, next), base);
+  }, [map, layout, drag, foldAnimation, peerDrags]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -297,7 +304,7 @@ export function MindCanvas(props: MindCanvasProps) {
     if (e.pointerType === 'touch') touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const start = world(e.clientX, e.clientY);
     const startClient = { x: e.clientX, y: e.clientY };
-    let dragging = false;
+    let dragging = false, dropped = false;
     let dragLockGranted = false;
     let lockAborted = false;
     let current: LiveDrag | null = null;
@@ -327,7 +334,7 @@ export function MindCanvas(props: MindCanvasProps) {
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
       current = { id: node.id, dx: pos.x - start.x, dy: pos.y - start.y, targetId, motion };
-      if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); });
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); if (current) shareDrag({ id: current.id, dx: current.dx, dy: current.dy, to: current.targetId }); });
     };
     const move = (ev: PointerEvent) => {
       if (ev.pointerId === e.pointerId) {
@@ -346,6 +353,7 @@ export function MindCanvas(props: MindCanvasProps) {
       window.removeEventListener('keydown', key);
       window.removeEventListener('blur', cancel);
       setDrag(null);
+      if (dragging && !dropped) shareDrag(null);
       propsRef.current.onDraggingChange(false);
       if (dragLockGranted) {
         dragLockGranted = false;
@@ -357,6 +365,8 @@ export function MindCanvas(props: MindCanvasProps) {
       if (ev.pointerId !== e.pointerId) return;
       if (dragging && !lockAborted) update(ev);
       const result = lockAborted ? null : current;
+      // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
+      if (result) { dropped = true; shareDrag({ id: result.id, dx: result.dx, dy: result.dy, to: result.targetId, end: true }); }
       release();
       cleanup();
       if (!result) return;

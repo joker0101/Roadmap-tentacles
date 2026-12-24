@@ -71,6 +71,7 @@ import {
 import {
   computeWorkspaceLayout,
   computeWorkspaceStats,
+  readiness,
   getResolvedColor,
 } from './utils/mindLayout';
 import {
@@ -1530,8 +1531,8 @@ export function App() {
   );
 
   const handleSelectPreset = useCallback(
-    (presetId: PresetId) => {
-      openMapFromStart(buildPresetMap(presetId));
+    (presetId: PresetId, dates = false) => {
+      openMapFromStart(buildPresetMap(presetId, undefined, dates));
     },
     [openMapFromStart]
   );
@@ -1849,11 +1850,7 @@ export function App() {
   const noteNode = noteOpenId ? activeMap.nodes[noteOpenId] : null;
   const ctxNode = contextMenu ? activeMap.nodes[contextMenu.id] : null;
   const centers = [activeMap.rootId, ...(activeMap.centers ?? [])];
-  const projectStats = centers.reduce((count, id) => {
-    const stat = stats[id];
-    if (stat) { count.done += stat.done; count.total += stat.total; count.blocked += stat.blocked; count.inProgress += stat.inProgress; }
-    return count;
-  }, { done: 0, total: 0, blocked: 0, inProgress: 0 });
+  const projectStats = readiness(centers.map((id) => stats[id]).filter(Boolean));
 
   const pillStyle: React.CSSProperties = {
     backgroundColor: theme.surface,
@@ -1876,7 +1873,7 @@ export function App() {
     const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
     if (startScreenOpen) {
       command('new-map', 'Новая карта', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'blank' })), undefined, 'создать');
-      command('template', 'Новая карта из шаблона', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'template' })), undefined, 'создать');
+      command('template', 'Шаблоны карт', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'template' })), undefined, 'создать');
     } else {
       command('node', 'Новый узел', Plus, () => handleAddChild(selectedId ?? activeMap.rootId), 'N', 'добавить ветку');
       command('fit', 'Вписать карту в экран', Maximize2, () => fitToScreen(), 'F', 'масштаб');

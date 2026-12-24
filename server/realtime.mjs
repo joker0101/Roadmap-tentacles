@@ -150,6 +150,7 @@ server.on('upgrade', async (request, socket, head) => {
     if (!profile || (rooms.get(projectId)?.size ?? 0) >= 120 || socket.destroyed) throw new Error('No access or room full');
     wss.handleUpgrade(request, socket, head, (ws) => {
       ws.peer = { connection: randomUUID(), device: '', id: profile.id, name: profile.name, color: profile.color, nodeId: null };
+      ws.role = profile.role;
       ws.cookie = cookie;
       ws.projectId = projectId;
       ws.alive = true;
@@ -172,6 +173,9 @@ server.on('upgrade', async (request, socket, head) => {
           if (p.type !== 'presence') return;
           const next = { connection: ws.peer.connection, device: typeof p.device === 'string' ? p.device.replace(/[\u0000-\u001f]/g, '').slice(0, 40) : ws.peer.device, id: ws.peer.id, name: ws.peer.name, color: ws.peer.color, nodeId: typeof p.nodeId === 'string' && nodeId.test(p.nodeId) ? p.nodeId : null };
           if (Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(p.x) <= 150000 && Math.abs(p.y) <= 150000) { next.x = p.x; next.y = p.y; }
+          // Живое перетаскивание: только сдвиг узла и только у тех, кто может править карту.
+          const g = p.drag;
+          if (g && ws.role !== 'viewer' && typeof g.id === 'string' && nodeId.test(g.id) && Number.isFinite(g.dx) && Number.isFinite(g.dy) && Math.abs(g.dx) <= 150000 && Math.abs(g.dy) <= 150000) next.drag = { id: g.id, dx: g.dx, dy: g.dy, to: typeof g.to === 'string' && nodeId.test(g.to) ? g.to : null, end: g.end === true };
           ws.peer = next;
           broadcast(projectId, { type: 'peer', peer: next }, ws);
         } catch { /* ignore malformed presence packets */ }
@@ -199,7 +203,7 @@ const recheck = setInterval(() => {
     }
     void membership(ws.projectId, ws.cookie).then((profile) => {
       if (!profile) ws.close(1008, 'Access revoked');
-      else { ws.peer.name = profile.name; ws.peer.color = profile.color; broadcast(ws.projectId, { type: 'peers', peers: roster(ws.projectId) }); }
+      else { ws.role = profile.role; ws.peer.name = profile.name; ws.peer.color = profile.color; broadcast(ws.projectId, { type: 'peers', peers: roster(ws.projectId) }); }
     }).catch(() => ws.close(1013, 'Retry later'));
   }
 }, 60000);

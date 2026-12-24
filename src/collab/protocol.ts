@@ -18,7 +18,9 @@ export type Delta = { scope: 'map' | 'node'; key: string; before: unknown; after
 export interface Mutation { operationId: string; label: string; changes: Delta[] }
 export interface Profile { id: string; name: string; color: string; avatar?: string | null }
 export interface Member extends Profile { role: Role; joinedAt: string; online?: boolean; nodeId?: string | null; seenAt?: string | null }
-export interface Collaborator extends Profile { connection?: string; device?: string; nodeId: string | null; x?: number; y?: number }
+/** Сдвиг узла, который участник тянет прямо сейчас; end — отпустил, итог придёт правкой карты. */
+export interface PeerDrag { id: string; dx: number; dy: number; to: string | null; end?: boolean }
+export interface Collaborator extends Profile { drag?: PeerDrag; connection?: string; device?: string; nodeId: string | null; x?: number; y?: number }
 export interface ProjectSummary { id: string; title: string; description: string; color: string; role: Role; revision: number; updatedAt: string; memberCount?: number; keyVersion?: number }
 export interface Project extends ProjectSummary { document: MindMapDoc }
 export interface Directory { profile: Profile | null; projects: ProjectSummary[]; setupRequired: boolean; realtime: boolean; trashedIds?: string[] }

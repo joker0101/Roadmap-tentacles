@@ -9,6 +9,4 @@ coverage/
 *.log
 ACCESS.txt
 backup/
-tentacles-8.05.zip
-tentacles-8.02.zip
-tentacles-8.06.zip
+*.zip

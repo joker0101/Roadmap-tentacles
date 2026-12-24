@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
-import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getChildProgress, getDueLabel, imageAttachments } from '../utils/mindLayout';
+import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
 import { EuropaLogo } from './EuropaLogo';
@@ -162,7 +162,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const def = colors(n.colorId);
         const textColor = theme.isDark ? def.textDark : def.textLight;
         const soft = theme.isDark ? def.softDark : def.softLight;
-        const ring = root ? null : getChildProgress(n.node, stats);
+        const ring = root ? undefined : stats[n.id]?.ring;
         const dueLabel = getDueLabel(n.node);
         const due = dueState(n.node);
         const dueColor = due === 'overdue' ? (theme.isDark ? '#fb7185' : '#be123c') : due === 'soon' ? (theme.isDark ? '#fbbf24' : '#b45309') : undefined;
@@ -183,7 +183,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const progressX = n.x + n.width - 6 - (hasNote ? 17 : 0) - (attachmentCount ? 17 : 0) - progressW;
         const hidden = n.hiddenDescendants > 0;
         const rootStats = stats[n.id];
-        const pct = rootStats?.total ? Math.round(rootStats.done / rootStats.total * 100) : 0;
+        const pct = rootStats ? percentOf(rootStats) : 0;
         const labelOpacity = n.visualOpacity ?? 1;
         const controlY = shape === 'underline' ? n.lineY : textCy;
 

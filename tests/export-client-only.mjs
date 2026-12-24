@@ -3,7 +3,7 @@ import { assert, done, owner, user } from './lib-805.mjs';
 import { writeFileSync } from 'node:fs';
 import { device, finish, pause } from './lib-browser.mjs';
 const u = await user(await owner(), 'export'), d = await device(); await d.login(u);
-await d.tap('start-template'); await d.tap('template-lifesupport'); await d.tap('template-dates'); await d.tap('template-create'); await d.onMap('Испытания'); await pause(2500);
+await d.tap('template-dates'); await d.tap('preset-card-lifesupport'); await d.onMap('Испытания'); await pause(2500);
 await d.openNode('Приборы'); const box = await d.page.waitForSelector('[data-testid="node-comments"] textarea'); await box.focus(); await d.page.keyboard.type('Проверить датчик СО2 вдвоём'); await d.page.keyboard.press('Enter'); await pause(300);
 if (!(await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="comment-item"], [data-testid="node-comments"] li')].some((e) => e.innerText.includes('Проверить'))))) await d.page.evaluate(() => { const b = [...document.querySelectorAll('[data-testid="node-comments"] button')].at(-1); b.click(); });
 await pause(1500);

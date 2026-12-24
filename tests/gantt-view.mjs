@@ -13,7 +13,7 @@ const sealed = structuredClone(map); for (const x of Object.values(sealed.nodes)
 const nested = structuredClone(map); nested.nodes.a.dueAt = addDays(now, 12); const [first] = ganttGroups(nested, now); assert.deepEqual([first.bars[0].nodeId, first.bars[0].start, first.bars[0].end], ['a', addDays(now, -8), addDays(now, 12)], 'ветка охватывает свои узлы');
 assert.deepEqual(ganttGroups(sealed, now).map((x) => x.bars.map((b) => b.end)), g.map((x) => x.bars.map((b) => b.end)));
 const u = await user(await owner(), 'gantt'), d = await device(); await d.login(u);
-await d.tap('start-template'); await d.tap('template-print3d'); await d.tap('template-dates'); await d.tap('template-create'); await d.onMap('Постобработка'); await pause(800);
+await d.tap('template-dates'); await d.tap('preset-card-print3d'); await d.onMap('Постобработка'); await pause(800);
 await d.press('Диаграмма'); await d.tid('gantt-view');
 const count = (id) => d.page.$$eval(`[data-testid="${id}"]`, (e) => e.length);
 assert.equal(await count('gantt-group'), 5, 'пять веток'); assert.equal(await count('gantt-bar'), 15); assert.equal(await count('gantt-today'), 1);

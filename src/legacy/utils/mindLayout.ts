@@ -1,4 +1,4 @@
-import { dueState, dueText, ownTasks } from '@/collab/deadlines';
+import { dueState, dueText, isFinished, ownTasks } from '@/collab/deadlines';
 import {
   BRANCH_COLORS,
   BranchColorId,
@@ -79,6 +79,12 @@ export interface TaskRollup {
   total: number;
   blocked: number;
   inProgress: number;
+  nodesDone: number;
+  nodes: number;
+  tasksDone: number;
+  tasks: number;
+  /** Кольцо узла: только он сам, без ветки. */
+  ring?: { done: number; total: number };
 }
 
 export function getNodeOffset(node: MindNode, mode: LayoutMode) {
@@ -192,36 +198,44 @@ export function countDescendants(
   return total;
 }
 
+/**
+ * Готовность: отмеченные задачи из всех задач дерева. Задач нет нигде — доля узлов со статусом «готово».
+ * Центр в узлы не входит: иначе карта без задач никогда не дошла бы до 100%.
+ */
+export function readiness(parts: TaskRollup[]): TaskRollup {
+  const r: TaskRollup = { done: 0, total: 0, blocked: 0, inProgress: 0, nodesDone: 0, nodes: 0, tasksDone: 0, tasks: 0 };
+  for (const p of parts) { r.blocked += p.blocked; r.inProgress += p.inProgress; r.nodesDone += p.nodesDone; r.nodes += p.nodes; r.tasksDone += p.tasksDone; r.tasks += p.tasks; }
+  return { ...r, done: r.tasks ? r.tasksDone : r.nodesDone, total: r.tasks || r.nodes };
+}
+/** 100 — только когда закрыто всё: 199 из 200 это 99%. */
+export const percentOf = ({ done, total }: { done: number; total: number }) => (!total ? 0 : done >= total ? 100 : Math.min(99, Math.round(done / total * 100)));
+
+/**
+ * Кольцо: задачи самого узла. Если их нет, но есть дочерние узлы («подзадачи» в меню),
+ * считаются только прямые дочерние, без спуска в ветку. У листа без задач кольца нет.
+ */
+export function ringOf(node: MindNode, nodes: Record<string, MindNode>): { done: number; total: number } | undefined {
+  const own = ownTasks(node);
+  if (own.total) return own;
+  const kids = node.children.map((id) => nodes[id]).filter(Boolean);
+  return kids.length ? { done: kids.filter(isFinished).length, total: kids.length } : undefined;
+}
+
 export function computeTaskStats(
   nodes: Record<string, MindNode>,
   rootId: string
 ): Record<string, TaskRollup> {
   const result: Record<string, TaskRollup> = {};
-
   const walk = (id: string): TaskRollup => {
     const n = nodes[id];
-    if (!n) return { done: 0, total: 0, blocked: 0, inProgress: 0 };
-
-    const isTask = n.status !== 'none';
-    const own = ownTasks(n);
-    let done = (n.status === 'done' ? 1 : 0) + own.done;
-    let total = (isTask ? 1 : 0) + own.total;
-    let blocked = n.status === 'blocked' ? 1 : 0;
-    let inProgress = n.status === 'in_progress' ? 1 : 0;
-
-    for (const cid of n.children) {
-      const child = walk(cid);
-      done += child.done;
-      total += child.total;
-      blocked += child.blocked;
-      inProgress += child.inProgress;
-    }
-
-    const r = { done, total, blocked, inProgress };
-    result[id] = r;
-    return r;
+    if (!n) return readiness([]);
+    const own = ownTasks(n), node = id === rootId ? 0 : 1, ring = ringOf(n, nodes);
+    const sum = readiness([
+      { done: 0, total: 0, blocked: n.status === 'blocked' ? 1 : 0, inProgress: n.status === 'in_progress' ? 1 : 0, nodesDone: node && n.status === 'done' ? 1 : 0, nodes: node, tasksDone: own.done, tasks: own.total },
+      ...n.children.map(walk),
+    ]);
+    return (result[id] = ring ? { ...sum, ring } : sum);
   };
-
   walk(rootId);
   return result;
 }
@@ -232,12 +246,6 @@ export function computeWorkspaceStats(map: MindMapDoc): Record<string, TaskRollu
   return result;
 }
 
-/** Прогресс узла без него самого: его задачи и ветки со статусом. */
-export function getChildProgress(node: MindNode, stats: Record<string, TaskRollup>): { done: number; total: number } | null {
-  const s = stats[node.id];
-  const total = (s?.total ?? 0) - (node.status !== 'none' ? 1 : 0);
-  return s && total > 0 ? { done: s.done - (node.status === 'done' ? 1 : 0), total } : null;
-}
 export const getDueLabel = (node: MindNode) => (node.dueAt && dueState(node) !== 'done' ? dueText(node.dueAt) : null);
 
 export function getResolvedColor(
@@ -327,7 +335,7 @@ function computeMetrics(
   if (node.status !== 'none') adornWidth += 20;
   if (node.icon || node.customIcon) adornWidth += 20;
   if ((node.attachments?.length ?? 0) + (node.videos?.length ?? 0) > 0) adornWidth += 17;
-  const ring = getChildProgress(node, stats), due = getDueLabel(node);
+  const ring = stats[node.id]?.ring, due = getDueLabel(node);
   if (ring) adornWidth += RING_SIZE + 6;
   if (due) adornWidth += due.length * 6.5 + 16;
   if (node.note && node.note.trim().length > 0) adornWidth += 16;

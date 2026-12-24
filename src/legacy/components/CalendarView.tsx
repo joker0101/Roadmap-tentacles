@@ -8,7 +8,7 @@ import { DUE_COLOR } from './NodeTasks';
 export interface CalendarSource { id: string; title: string; nodes: Record<string, DueNode> }
 
 /** Сроки по дням. Дат и статусов достаточно: карту для этого расшифровывать не нужно, имена появляются, только если карта уже открыта на устройстве. */
-export function CalendarView({ maps, onOpen, onClose, names }: { maps: CalendarSource[]; onOpen: (mapId: string, nodeId: string) => void; onClose: () => void; names?: (mapId: string) => Promise<CalendarSource | null> }) {
+export function CalendarView({ maps, onOpen, onClose, names, embedded = false }: { embedded?: boolean; maps: CalendarSource[]; onOpen: (mapId: string, nodeId: string) => void; onClose: () => void; names?: (mapId: string) => Promise<CalendarSource | null> }) {
   const day = today();
   const [month, setMonth] = useState(day.slice(0, 7));
   const [picked, setPicked] = useState(day);
@@ -18,7 +18,7 @@ export function CalendarView({ maps, onOpen, onClose, names }: { maps: CalendarS
   const list = byDay.get(picked) ?? [];
   const overdue = items.filter((i) => i.state === 'overdue');
   const many = maps.length > 1;
-  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); e.stopImmediatePropagation(); }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, [onClose]);
+  useEffect(() => { const key = (e: KeyboardEvent) => { if (embedded) return; if (e.key === 'Escape') onClose(); e.stopImmediatePropagation(); }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, [onClose, embedded]);
   // Имена выбранного дня: только эти карты и только если ключ есть на устройстве.
   const missing = [...new Set(list.filter((i) => i.text === null).map((i) => i.mapId))].join();
   useEffect(() => { let on = true; if (names) for (const id of missing.split(',').filter(Boolean)) void names(id).then((m) => { if (on && m) setKnown((k) => ({ ...k, [id]: m })); }).catch(() => {}); return () => { on = false; }; }, [missing, names]);
@@ -28,19 +28,20 @@ export function CalendarView({ maps, onOpen, onClose, names }: { maps: CalendarS
     <span className="min-w-0 flex-1"><span className={`block break-words text-[13px] ${i.state === 'done' ? 'line-through opacity-60' : ''}`}>{i.text || (i.taskId ? 'Задача' : 'Узел')}</span>
       <span className="block text-[11px]" style={{ color: i.state === 'overdue' ? DUE_COLOR.overdue : '#94a3b8' }}>{i.state === 'overdue' ? 'просрочено · ' : i.state === 'done' ? 'готово · ' : ''}{i.taskId ? 'задача' : 'узел'}{many ? ` · ${i.mapTitle}` : ''}</span></span></button></li>;
 
-  return createPortal(<div role="dialog" aria-modal="true" aria-label="Календарь сроков" data-testid="calendar-view" onPointerDown={(e) => e.stopPropagation()} className="fixed inset-0 z-[72] flex flex-col bg-[#0a1322] text-slate-100">
+  // В карте это окно на весь экран, на начальном экране — раздел страницы.
+  const view = <div role={embedded ? 'tabpanel' : 'dialog'} aria-modal={embedded ? undefined : true} aria-label="Календарь сроков" data-testid="calendar-view" onPointerDown={(e) => e.stopPropagation()} className={embedded ? 'flex min-h-[600px] flex-col overflow-hidden rounded-3xl border border-indigo-400/25 bg-[#0a1322]/95 text-slate-100 shadow-2xl' : 'fixed inset-0 z-[72] flex flex-col bg-[#0a1322] text-slate-100'}>
     <header className="flex items-center gap-2 border-b border-indigo-400/20 px-3 py-2.5 sm:px-5">
       <CalendarDays size={18} className="hidden text-cyan-300 sm:block" /><b className="hidden text-[14px] sm:block">Календарь</b>
       <div className="flex items-center gap-1 sm:ml-3"><button type="button" aria-label="Предыдущий месяц" onClick={() => setMonth(shiftMonth(month, -1))} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-indigo-400/20"><ChevronLeft size={17} /></button>
         <b className="w-32 text-center text-[13px]" data-testid="calendar-month" aria-live="polite">{monthTitle(month)}</b>
         <button type="button" aria-label="Следующий месяц" onClick={() => setMonth(shiftMonth(month, 1))} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-indigo-400/20"><ChevronRight size={17} /></button></div>
       <button type="button" onClick={() => { setMonth(day.slice(0, 7)); setPicked(day); }} className="rounded-lg bg-indigo-400/20 px-3 py-2 text-[12px] font-semibold text-indigo-100 hover:bg-indigo-400/30">Сегодня</button>
-      <button type="button" aria-label="Закрыть календарь" onClick={onClose} className="ml-auto grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10"><X size={18} /></button>
+      {!embedded && <button type="button" aria-label="Закрыть календарь" onClick={onClose} className="ml-auto grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10"><X size={18} /></button>}
     </header>
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="flex min-h-0 flex-[3] flex-col p-2 sm:p-4">
         <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-indigo-300/80">{WEEKDAYS.map((d) => <span key={d} className="pb-1.5">{d}</span>)}</div>
-        <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1">{monthGrid(month).map((d) => {
+        <div className="grid min-h-[360px] flex-1 grid-cols-7 grid-rows-6 gap-1">{monthGrid(month).map((d) => {
           const all = byDay.get(d) ?? [], late = all.some((i) => i.state === 'overdue'), other = d.slice(0, 7) !== month;
           return <button key={d} type="button" data-day={d} data-count={all.length} data-overdue={late || undefined} aria-pressed={d === picked} aria-label={`${longDate(d)}, сроков: ${all.length}`} onClick={() => setPicked(d)}
             className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border p-1 text-left transition-colors ${d === picked ? 'border-cyan-300 bg-indigo-400/20' : late ? 'border-rose-400/45 bg-rose-500/10' : 'border-indigo-400/15 bg-[#0f1b30] hover:border-indigo-400/50'} ${other ? 'opacity-45' : ''}`}>
@@ -56,5 +57,6 @@ export function CalendarView({ maps, onOpen, onClose, names }: { maps: CalendarS
         {overdue.length > 0 && <><h2 className="mt-4 px-2.5 pb-1 text-[12px] font-bold text-rose-300">Просрочено: {overdue.length}</h2><ul>{overdue.filter((i) => i.dueAt !== picked).slice(0, 50).map((i) => <li key={`${i.mapId}:${i.nodeId}:${i.taskId ?? ''}`}><button type="button" onClick={() => { setPicked(i.dueAt); setMonth(i.dueAt.slice(0, 7)); }} className="flex w-full gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-rose-200 hover:bg-rose-500/10"><span className="min-w-0 flex-1 truncate">{i.text || (i.taskId ? 'Задача' : 'Узел')}</span><span className="tabular-nums">{i.dueAt.slice(8)}.{i.dueAt.slice(5, 7)}</span></button></li>)}</ul></>}
       </aside>
     </div>
-  </div>, document.body);
+  </div>;
+  return embedded ? view : createPortal(view, document.body);
 }
