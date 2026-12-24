@@ -45,9 +45,9 @@ export interface SyncResult<T extends { id: string }> {
 }
 /**
  * Применяет результат к ТЕКУЩЕМУ состоянию, а не к снимку начала синхронизации.
- * Если карту успели изменить, правка пользователя остаётся: её подхватит следующий проход.
+ * Если карту успели изменить, правка пользователя остаётся: rebase переносит её на новую версию сервера.
  */
-export function applySync<T extends { id: string }, W extends { maps: T[]; activeMapId: string }>(current: W, result: SyncResult<T>): W {
+export function applySync<T extends { id: string }, W extends { maps: T[]; activeMapId: string }>(current: W, result: SyncResult<T>, rebase?: (doc: T, baseline: T, mine: T) => T): W {
   const remove = new Set(result.remove);
   let maps = current.maps.filter((m) => !remove.has(m.id));
   let active = current.activeMapId;
@@ -57,6 +57,7 @@ export function applySync<T extends { id: string }, W extends { maps: T[]; activ
     if (i >= 0) {
       if (maps[i] === baseline) maps = maps.map((m, k) => (k === i ? doc : m));
       else if (targetId !== doc.id) maps = maps.map((m, k) => (k === i ? { ...m, id: doc.id } : m)); // новый id, но правки пользователя
+      else if (baseline && rebase) maps = maps.map((m, k) => (k === i ? rebase(doc, baseline, m) : m));
       if (active === targetId) active = doc.id;
     }
     else if (!baseline && !maps.some((m) => m.id === doc.id)) maps = [...maps, doc];

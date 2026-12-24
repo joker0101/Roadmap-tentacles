@@ -23,7 +23,8 @@ interface Ticket {
 interface Desk { policy: DeskPolicy; tickets: Ticket[] }
 interface Data {
   cabinet: { name: string; login: string | null; email: string | null; createdAt: string };
-  maps: { id: string; title: string; keyVersion: number; role: string; updatedAt: string; document: MindMapDoc }[];
+  maps: { id: string; title: string; keyVersion: number; role: string; updatedAt: string; inTrash: boolean; document: MindMapDoc }[];
+  previous: { publicKey: string; escrow: string; maps: { projectId: string; keyVersion: number; wrapped: string }[]; dialogs: { groupId: string; keyVersion: number; wrapped: string }[] }[];
   grants: { projectId: string; keyVersion: number; wrapped: string }[];
   dialogs: { groupId: string; keyVersion: number; wrapped: string }[];
   chats: { id: string; title: string; emoji: string }[];
@@ -76,9 +77,19 @@ export function RecoveryDesk() {
       const add = (m: Map<string, Uint8Array[]>, id: string, key: Uint8Array | null) => { if (key) m.set(id, [...(m.get(id) ?? []), key]); };
       for (const g of [...data.grants].sort((a, b) => b.keyVersion - a.keyVersion)) add(mapKeys, g.projectId, await unwrap(g.wrapped));
       for (const g of [...data.dialogs].sort((a, b) => b.keyVersion - a.keyVersion)) add(dialogKeys, g.groupId, await unwrap(g.wrapped));
+      // Пользователь создавал ключи заново: приватные карты прежних лет закрыты старым ключом, его копия тоже есть.
+      for (const old of data.previous) {
+        const oldKey = await openEscrow(owner.publicKey, owner.privateKey, old.escrow).catch(() => null);
+        if (!oldKey) continue;
+        const pub = await fromB64(old.publicKey), unseal = async (w: string) => openSealed(pub, oldKey, w).catch(() => null);
+        for (const g of old.maps) add(mapKeys, g.projectId, await unseal(g.wrapped));
+        for (const g of old.dialogs) add(dialogKeys, g.groupId, await unseal(g.wrapped));
+        oldKey.fill(0);
+      }
+      const label = (m: Data['maps'][number], title: string) => `${title}${m.inTrash ? ' (в корзине)' : ''}`;
       const docs = data.maps.map((m) => {
-        try { const doc = isSealed(m.document.title) ? openDoc({ ...m.document, id: m.id }, mapKeys.get(m.id) ?? []) : m.document; return { id: m.id, title: doc.title, doc, role: m.role }; }
-        catch { return { id: m.id, title: '🔒 Нет ключа', doc: null, role: m.role }; }
+        try { const doc = isSealed(m.document.title) ? openDoc({ ...m.document, id: m.id }, mapKeys.get(m.id) ?? []) : m.document; return { id: m.id, title: label(m, doc.title), doc, role: m.role }; }
+        catch { return { id: m.id, title: label(m, m.role === 'owner' ? '🔒 Нет ключа' : '🔒 Чужая общая карта: пользователь ещё не получил ключ'), doc: null, role: m.role }; }
       });
       const chats = data.chats.map((c) => { if (!isSealed(c.title)) return c; try { return { ...c, title: openString(dialogKeys.get(c.id) ?? [], c.title, groupContext(c.id)) }; } catch { return { ...c, title: LOCKED_CHAT }; } });
       setOpened({ ticketId: ticket.id, until: Date.parse(view.until), data, docs, chats, dialogKeys, answers });
@@ -181,6 +192,7 @@ function Viewer({ opened, login, onClose, error, children }: { opened: Opened; l
       <div className="min-w-0 space-y-3">
         <div className={card}><div className={`${caption} flex items-center gap-1.5`}><Network size={13} />Карты</div>
           <div className="flex flex-wrap gap-1.5">{opened.docs.map((d) => <button key={d.id} type="button" onClick={() => setMapId(d.id)} className={`rounded-lg px-2.5 py-1.5 text-[12px] ${d.id === mapId ? 'bg-indigo-400/25' : 'bg-white/5'}`}>{d.title}</button>)}{!opened.docs.length && <p className={body}>Карт нет.</p>}</div>
+          <p className="text-[11px] text-slate-400">Здесь все карты пользователя: личные, общие и из корзины. Карты, которые он создал без входа в аккаунт, есть только на его устройстве.</p>
           {doc && <div className="thin-scroll max-h-[50vh] overflow-auto"><Tree doc={doc} /></div>}</div>
         <div className={card}><div className={`${caption} flex items-center gap-1.5`}><MessageCircle size={13} />Чаты</div>
           <div className="flex flex-wrap gap-1.5">{opened.chats.map((c) => <button key={c.id} type="button" onClick={() => { void showChat(c.id); }} className={`rounded-lg px-2.5 py-1.5 text-[12px] ${chat?.id === c.id ? 'bg-indigo-400/25' : 'bg-white/5'}`}>{c.emoji} {c.title}</button>)}{!opened.chats.length && <p className={body}>Чатов нет.</p>}</div>

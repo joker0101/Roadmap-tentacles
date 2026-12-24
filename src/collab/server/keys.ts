@@ -3,6 +3,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { db } from '@/db';
 import { attachments, backups, dialogKeys, drafts, invites, mapKeys, members, profiles, projects, supportTickets, userKeys, versions } from '@/db/schema';
+import type { PreviousKeys } from '@/db/schema';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { findPlaintext, isSealedFile } from '../crypto/envelope';
 import { docSchema } from '../document';
@@ -23,6 +24,8 @@ export { recoveryKey } from './settings';
 
 const b64 = (bytes: number) => z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((v) => Buffer.from(v, 'base64').length === bytes, 'Некорректный ключ.');
 export const wrappedMapKey = b64(32 + 48); // sealed box: +48 байт
+/** Ключ новой карты: запечатан на ключ владельца карты или, пока ключей у него нет, открытый (его запечатает сервер). */
+export const newMapGrant = wrappedMapKey.or(z.string().regex(/^raw:[A-Za-z0-9+/]{43}=$/));
 export const wrapSchema = z.object({
   encryptedPrivateKey: z.object({ v: z.literal(1), alg: z.literal('XChaCha20-Poly1305'), nonce: b64(24), ciphertext: b64(48) }),
   salt: b64(16),
@@ -67,7 +70,9 @@ async function readMyKeys(actorId: string) {
       publicKey: row.publicKey, wrap: { encryptedPrivateKey: row.encryptedPrivateKey, salt: row.salt, kdfParams: row.kdfParams },
       hasEscrow: Boolean(row.escrowedPrivateKey), escrowVersion: row.escrowVersion, hasWord: Boolean(row.wordWrap), hasMailCopy: Boolean(row.mailCopy),
     } : null,
-    grants, recovery: recovery && { publicKey: recovery.publicKey, version: recovery.version }, mailRecovery, serverEncrypted: Boolean(sealedAt),
+    // Ключей ещё нет: свои карты человек должен видеть на всех устройствах, поэтому отдаём ему то, что держит сервер.
+    grants: row ? grants : grants.map((g) => (isServerSealed(g.wrapped) ? { ...g, wrapped: `raw:${serverOpen('grant', g.wrapped)}` } : g)),
+    recovery: recovery && { publicKey: recovery.publicKey, version: recovery.version }, mailRecovery, serverEncrypted: Boolean(sealedAt),
   };
 }
 
@@ -77,13 +82,21 @@ export async function createKeys(actor: Profile, body: z.infer<typeof createKeys
     escrowedPrivateKey: body.escrow, escrowVersion: body.escrowVersion, consentTextVersion: body.consentTextVersion ?? null, seedConfirmed: false,
   };
   await db.transaction(async (tx) => {
+    let previous: PreviousKeys[] | null = null;
     if (body.replace) {
       // Осознанный сброс: старые обёртки ключей карт новым ключом не открыть.
+      // Прежняя копия ключа вместе с обёртками остаётся для просмотра владельцем: иначе он увидел бы только общие карты.
+      const [old] = await tx.select().from(userKeys).where(eq(userKeys.userId, actor.id));
+      if (old?.escrowedPrivateKey) {
+        const maps = await tx.select({ projectId: mapKeys.projectId, keyVersion: mapKeys.keyVersion, wrapped: mapKeys.wrappedKey }).from(mapKeys).where(eq(mapKeys.userId, actor.id));
+        const dialogs = await tx.select({ groupId: dialogKeys.groupId, keyVersion: dialogKeys.keyVersion, wrapped: dialogKeys.wrappedKey }).from(dialogKeys).where(eq(dialogKeys.userId, actor.id));
+        previous = [...(old.previousKeys ?? []), { publicKey: old.publicKey, escrow: old.escrowedPrivateKey, escrowVersion: old.escrowVersion, maps, dialogs }].slice(-5);
+      }
       await tx.delete(mapKeys).where(eq(mapKeys.userId, actor.id));
       await tx.delete(dialogKeys).where(eq(dialogKeys.userId, actor.id));
       await tx.delete(userKeys).where(eq(userKeys.userId, actor.id));
     }
-    const made = await tx.insert(userKeys).values(values).onConflictDoNothing().returning({ userId: userKeys.userId });
+    const made = await tx.insert(userKeys).values({ ...values, previousKeys: previous }).onConflictDoNothing().returning({ userId: userKeys.userId });
     if (!made.length) throw new ApiError(409, 'Ключи этого аккаунта уже созданы на другом устройстве.', { code: 'keys_exist' });
     await adoptServerGrants(tx, actor.id, body.publicKey);
   });

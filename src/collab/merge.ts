@@ -84,3 +84,20 @@ export function applyChanges(doc: MindMapDoc, changes: Delta[]): MindMapDoc {
   }
   return next;
 }
+
+/**
+ * Переносит на новую версию сервера правки, сделанные, пока она загружалась: mine относительно baseline.
+ * Если то же поле изменил кто-то ещё, остаётся правка пользователя: чужая сохраняется в истории версий, а его больше нигде нет.
+ */
+export function rebase(doc: MindMapDoc, baseline: MindMapDoc, mine: MindMapDoc): MindMapDoc {
+  let next = doc;
+  for (const change of diffDocuments(baseline, mine)) {
+    try { next = applyChanges(next, [change]); }
+    catch (e) {
+      if (!(e instanceof MergeConflict)) throw e;
+      const { scope, key } = change, now = (scope === 'node' ? next.nodes : next) as unknown as Obj;
+      next = applyChanges(next, [{ ...change, before: json(valueAt(now, key)) }]);
+    }
+  }
+  return next;
+}

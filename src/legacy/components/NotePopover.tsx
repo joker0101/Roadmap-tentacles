@@ -30,6 +30,7 @@ interface NotePopoverProps {
   accentColor: string;
   onUpdate: (patch: Partial<MindNode>) => void;
   onAttach: () => void;
+  onAi: () => void;
   /** Ветку сейчас правит другой участник. */
   readOnly?: boolean;
   projectId: string | null;
@@ -45,6 +46,7 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
   accentColor,
   onUpdate,
   onAttach,
+  onAi,
   onRemoveAttachment,
   onClose,
   readOnly = false,
@@ -227,6 +229,8 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
               );
             })}
           </div>
+
+          <button type="button" onClick={onAi} className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-400/15 py-2 text-[12px] font-semibold hover:bg-indigo-400/25" style={{ color: theme.text }}>🧠 Развить с ИИ</button>
 
           <NodeTasks node={node} theme={theme} accentColor={accentColor} members={members} onUpdate={onUpdate} />
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { db } from '@/db';
-import { attachments, devices, invites, mapKeys, members, presence, profiles, projects, versions } from '@/db/schema';
+import { attachments, devices, invites, mapKeys, members, presence, profiles, projects, userKeys, versions } from '@/db/schema';
 import { logSecurity } from './security';
 import { encryptedAt } from './settings';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
@@ -13,7 +13,9 @@ import type { InviteRole, Mutation, Profile, Project, ProjectSummary, Role } fro
 import { makeDocument, SAMPLE_DESCRIPTION, SAMPLE_TITLE, type TemplateId } from '../templates';
 import { attachmentRef, canonicalAttachments, cleanupImport, stageImport } from './files';
 import { ApiError, hash, identity, publicProfile, token, tokenValid } from './http';
-import { publish, realtimeEnabled } from './realtime';
+import { publish, publishUsers, realtimeEnabled } from './realtime';
+import { serverSeal } from './secrets';
+import { fromB64, sealTo } from '../crypto/core';
 import { assertNoForeignLocks, clearMemberLocks } from './locks';
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -54,6 +56,18 @@ export async function directory(actor: Profile | null) {
     realtime: realtimeEnabled(),
     trashedIds: trashed.map((r) => r.id),
   };
+}
+
+/** Сроки всех карт участника: только даты и статусы, они и так открыты. Текст зашифрован и не отдаётся. */
+export async function calendar(actorId: string) {
+  const found = await db.execute<{ id: string; node: string; status: string; due: string | null; tasks: { id: string; done: boolean; dueAt?: string }[] | null }>(sql`
+    select p.id, n.key as node, n.value->>'status' as status, n.value->>'dueAt' as due,
+      (select jsonb_agg(jsonb_build_object('id', t->>'id', 'done', t->'done', 'dueAt', t->>'dueAt')) from jsonb_array_elements(case when jsonb_typeof(n.value->'tasks') = 'array' then n.value->'tasks' else '[]'::jsonb end) t) as tasks
+    from board_projects p join board_members m on m.project_id = p.id and m.profile_id = ${actorId}, jsonb_each(p.document->'nodes') n
+    where p.deleted_at is null and (n.value ? 'dueAt' or jsonb_path_exists(n.value, '$.tasks[*].dueAt'))`);
+  const maps = new Map<string, Record<string, object>>();
+  for (const r of found.rows) maps.set(r.id, { ...maps.get(r.id), [r.node]: { status: r.status, dueAt: r.due ?? undefined, tasks: r.tasks?.map((t) => ({ ...t, dueAt: t.dueAt ?? undefined })) } });
+  return { maps: [...maps].map(([id, nodes]) => ({ id, nodes })) };
 }
 
 export async function roleFor(projectId: string, actorId: string) {
@@ -111,6 +125,9 @@ export async function bootstrap(name: string, seed: boolean, device: DeviceInfo)
 }
 
 /** Remove only our untouched starter demo. Never delete a project with edits or collaborators. */
+const peopleOf = async (projectId: string) => (await db.select({ id: members.profileId }).from(members).where(eq(members.projectId, projectId))).map((m) => m.id);
+const created = async <T extends { id: string }>(actor: Profile, made: T[]) => { for (const p of made) await publishUsers([actor.id], { kind: 'map_created', projectId: p.id }); return made; };
+
 export async function removeUntouchedDemo(actorId: string) {
   const [row] = await db.select({ project: projects, role: members.role }).from(projects).innerJoin(members, eq(members.projectId, projects.id))
     .where(and(eq(members.profileId, actorId), eq(projects.title, SAMPLE_TITLE), eq(projects.description, SAMPLE_DESCRIPTION), eq(members.role, 'owner')));
@@ -134,6 +151,7 @@ export async function deleteProject(projectId: string, actorId: string, permanen
       await tx.update(projects).set({ deletedAt: new Date(), publishToken: null, publishedAt: null, publishedRevision: null, publishedDocument: null }).where(eq(projects.id, projectId));
     });
     await publish(projectId, { deleted: true });
+    await publishUsers(await peopleOf(projectId), { kind: 'map_deleted', projectId });
     return;
   }
   await db.transaction(async (tx) => {
@@ -150,10 +168,11 @@ async function assertPlainAllowed() {
 }
 export async function createProject(actor: Profile, options: { title: string; description: string; color: string; template: TemplateId }) {
   await assertPlainAllowed();
-  return db.transaction(async (tx) => {
+  const made = await db.transaction(async (tx) => {
     await ownerQuota(tx, actor.id, 1);
     return insertProject(tx, actor, makeDocument(randomUUID(), options.title, options.template), options.description, options.color, 'Создана дорожная карта');
   });
+  return (await created(actor, [made]))[0];
 }
 
 export async function ownerQuota(tx: Tx, actorId: string, addition: number) {
@@ -171,14 +190,21 @@ export async function importSealed(actor: Profile, docs: MindMapDoc[], grants: R
     if (plain) throw new ApiError(400, `Карта не зашифрована (${plain}).`);
     if (Object.values(doc.nodes).some((n) => n.attachments?.length)) throw new ApiError(400, 'Вложения загружаются после создания карты.');
   }
-  return db.transaction(async (tx) => {
+  // Человек ещё не открыл своё шифрование и прислал ключ карты открытым: до первого входа его держит сервер, как и для карт, зашифрованных сервером.
+  const [mine] = await db.select({ publicKey: userKeys.publicKey }).from(userKeys).where(eq(userKeys.userId, actor.id));
+  const wraps: Record<string, string> = {};
+  for (const { id } of docs) {
+    const raw = /^raw:(.+)$/.exec(grants[id])?.[1];
+    wraps[id] = !raw ? grants[id] : mine ? await sealTo(await fromB64(mine.publicKey), await fromB64(raw)) : serverSeal('grant', raw);
+  }
+  return created(actor, await db.transaction(async (tx) => {
     await ownerQuota(tx, actor.id, docs.length);
     const busy = await tx.select({ id: projects.id }).from(projects).where(inArray(projects.id, docs.map((d) => d.id)));
     if (busy.length) throw new ApiError(409, 'Карта с таким номером уже есть.', { code: 'id_taken', ids: busy.map((b) => b.id) });
     const made: Project[] = [];
-    for (const doc of docs) made.push(await insertProject(tx, actor, { ...doc, updatedAt: new Date().toISOString() }, '', '#54c6dd', 'Создана карта', grants[doc.id]));
+    for (const doc of docs) made.push(await insertProject(tx, actor, { ...doc, updatedAt: new Date().toISOString() }, '', '#54c6dd', 'Создана карта', wraps[doc.id]));
     return made;
-  });
+  }));
 }
 
 export async function importProjects(actor: Profile, original: MindMapDoc[]) {
@@ -202,7 +228,7 @@ export async function importProjects(actor: Profile, original: MindMapDoc[]) {
       const { rows, nodes } = await stageImport(w.id, w.map);
       staged.push({ id: w.id, rows, doc: { ...w.map, id: w.id, nodes, updatedAt: new Date().toISOString() } });
     }
-    return await db.transaction(async (tx) => {
+    return await created(actor, await db.transaction(async (tx) => {
       await ownerQuota(tx, actor.id, staged.length);
       const made: Project[] = [];
       for (const entry of staged) {
@@ -210,7 +236,7 @@ export async function importProjects(actor: Profile, original: MindMapDoc[]) {
         if (entry.rows.length) await tx.insert(attachments).values(entry.rows);
       }
       return made;
-    });
+    }));
   } catch (error) {
     await Promise.all(staged.map((entry) => cleanupImport(entry.id, entry.rows)));
     throw error;
@@ -234,7 +260,7 @@ export async function editProject(projectId: string, actor: Profile, mutation: M
     const { project, role } = await lockProject(tx, projectId, actor.id, 'edit');
     if (project.keyVersion > 0 && keyVersion !== project.keyVersion) throw new ApiError(409, 'Ключ карты сменился. Получаем новый.', { code: 'key_rotated' });
     const [replay] = await tx.select({ revision: versions.revision }).from(versions).where(and(eq(versions.projectId, projectId), eq(versions.operationId, mutation.operationId))).limit(1);
-    if (replay) return { project: view(project, role), changed: false };
+    if (replay) return { project: view(project, role), changed: false, renamed: false };
     await assertNoForeignLocks(tx, projectId, actor.id, clientId, mutation.changes, project.document);
     let doc: MindMapDoc;
     try { doc = applyChanges(project.document, mutation.changes); }
@@ -243,10 +269,11 @@ export async function editProject(projectId: string, actor: Profile, mutation: M
     if (!checked.success) throw conflict(project, role, 'Правки нельзя объединить без нарушения структуры карты.');
     doc = await canonicalAttachments(tx, projectId, checked.data);
     if (project.keyVersion > 0 && findPlaintext(doc)) throw new ApiError(400, 'Карта зашифрована: открытый текст не принимается.');
-    if (equal(doc, project.document)) return { project: view(project, role), changed: false };
-    return { project: view(await writeVersion(tx, project, doc, actor, mutation.label, mutation.operationId), role), changed: true };
+    if (equal(doc, project.document)) return { project: view(project, role), changed: false, renamed: false };
+    return { project: view(await writeVersion(tx, project, doc, actor, mutation.label, mutation.operationId), role), changed: true, renamed: doc.title !== project.document.title };
   });
   if (result.changed) await publish(projectId, { revision: result.project.revision });
+  if (result.renamed) await publishUsers(await peopleOf(projectId), { kind: 'map_renamed', projectId });
   return result.project;
 }
 
@@ -334,6 +361,7 @@ export async function acceptInvite(credential: string, name: string, existing: P
     return { projectId: invite.projectId, actor: publicProfile(actor), credential: fresh?.credential ?? renewed?.credential };
   });
   await publish(result.projectId, { members: true });
+  await publishUsers(await peopleOf(result.projectId), { kind: 'map_created', projectId: result.projectId });
   return result;
 }
 export async function removeMember(projectId: string, actorId: string, removeId: string) {
@@ -346,6 +374,7 @@ export async function removeMember(projectId: string, actorId: string, removeId:
     await clearMemberLocks(tx, projectId, removeId);
   });
   await publish(projectId, { members: true, locks: true, removedId: removeId });
+  await publishUsers([removeId, actorId], { kind: 'map_deleted', projectId });
 }
 
 export async function heartbeat(projectId: string, actorId: string, nodeId: string | null) {

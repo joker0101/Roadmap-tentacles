@@ -9,6 +9,7 @@ import {
   NodeSide,
 } from '../types/mindmap';
 import { getAppearance, getLayoutMode, MAP_FONT, MONO_MAP_FONT } from './mapAppearance';
+import { RING_SIZE } from '../components/ProgressRing';
 import type { BranchRoute } from './branchGeometry';
 
 export { buildSmoothBranchLine, buildTaperedBranchPath } from './branchGeometry';
@@ -231,21 +232,13 @@ export function computeWorkspaceStats(map: MindMapDoc): Record<string, TaskRollu
   return result;
 }
 
-/** Count ONLY direct/descendant tasks excluding self, useful for group progress chip */
-export function getChildProgressLabel(
-  node: MindNode,
-  stats: Record<string, TaskRollup>
-): string | null {
-  // Срок и прогресс стоят в одной плашке: «2/5 · 25.12».
-  const due = node.dueAt && dueState(node) !== 'done' ? dueText(node.dueAt) : null;
+/** Прогресс узла без него самого: его задачи и ветки со статусом. */
+export function getChildProgress(node: MindNode, stats: Record<string, TaskRollup>): { done: number; total: number } | null {
   const s = stats[node.id];
-  if (!s) return due;
-  const selfIsTask = node.status !== 'none' ? 1 : 0;
-  const selfDone = node.status === 'done' ? 1 : 0;
-  const childTotal = s.total - selfIsTask;
-  const childDone = s.done - selfDone;
-  return [childTotal > 0 ? `${childDone}/${childTotal}` : null, due].filter(Boolean).join(' · ') || null;
+  const total = (s?.total ?? 0) - (node.status !== 'none' ? 1 : 0);
+  return s && total > 0 ? { done: s.done - (node.status === 'done' ? 1 : 0), total } : null;
 }
+export const getDueLabel = (node: MindNode) => (node.dueAt && dueState(node) !== 'done' ? dueText(node.dueAt) : null);
 
 export function getResolvedColor(
   nodes: Record<string, MindNode>,
@@ -334,8 +327,9 @@ function computeMetrics(
   if (node.status !== 'none') adornWidth += 20;
   if (node.icon || node.customIcon) adornWidth += 20;
   if ((node.attachments?.length ?? 0) + (node.videos?.length ?? 0) > 0) adornWidth += 17;
-  const prog = getChildProgressLabel(node, stats);
-  if (prog) adornWidth += prog.length * 6.5 + 14;
+  const ring = getChildProgress(node, stats), due = getDueLabel(node);
+  if (ring) adornWidth += RING_SIZE + 6;
+  if (due) adornWidth += due.length * 6.5 + 16;
   if (node.note && node.note.trim().length > 0) adornWidth += 16;
 
   const measured = measureWrappedText(node.text, typo.fontSize, typo.fontWeight, typo.maxWidth, fontFamily);
@@ -345,7 +339,7 @@ function computeMetrics(
   const width = Math.max(58, Math.ceil(measured.maxLineWidth) + adornWidth, thumbsWidth);
   const padTop = depth === 1 ? 6 : 4;
   const padBottom = depth === 1 ? 8 : 6;
-  const height = Math.max(26, measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight;
+  const height = Math.max(ring ? RING_SIZE + 8 : 26, measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight;
 
   return { ...typo, lines: measured.lines, width, height, thumbHeight };
 }

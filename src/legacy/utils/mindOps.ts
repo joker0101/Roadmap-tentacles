@@ -1,4 +1,4 @@
-import { dueState } from '@/collab/deadlines';
+import { nodeHasDue } from '@/collab/calendar';
 import {
   BranchColorId,
   COLOR_ORDER,
@@ -407,7 +407,7 @@ export function computeFilterHighlight(
   if (!active) return { active: false, matches, ancestors };
 
   const isMatch = (n: MindNode): boolean => {
-    if ((quickFilter === 'overdue' || quickFilter === 'soon') && dueState(n) !== quickFilter) return false;
+    if ((quickFilter === 'overdue' || quickFilter === 'soon') && !nodeHasDue(n, quickFilter)) return false;
     if (n.id === map.rootId && quickFilter !== 'overdue' && quickFilter !== 'soon') return false;
     if (quickFilter === 'active' && n.status !== 'in_progress' && n.status !== 'blocked') {
       return false;

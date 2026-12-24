@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
-import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getChildProgressLabel, imageAttachments } from '../utils/mindLayout';
+import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getChildProgress, getDueLabel, imageAttachments } from '../utils/mindLayout';
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
 import { EuropaLogo } from './EuropaLogo';
+import { ProgressRing, RING_SIZE } from './ProgressRing';
 import { StatusGlyph } from './StatusGlyph';
 import { dueState } from '@/collab/deadlines';
 import { SvgAttachmentImage } from './AttachmentImage';
@@ -161,7 +162,8 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const def = colors(n.colorId);
         const textColor = theme.isDark ? def.textDark : def.textLight;
         const soft = theme.isDark ? def.softDark : def.softLight;
-        const progress = getChildProgressLabel(n.node, stats);
+        const ring = root ? null : getChildProgress(n.node, stats);
+        const dueLabel = getDueLabel(n.node);
         const due = dueState(n.node);
         const dueColor = due === 'overdue' ? (theme.isDark ? '#fb7185' : '#be123c') : due === 'soon' ? (theme.isDark ? '#fbbf24' : '#b45309') : undefined;
         const commentCount = ui?.commentCounts?.[n.id] ?? 0;
@@ -171,12 +173,12 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const controls = Boolean(events && !editing && !ui?.drag && (selected || hovered));
         const shape = preset.shape;
         const thumbs = appearance.thumbnails ? imageAttachments(n.node) : [];
-        const textTop = n.y + n.thumbHeight + (n.depth === 1 ? 6 : 4);
+        const textTop = n.y + n.thumbHeight + (ring ? Math.max(n.depth === 1 ? 6 : 4, (n.height - n.thumbHeight - 8 - n.lines.length * n.lineHeight) / 2) : n.depth === 1 ? 6 : 4);
         let textX = n.x + 6;
         if (n.node.status !== 'none') textX += 20;
         if (hasIcon) textX += 20;
         const textCy = textTop + (n.lines.length * n.lineHeight) / 2;
-        const progressW = progress ? progress.length * 6.5 + 12 : 0;
+        const progressW = dueLabel ? dueLabel.length * 6.5 + 12 : 0;
         const noteX = n.x + n.width - 15 - (attachmentCount ? 17 : 0);
         const progressX = n.x + n.width - 6 - (hasNote ? 17 : 0) - (attachmentCount ? 17 : 0) - progressW;
         const hidden = n.hiddenDescendants > 0;
@@ -255,7 +257,8 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
               {n.node.customIcon && <g data-testid="custom-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 9}) scale(.18)`} pointerEvents="none">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>}
               {!n.node.customIcon && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
               <text fill={appearance.style === 'minimal' ? theme.text : textColor} fontSize={n.fontSize} fontWeight={n.fontWeight} opacity={n.node.status === 'done' ? .58 : 1} textDecoration={n.node.status === 'done' ? 'line-through' : undefined} pointerEvents="none" xmlSpace="preserve">{n.lines.map((line, i) => <tspan key={i} x={textX} y={textTop + n.fontSize * .84 + i * n.lineHeight}>{line}</tspan>)}</text>
-              {progress && <g pointerEvents="none" data-due={due ?? undefined}><rect x={progressX} y={textCy - 7.5} width={progressW} height="15" rx="7.5" fill={dueColor ? `${dueColor}2e` : soft} /><text x={progressX + progressW / 2} y={textCy + 3} textAnchor="middle" fill={dueColor ?? color} fontSize="9" fontWeight="500" fontFamily={MONO_MAP_FONT}>{progress}</text></g>}
+              {ring && <ProgressRing cx={progressX - (dueLabel ? 4 : 0) - RING_SIZE / 2 + (dueLabel ? 0 : progressW)} cy={textCy} done={ring.done} total={ring.total} color={color} text={textColor} live={Boolean(ui)} />}
+              {dueLabel && <g pointerEvents="none" data-due={due ?? undefined}><rect x={progressX} y={textCy - 7.5} width={progressW} height="15" rx="7.5" fill={dueColor ? `${dueColor}2e` : soft} /><text x={progressX + progressW / 2} y={textCy + 3} textAnchor="middle" fill={dueColor ?? color} fontSize="9" fontWeight="500" fontFamily={MONO_MAP_FONT}>{dueLabel}</text></g>}
               {attachmentCount > 0 && <g role="button" aria-label={`Вложения: ${n.node.text}`} transform={`translate(${n.x + n.width - 15} ${textCy - 5.5})`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={events ? (e) => { e.stopPropagation(); events.onNote(n.id); } : undefined} color={color} opacity=".7"><rect x="-2" y="-3" width="16" height="18" fill="transparent" /><Paperclip size={11} /><title>{`Вложений: ${attachmentCount}`}</title></g>}
               {hasNote && <g role="button" aria-label={`Заметка: ${n.node.text}`} transform={`translate(${noteX} ${textCy - 5.5})`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={events ? (e) => { e.stopPropagation(); events.onNote(n.id); } : undefined} color={color} opacity=".5"><rect x="-2" y="-3" width="16" height="18" fill="transparent" /><FileText size={11} /></g>}
             </g>}

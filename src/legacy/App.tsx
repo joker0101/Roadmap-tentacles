@@ -18,6 +18,7 @@ import {
   Minus,
   Network,
   Palette,
+  PencilLine,
   Plus,
   Redo2,
   RotateCcw,
@@ -31,6 +32,12 @@ import {
   Volume2,
   VolumeX,
   X,
+  CalendarClock,
+  CalendarDays,
+  ChartGantt,
+  History,
+  Crosshair,
+  Settings2,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -69,9 +76,6 @@ import {
 import {
   LocalFileHandle,
   WORKSPACE_STORAGE_KEY,
-  exportMapMarkdown,
-  exportMapPng,
-  exportMapSvg,
   loadWorkspace,
   normalizeWorkspace,
   openJsonWithPicker,
@@ -92,8 +96,15 @@ import { fileToAttachment, MAX_RAW_FILE, pickFiles } from './utils/attachments';
 import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
+import { AiAssist } from './components/AiAssist';
+import { CalendarView } from './components/CalendarView';
+import { CommandPalette, type PaletteItem } from './components/CommandPalette';
+import { GanttView } from './components/GanttView';
+import { buildTemplate } from './data/mapTemplates';
+import { HistoryWindow } from '@/collab/client/HistoryWindow';
+import { readAllComments } from '@/collab/client/comments';
 import { DeadlinePanel } from './components/DeadlinePanel';
-import { dueState } from '@/collab/deadlines';
+import { dueItems } from '@/collab/calendar';
 import { extractVideoLinks, type VideoLink } from './utils/videoEmbeds';
 import { CustomIconEditor } from './components/CustomIconEditor';
 import { StartScreen } from './components/StartScreen';
@@ -102,15 +113,18 @@ import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
-import { mapKeyVersion, api, offlineDocument, RequestFailure } from '@/collab/client/api';
+import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
 import { newId } from '@/collab/protocol';
 import { acquireNodeLock, getForeignLock, getForeignLockInSubtree, lockBlockedMessage, releaseNodeLock, type LockSnapshot } from '@/collab/client/locks';
-import { equal } from '@/collab/merge';
+import { diffDocuments, equal, rebase } from '@/collab/merge';
 import { store as deviceStore } from '@/collab/client/store';
 import { confirmAction } from '@/collab/client/Confirm';
 import { hasUnsentEdits, markDeletedForSync, rememberBase, syncAccountMaps, wasDeletedHere, wasOnServer } from '@/collab/client/account-sync';
 import { mapBadge } from '@/collab/map-status';
 import { applySync } from '@/collab/sync-merge';
+import { renameMap, repairTitle, tieTitle } from '@/collab/rename';
+import { useAccountEvents } from '@/collab/client/account-events';
+import { askRename } from '@/collab/client/Confirm';
 import { ProjectSummary } from './components/ProjectSummary';
 import { resolveCollisions } from './utils/collisionLayout';
 
@@ -281,6 +295,14 @@ export function App() {
   const [nodeLocks, setNodeLocks] = useState<NodeLock[]>([]);
   const [mapMembers, setMapMembers] = useState<Member[]>([]);
   const [deadlinesOpen, setDeadlinesOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [ganttOpen, setGanttOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [aiNodeId, setAiNodeId] = useState<string | null>(null);
+  /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
+  const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [lockIdentity, setLockIdentity] = useState<{ profileId: string | null; clientId: string } | null>(null);
   const presenceThrottle = useRef<{ at: number; timer: ReturnType<typeof setTimeout> | null; pending: Collaborator[] | null }>({ at: 0, timer: null, pending: null });
@@ -365,12 +387,13 @@ export function App() {
   // snapshots from the collaboration bridge without treating them as local undo.
   useEffect(() => {
     const onRemoteMap = (event: Event) => {
-      const doc = (event as CustomEvent<MindMapDoc>).detail;
-      if (!doc?.id) return;
+      const { doc: incoming, baseline } = (event as CustomEvent<{ doc: MindMapDoc; baseline: MindMapDoc | null }>).detail;
+      if (!incoming?.id) return;
       // Apply the incoming document in place — never hijack the screen the user is on
       // (opening a shared project is handled by handleOpenSharedProject / enter-editor).
       setStore((s) => {
-        const idx = s.workspace.maps.findIndex((m) => m.id === doc.id);
+        const idx = s.workspace.maps.findIndex((m) => m.id === incoming.id);
+        const doc = idx >= 0 && baseline ? rebase(incoming, baseline, s.workspace.maps[idx]) : incoming;
         if (idx >= 0 && equal(s.workspace.maps[idx], doc)) return s;
         const maps = idx >= 0 ? s.workspace.maps.map((m, i) => (i === idx ? doc : m)) : [...s.workspace.maps, doc];
         return { ...s, workspace: { ...s.workspace, maps, updatedAt: doc.updatedAt } };
@@ -429,28 +452,32 @@ export function App() {
   const liveProjectRef = useRef<string | null>(null);
   const syncJobRef = useRef<Promise<void> | null>(null);
   const blockedNoteRef = useRef('');
+  // Общая для всех проходов отметка: карта, созданная во время синхронизации, уходит на сервер сразу после неё.
+  const againRef = useRef(false);
+  useAccountEvents(signedIn);
   useEffect(() => {
     if (!signedIn) return;
     let alive = true;
-    let again = false;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
     const pass = async (force: boolean) => {
       const outcome = await syncAccountMaps(workspaceRef.current, liveProjectRef.current, force);
       if (outcome.put.length || outcome.remove.length) {
         // Результат накладывается на текущее состояние и сразу сохраняется: F5 не может его потерять.
-        const next = applySync(workspaceRef.current, outcome);
+        const next = applySync(workspaceRef.current, outcome, rebase);
         saveWorkspace(next);
         workspaceRef.current = next;
-        setStore((s) => ({ ...s, workspace: applySync(s.workspace, outcome) }));
+        setStore((s) => ({ ...s, workspace: applySync(s.workspace, outcome, rebase) }));
       }
       if (outcome.blocked && outcome.blocked !== blockedNoteRef.current) showToast(outcome.blocked, 'info');
       blockedNoteRef.current = outcome.blocked ?? '';
       await refreshDirectory();
+      window.dispatchEvent(new CustomEvent('tentacles:maps-changed'));
     };
     const run = (force = false): Promise<void> => {
-      if (syncJobRef.current) { again = true; return syncJobRef.current.then(() => (force ? run(true) : undefined)); }
+      if (syncJobRef.current) { againRef.current = true; return syncJobRef.current.then(() => (force ? run(true) : undefined)); }
       const job = pass(force).catch(() => { /* офлайн: карты остаются в локальном кэше */ }).finally(() => {
         syncJobRef.current = null;
-        if (again && alive && !force) { again = false; void run(); }
+        if (againRef.current) { againRef.current = false; if (alive) void run(); else window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } })); }
       });
       syncJobRef.current = job;
       return job;
@@ -461,6 +488,8 @@ export function App() {
       const done = (event as CustomEvent<{ done?: () => void } | null>).detail?.done;
       void run(true).finally(() => done?.());
     };
+    const onEvent = (event: Event) => { const { kind } = (event as CustomEvent<{ kind: string }>).detail; if (kind === 'refresh' || kind.startsWith('map_')) { clearTimeout(recheck); recheck = setTimeout(wake, 150); } };
+    window.addEventListener('tentacles:account-event', onEvent);
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
     window.addEventListener('tentacles:keys-unlocked', wake);
@@ -469,6 +498,8 @@ export function App() {
     return () => {
       alive = false;
       window.clearInterval(timer);
+      clearTimeout(recheck);
+      window.removeEventListener('tentacles:account-event', onEvent);
       window.removeEventListener('focus', wake);
       window.removeEventListener('online', wake);
       window.removeEventListener('tentacles:keys-unlocked', wake);
@@ -505,6 +536,12 @@ export function App() {
   // Открытая карта, у которой есть серверная копия, синхронизируется вживую; остальные — фоновым проходом.
   const liveProjectId = !startScreenOpen && sharedProjects.some((p) => p.id === activeMap.id) ? activeMap.id : null;
   liveProjectRef.current = liveProjectId;
+  // Вышли из карты: последняя правка (например, новое название) уходит сразу, а не со следующим проходом.
+  const leftRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (leftRef.current && leftRef.current !== liveProjectId) window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } }));
+    leftRef.current = liveProjectId;
+  }, [liveProjectId]);
   useEffect(() => {
     if (startScreenOpen || (!signedIn && !directoryLoaded)) return;
     try {
@@ -707,7 +744,7 @@ export function App() {
       setStore((s) => {
         const cur =
           s.workspace.maps.find((m) => m.id === s.workspace.activeMapId) ?? s.workspace.maps[0];
-        const next = updater(cur);
+        const next = tieTitle(cur, updater(cur));
         if (next === cur) return s;
         const isContinuation = batchKey && s.batch?.key === batchKey && now - s.batch.at < 650;
         return {
@@ -760,6 +797,33 @@ export function App() {
     }
     return true;
   }, [lockIdentity?.profileId, showToast]);
+
+  /** Переименование из любого места: список слева, стартовый экран, кабинет, «Друзья». */
+  const renameAnywhere = useCallback(async (id: string, title: string) => {
+    try {
+      if (!workspaceRef.current.maps.some((m) => m.id === id)) {
+        const project = await api<Project>(`projects/${id}`);
+        const changes = diffDocuments(project.document, renameMap(project.document, title));
+        if (changes.length) await api(`projects/${id}`, sendJson('PATCH', { operationId: newId(), label: 'Карта переименована', changes }));
+      } else {
+        const map = workspaceRef.current.maps.find((m) => m.id === id)!;
+        if (id === liveProjectRef.current && !ensureUnlocked(map.rootId)) return;
+        const next = { ...workspaceRef.current, maps: workspaceRef.current.maps.map((m) => (m.id === id ? renameMap(m, title) : m)) };
+        workspaceRef.current = next;
+        saveWorkspace(next);
+        setStore((s) => ({ ...s, workspace: { ...s.workspace, maps: s.workspace.maps.map((m) => (m.id === id ? renameMap(m, title) : m)) } }));
+      }
+      window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } }));
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалось переименовать карту', 'error'); }
+  }, [ensureUnlocked, showToast]);
+  useEffect(() => {
+    const onRename = (event: Event) => { const { id, title } = (event as CustomEvent<{ id: string; title: string }>).detail; void renameAnywhere(id, title); };
+    window.addEventListener('tentacles:rename-map', onRename);
+    return () => window.removeEventListener('tentacles:rename-map', onRename);
+  }, [renameAnywhere]);
+  // Карты, где центр переименовали в прежней версии программы: название догоняет центр при открытии.
+  const canRepair = !startScreenOpen && directoryLoaded && sharedProjects.find((p) => p.id === activeMap.id)?.role !== 'viewer';
+  useEffect(() => { if (canRepair) updateActiveMap(repairTitle, false); }, [canRepair, activeMap.id, updateActiveMap]);
 
   const startLockedEdit = useCallback((id: string) => {
     if (!ensureUnlocked(id)) return;
@@ -1425,7 +1489,8 @@ export function App() {
       let id = map.id;
       if (!mine || !equal({ ...mine, updatedAt: '' }, { ...map, updatedAt: '' })) {
         id = taken.has(map.id) || !uuidLike.test(map.id) || wasOnServer(map.id) ? newId() : map.id;
-        added.push({ ...map, id, title: mine ? `${map.title} (из файла)`.slice(0, 120) : map.title });
+        const copy = { ...map, id };
+        added.push(mine ? renameMap(copy, `${map.title.slice(0, 107)} (из файла)`) : copy);
       }
       if (map.id === res.workspace.activeMapId) activeId = id;
     }
@@ -1449,10 +1514,15 @@ export function App() {
     );
   }, [setWorkspace, sharedProjects, showToast]);
 
-  const handleExportPng = useCallback(async () => {
-    const ok = await exportMapPng(await offlineDocument(activeMap, true), workspace.theme);
-    showToast(ok ? 'Карта сохранена в PNG' : 'Не удалось создать PNG', ok ? 'success' : 'error');
-  }, [activeMap, workspace.theme, showToast]);
+  const handleExport = async (format: ExportFormat) => {
+    try {
+      const wanted = format === 'md' && liveProjectId;
+      const comments = wanted ? await readAllComments(liveProjectId).catch(() => undefined) : undefined;
+      await exportDocument(activeMap, format, workspace.theme, comments);
+      if (wanted && !comments) showToast('Markdown сохранён без комментариев: их не удалось загрузить', 'error');
+      else showToast(`Карта сохранена: ${format === 'md' ? 'Markdown' : format.toUpperCase()}`, 'success');
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалось сохранить файл', 'error'); }
+  };
 
   const openMapFromStart = useCallback(
     (map: MindMapDoc) => { playSound('preset'); showMap(map); },
@@ -1582,15 +1652,17 @@ export function App() {
           target.isContentEditable);
 
       const mod = e.ctrlKey || e.metaKey;
-      const undoKey = e.code === 'KeyZ' || e.key.toLowerCase() === 'z';
-      const redoKey = e.code === 'KeyY' || e.key.toLowerCase() === 'y';
+      // Клавиша определяется по месту, поэтому сочетания работают и в русской раскладке.
+      const pressed = (letter: string) => e.code === `Key${letter}` || (!e.code && e.key.toLowerCase() === letter.toLowerCase());
+      const undoKey = pressed('Z'), redoKey = pressed('Y');
+      const dialogOpen = Boolean(document.querySelector('[aria-modal="true"]'));
 
-      if (mod && e.key.toLowerCase() === 's') {
+      if (mod && pressed('S')) {
         e.preventDefault();
         handleSave();
         return;
       }
-      if (mod && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'f')) {
+      if (mod && pressed('F') && !dialogOpen) {
         e.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -1630,19 +1702,19 @@ export function App() {
 
       // Undo/Redo work everywhere except inside text fields, where the browser
       // keeps its own native text history.
-      if (!inInput && !dragging && mod && undoKey && !e.shiftKey) {
+      if (!inInput && !dragging && !dialogOpen && mod && undoKey && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
         return;
       }
-      if (!inInput && !dragging && mod && (redoKey || (e.shiftKey && undoKey))) {
+      if (!inInput && !dragging && !dialogOpen && mod && (redoKey || (e.shiftKey && undoKey))) {
         e.preventDefault();
         handleRedo();
         return;
       }
 
-      if (inInput || target instanceof HTMLInputElement || target instanceof HTMLSelectElement || editingId || dragging) return;
-      if (mod && e.key.toLowerCase() === 'd' && selectedId && selectedId !== activeMap.rootId) {
+      if (inInput || target instanceof HTMLInputElement || target instanceof HTMLSelectElement || editingId || dragging || dialogOpen) return;
+      if (mod && pressed('D') && selectedId && selectedId !== activeMap.rootId) {
         e.preventDefault();
         handleDuplicateNode(selectedId);
         return;
@@ -1651,6 +1723,12 @@ export function App() {
         e.preventDefault();
         fitToScreen();
         return;
+      }
+
+      if (e.key === '?') { setHelpOpen(true); return; }
+      if (!mod && !e.altKey && !e.shiftKey && !e.repeat) {
+        if (pressed('N')) { e.preventDefault(); handleAddChild(selectedId ?? activeMap.rootId); return; }
+        if (pressed('F')) { e.preventDefault(); fitToScreen(); return; }
       }
 
       if (!selectedId) {
@@ -1693,8 +1771,6 @@ export function App() {
       ) {
         e.preventDefault();
         navigateByArrow(e.key);
-      } else if (e.key === '?') {
-        setHelpOpen(true);
       }
     };
 
@@ -1740,9 +1816,36 @@ export function App() {
 
   const rootCollapsed = Boolean(activeMap.nodes[activeMap.rootId].collapsed);
 
+  // Ctrl+K работает на стартовом экране и в карте. Поверх другого окна палитра не открывается.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !(e.code === 'KeyK' || (!e.code && e.key.toLowerCase() === 'k'))) return;
+      e.preventDefault();
+      if (!document.querySelector('[aria-modal="true"], [role="alertdialog"]')) setPaletteOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const openAnyMap = useCallback((mapId: string) => {
+    if (sharedProjects.some((p) => p.id === mapId)) void handleOpenSharedProject(mapId);
+    else { switchMap(mapId); setStartScreenOpen(false); }
+  }, [sharedProjects, handleOpenSharedProject, switchMap]);
+  useEffect(() => { const open = (e: Event) => { void handleOpenSharedProject((e as CustomEvent<{ id: string }>).detail.id); }; window.addEventListener('tentacles:open-map', open); return () => window.removeEventListener('tentacles:open-map', open); }, [handleOpenSharedProject]);
+
+  useEffect(() => { const open = () => setHistoryOpen(true); window.addEventListener('tentacles:open-history', open); return () => window.removeEventListener('tentacles:open-history', open); }, []);
+
+  // Переход из календаря или диаграммы: показать узел, когда его карта открыта.
+  useEffect(() => {
+    if (!goTo || startScreenOpen || activeMap.id !== goTo.mapId || !activeMap.nodes[goTo.nodeId]) return;
+    const at = layout.nodes[goTo.nodeId];
+    if (at) { pendingFitRef.current = false; setCamera((c) => ({ ...c, x: window.innerWidth / 2 - (at.x + at.width / 2) * c.zoom, y: window.innerHeight / 2 - (at.y + at.height / 2) * c.zoom })); }
+    setGoTo(null);
+    if (noteOpenId !== goTo.nodeId) toggleNoteForNode(goTo.nodeId);
+  }, [goTo, startScreenOpen, activeMap, layout, noteOpenId, toggleNoteForNode]);
+
   const selectedLayout = selectedId ? layout.nodes[selectedId] : null;
   const customIconNode = customIconNodeId ? activeMap.nodes[customIconNodeId] : null;
-  const overdueCount = Object.values(activeMap.nodes).filter((n) => dueState(n) === 'overdue').length;
+  const overdueCount = dueItems(activeMap).filter((i) => i.state === 'overdue').length;
   const noteNode = noteOpenId ? activeMap.nodes[noteOpenId] : null;
   const ctxNode = contextMenu ? activeMap.nodes[contextMenu.id] : null;
   const centers = [activeMap.rootId, ...(activeMap.centers ?? [])];
@@ -1768,8 +1871,39 @@ export function App() {
 
   const hoursTotal = Object.values(activeMap.nodes).reduce((sum, n) => sum + (n.hours ?? 0), 0);
 
+  const paletteItems = (): PaletteItem[] => {
+    const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
+    const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
+    if (startScreenOpen) {
+      command('new-map', 'Новая карта', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'blank' })), undefined, 'создать');
+      command('template', 'Новая карта из шаблона', Plus, () => window.dispatchEvent(new CustomEvent('tentacles:new-map', { detail: 'template' })), undefined, 'создать');
+    } else {
+      command('node', 'Новый узел', Plus, () => handleAddChild(selectedId ?? activeMap.rootId), 'N', 'добавить ветку');
+      command('fit', 'Вписать карту в экран', Maximize2, () => fitToScreen(), 'F', 'масштаб');
+      if (historyPast.length) command('undo', 'Отменить', Undo2, handleUndo, 'Ctrl+Z');
+      if (historyFuture.length) command('redo', 'Вернуть', Redo2, handleRedo, 'Ctrl+Y', 'повторить');
+      command('find', 'Найти и подсветить на карте', Search, () => { setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 60); }, 'Ctrl+F', 'поиск');
+      command('calendar', 'Календарь', CalendarDays, () => setCalendarOpen(true));
+      command('deadlines', 'Сроки', CalendarClock, () => setDeadlinesOpen(true), undefined, 'дедлайны');
+      command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
+      if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
+      for (const [id, label] of [['png', 'PNG'], ['svg', 'SVG'], ['pdf', 'PDF'], ['md', 'Markdown'], ['json', 'JSON']] as Array<[ExportFormat, string]>) command(`export-${id}`, `Экспорт в ${label}`, FileDown, () => { void handleExport(id); }, undefined, 'скачать сохранить');
+      command('home', 'Начальный экран', FolderOpen, () => setStartScreenOpen(true), undefined, 'все карты');
+      command('help', 'Горячие клавиши и подсказки', HelpCircle, () => setHelpOpen(true), '?', 'помощь');
+    }
+    command('account', 'Личный кабинет', Settings2, () => window.dispatchEvent(new CustomEvent('tentacles:open-account', { detail: { tab: 'profile' } })), undefined, 'аккаунт вход');
+    const titles = new Map([...sharedProjects.map((p): [string, string] => [p.id, p.title]), ...workspace.maps.map((m): [string, string] => [m.id, m.title])]);
+    for (const [id, title] of titles) if (startScreenOpen || id !== activeMap.id) out.push({ id: `map-${id}`, group: 'Карты', title, icon: icon(FolderOpen), run: () => openAnyMap(id) });
+    const maps = startScreenOpen ? workspace.maps : [activeMap, ...workspace.maps.filter((m) => m.id !== activeMap.id)];
+    for (const m of maps) for (const n of Object.values(m.nodes)) if (n.id !== m.rootId) out.push({ id: `node-${m.id}-${n.id}`, group: 'Узлы', title: n.text.replace(/\s+/g, ' ') || 'Без названия', hint: m.title, words: [n.note, ...(n.tasks ?? []).map((t) => t.text)].filter(Boolean).join(' '), icon: icon(Crosshair), run: () => { setGoTo({ mapId: m.id, nodeId: n.id }); if (startScreenOpen || m.id !== activeMap.id) openAnyMap(m.id); } });
+    return out;
+  };
+  const palette = paletteOpen && <CommandPalette items={paletteItems()} onClose={closePalette} />;
+
   if (startScreenOpen) {
     return (
+      <>
+      {palette}
       <StartScreen
         theme={theme}
         localMaps={workspace.maps}
@@ -1777,6 +1911,7 @@ export function App() {
         inviteToken={inviteToken}
         onSelectPreset={handleSelectPreset}
         onCreateBlank={handleCreateFromStart}
+        onCreateTemplate={(id, title, dates) => openMapFromStart(buildTemplate(id, title, dates))}
         onOpenLocalMap={(mapId) => {
           playSound('open');
           switchMap(mapId);
@@ -1792,12 +1927,16 @@ export function App() {
         onImportJson={() => {
           void handleOpen();
         }}
+        onOpenNode={(mapId, nodeId) => { setGoTo({ mapId, nodeId }); openAnyMap(mapId); }}
         onRefreshDirectory={async () => { await refreshDirectory(); }}
+        signedIn={signedIn || !directoryLoaded}
+        onSaveFile={() => { void handleSaveAs(); }}
         onClearInviteHash={() => {
           setInviteToken(null);
           window.history.replaceState(null, '', window.location.pathname);
         }}
       />
+      </>
     );
   }
 
@@ -2005,6 +2144,9 @@ export function App() {
                         {count}
                       </span>
                     </button>
+                    {sharedProjects.find((p) => p.id === m.id)?.role !== 'viewer' && (
+                      <button type="button" onClick={() => { void askRename(m.id, m.title); }} title="Переименовать" aria-label={`Переименовать карту ${m.title}`} className="ml-1 rounded p-0.5 opacity-60 hover:bg-sky-500/15 hover:opacity-100"><PencilLine className="h-3 w-3" /></button>
+                    )}
                     {workspace.maps.length > 1 && (
                       <button
                         type="button"
@@ -2098,6 +2240,10 @@ export function App() {
               className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
               style={dropdownStyle}
             >
+              {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)], ['Диаграмма', <ChartGantt key="i" className="h-3.5 w-3.5 text-indigo-400" />, () => setGanttOpen(true)], ...(liveProjectId ? [['История версий', <History key="i" className="h-3.5 w-3.5 text-emerald-400" />, () => setHistoryOpen(true)] as [string, React.ReactNode, () => void]] : [])] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
+                <button key={label} type="button" onClick={() => { setTopMenu('none'); go(); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15">{icon}{label}</button>
+              ))}
+              <div className="my-1 border-t" style={{ borderColor: theme.border }} />
               <button
                 type="button"
                 onClick={() => {
@@ -2139,40 +2285,12 @@ export function App() {
 
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
 
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  handleExportPng();
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
-                Скачать картинку (PNG)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  void offlineDocument(activeMap, true).then((doc) => { exportMapSvg(doc, workspace.theme); showToast('Карта сохранена в SVG', 'success'); });
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <ImageIcon className="h-3.5 w-3.5" style={{ color: theme.textMuted }} />
-                Скачать вектор (SVG)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  exportMapMarkdown(activeMap);
-                  showToast('Экспортирован Markdown (.md)', 'success');
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <FileCode2 className="h-3.5 w-3.5" style={{ color: theme.textMuted }} />
-                Скачать список (Markdown)
-              </button>
+              <div className="px-2.5 pb-1 pt-0.5 text-[11px] font-semibold" style={{ color: theme.textMuted }}>Экспорт</div>
+              <div className="grid grid-cols-2 gap-0.5" data-testid="export-menu">
+                {([['png', 'PNG', 'картинка'], ['svg', 'SVG', 'вектор'], ['pdf', 'PDF', 'страница'], ['md', 'Markdown', 'список'], ['json', 'JSON', 'эта карта']] as Array<[ExportFormat, string, string]>).map(([id, label, hint]) => (
+                  <button key={id} type="button" data-testid={`export-${id}`} onClick={() => { setTopMenu('none'); void handleExport(id); }} className="flex items-baseline gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">{label}<span className="text-[10px]" style={{ color: theme.textMuted }}>{hint}</span></button>
+                ))}
+              </div>
 
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
 
@@ -2217,7 +2335,7 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-11 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex sm:top-12"
+        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1440px]:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2265,16 +2383,22 @@ export function App() {
                 label: projectStats.blocked > 0 ? `Вопросы (${projectStats.blocked})` : 'Вопросы',
               },
               { id: 'deadlines', label: overdueCount ? `Сроки (${overdueCount})` : 'Сроки' },
-            ] as Array<{ id: QuickFilter | 'deadlines'; label: string }>
+              { id: 'calendar', label: 'Календарь' },
+              { id: 'gantt', label: 'Диаграмма' },
+            ] as Array<{ id: QuickFilter | 'deadlines' | 'calendar' | 'gantt'; label: string }>
           ).map((f) => {
             const active = f.id === 'deadlines' ? deadlinesOpen || quickFilter === 'overdue' || quickFilter === 'soon' : quickFilter === f.id;
             return (
               <button
                 key={f.id}
                 type="button"
+                aria-label={f.label}
+                title={f.label}
                 onClick={() => {
                   playSound('toggle');
                   if (f.id === 'deadlines') { setDeadlinesOpen((v) => !v); return; }
+                  if (f.id === 'calendar') { setCalendarOpen(true); return; }
+                  if (f.id === 'gantt') { setGanttOpen(true); return; }
                   setQuickFilter(f.id);
                   if (f.id !== 'all') {
                     pendingFitRef.current = true;
@@ -2302,7 +2426,7 @@ export function App() {
                     : theme.textMuted,
                 }}
               >
-                {f.label}
+                {f.id === 'calendar' ? <CalendarDays className="h-3.5 w-3.5" /> : f.id === 'gantt' ? <ChartGantt className="h-3.5 w-3.5" /> : f.label}
               </button>
             );
           })
@@ -2322,7 +2446,7 @@ export function App() {
             setSearchOpen((o) => !o);
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
-          title="Поиск (Ctrl+K)"
+          title="Поиск на карте (Ctrl+F)"
           className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
@@ -2526,7 +2650,15 @@ export function App() {
       {deadlinesOpen && !startScreenOpen && <DeadlinePanel map={activeMap} theme={theme} members={mapMembers} filter={quickFilter}
         onFilter={(f) => { setQuickFilter(f); if (f !== 'all') pendingFitRef.current = true; }}
         onSelect={(id) => { setSelectedId(id); if (noteOpenId !== id) toggleNoteForNode(id); }}
+        onDate={(nodeId, taskId, dueAt) => { const n = activeMap.nodes[nodeId]; if (n) patchNode(nodeId, taskId ? { tasks: n.tasks?.map((t) => (t.id === taskId ? { ...t, dueAt } : t)) } : { dueAt }); }}
+        onCalendar={() => setCalendarOpen(true)}
         onClose={() => { setDeadlinesOpen(false); if (quickFilter === 'overdue' || quickFilter === 'soon') setQuickFilter('all'); }} />}
+
+      {calendarOpen && <CalendarView maps={[activeMap]} onClose={() => setCalendarOpen(false)} onOpen={(mapId, nodeId) => { setCalendarOpen(false); setGoTo({ mapId, nodeId }); }} />}
+      {palette}
+      {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
+      {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist title={activeMap.nodes[aiNodeId].text} onClose={() => setAiNodeId(null)} />}
 
       {noteNode && (
         <NotePopover
@@ -2544,6 +2676,7 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
+          onAi={() => setAiNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
             const closing = noteNode.id;
@@ -2584,6 +2717,7 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
+          onAi={() => setAiNodeId(ctxNode.id)}
         />
       )}
 

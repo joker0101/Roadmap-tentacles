@@ -25,17 +25,18 @@ function mapFromBrowser(id: string): MindMapDoc | null {
   try { const ws = JSON.parse(store.getItem(WORKSPACE_KEY) || 'null'); return ws?.maps?.find((map: MindMapDoc) => map.id === id) ?? null; }
   catch { return null; }
 }
+/** Событие несёт и прежнюю копию: редактор сохранит правки, которые ещё не успел записать в хранилище. */
 function replaceBrowserMap(doc: MindMapDoc) {
   try {
     const ws = JSON.parse(store.getItem(WORKSPACE_KEY) || 'null');
     if (!ws || !Array.isArray(ws.maps)) return;
-    const exists = ws.maps.some((map: MindMapDoc) => map.id === doc.id);
+    const baseline: MindMapDoc | null = ws.maps.find((map: MindMapDoc) => map.id === doc.id) ?? null, exists = Boolean(baseline);
     ws.maps = exists ? ws.maps.map((map: MindMapDoc) => map.id === doc.id ? doc : map) : [...ws.maps, doc];
     // Never steal the map the user is looking at — only refresh the shared copy.
     if (!ws.maps.some((map: MindMapDoc) => map.id === ws.activeMapId)) ws.activeMapId = doc.id;
     ws.updatedAt = new Date().toISOString();
     store.setItem(WORKSPACE_KEY, JSON.stringify(ws));
-    window.dispatchEvent(new CustomEvent('tentacles:remote-map', { detail: doc }));
+    window.dispatchEvent(new CustomEvent('tentacles:remote-map', { detail: { doc, baseline } }));
   } catch { /* keep local state if browser storage is full */ }
 }
 
@@ -260,8 +261,12 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
             body: JSON.stringify({ operationId: pendingOperation, label: 'Изменена карта', changes }),
           });
           if (!alive) return;
-          pendingOperation = ''; revision = saved.revision; base = saved.document; setBase(base);
-          if (!equal(saved.document, current)) replaceBrowserMap(saved.document);
+          pendingOperation = '';
+          // Пока запрос шёл, пользователь мог править дальше: переносим эти правки на ответ сервера, их отправит следующий проход.
+          const now = mapFromBrowser(projectId) ?? current;
+          const next = applyChanges(saved.document, diffDocuments(current, now));
+          revision = saved.revision; base = saved.document; setBase(base);
+          if (!equal(next, now)) replaceBrowserMap(next);
           store.removeItem(offlineKey(projectId));
           statusRef.current('Все изменения сохранены на сервере');
         }

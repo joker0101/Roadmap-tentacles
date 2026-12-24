@@ -214,6 +214,7 @@ export function AccountPanel({ theme, signedIn, project, members, origin, onChan
       </div>
 
       <div className={`${caption} flex items-center gap-1`}><History size={11} />История версий (последние 80)</div>
+      <button className={button} style={{ borderColor: theme.border }} onClick={() => window.dispatchEvent(new CustomEvent('tentacles:open-history'))}>Открыть историю: просмотр и сравнение</button>
       <div className="thin-scroll max-h-28 space-y-1 overflow-y-auto">
         {versions.slice(0, 20).map((ver) => <div key={ver.revision} className="flex items-center gap-1.5 text-[10px]">
           <span className="min-w-0 flex-1 truncate">№{ver.revision} · {ver.authorName} · {when(ver.createdAt)}</span>

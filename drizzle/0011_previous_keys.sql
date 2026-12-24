@@ -1,0 +1,1 @@
+ALTER TABLE "board_user_keys" ADD COLUMN "previous_keys" jsonb;

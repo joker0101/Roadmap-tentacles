@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { chatGroups, chatMessages, dialogKeys, mapKeys, members, profiles, projects, recoveryLog, recoveryTickets, resetCodes, userKeys } from '@/db/schema';
 import { describeLogEntry } from '../crypto/recovery';
@@ -12,6 +12,7 @@ import { esc, renderMail } from './mail-templates';
 import { addNotice, issueAction, origin, takeAction } from './notices';
 import { serverOpen, isServerSealed } from './secrets';
 import { clearFailures, lockedError, lockSecondsLeft, logSecurity, registerFailure, requestMeta } from './security';
+import { publishUsers } from './realtime';
 import { deskPolicy, mailRecoveryOn, recoveryKey, requireAdmin, setSetting } from './settings';
 import { publicUrl } from './system';
 
@@ -76,6 +77,7 @@ export async function requestDesk(req: Request, body: DeskRequest) {
   await logSecurity({ ...base, type: 'recovery_request', detail: `запрос через поддержку: ${from.device}, регион: ${from.region}` });
   await logSecurity({ ...base, type: 'recovery_consent', detail: `согласие на просмотр данных, версия текста ${body.textVersion}` });
   await addNotice(user.id, 'desk', 'Запрошено восстановление вашего аккаунта', `${stamp(new Date(now))}. Устройство: ${from.device}, регион: ${from.region}. Если это не вы — отмените запрос. Без отмены владелец сможет продолжить после ${stamp(waitUntil)} или раньше, если лично убедится, что это вы.`, id);
+  await tellOwner(login, new Date(now), await site(req));
   if (oldEmail && user.emailVerified) {
     const mail = await renderMail({
       subject: 'ТЕНТАКЛИ: запрошено восстановление вашего аккаунта', heading: 'Это вы восстанавливаете доступ?',
@@ -86,6 +88,27 @@ export async function requestDesk(req: Request, body: DeskRequest) {
     await enqueueMail('recovery', oldEmail, mail.subject, mail.html, mail.text, { profileId: user.id });
   }
   return answer;
+}
+
+/** Владелец узнаёт о запросе сразу: событие для счётчика, уведомление в программе и письмо. */
+async function tellOwner(login: string, when: Date, base: string) {
+  try {
+    const admins = await db.select().from(profiles).where(eq(profiles.isAdmin, true));
+    const text = `Логин: ${login}. Время: ${stamp(when)}. Проверьте ответы: кабинет → «Шифрование» → «Не могут войти».`;
+    for (const a of admins) {
+      await addNotice(a.id, 'desk-new', 'Новый запрос на восстановление', text);
+      const address = a.emailVerified ? decryptEmail(a.emailEnc) : null;
+      if (!address) continue;
+      const mail = await renderMail({ subject: `ТЕНТАКЛИ: новый запрос на восстановление, ${login}`, heading: 'Новый запрос на восстановление', body: p(`Логин: <b>${esc(login)}</b>`) + p(`Время: ${stamp(when)}`), ctaLabel: 'Открыть запросы', ctaUrl: `${base}/#account=encryption`, note: 'Сверьте ответы пользователя, прежде чем возвращать доступ.' });
+      await enqueueMail('recovery', address, mail.subject, mail.html, mail.text, { profileId: a.id });
+    }
+    await publishUsers(admins.map((a) => a.id), { kind: 'recovery_request' });
+  } catch (error) { console.error('Owner was not told about the recovery request:', error); }
+}
+/** Сколько запросов ждут владельца: число на значке кабинета. */
+export async function waitingTickets() {
+  const rows = await db.select().from(recoveryTickets).where(eq(recoveryTickets.status, 'review'));
+  return rows.filter((t) => isOpen(toDesk(t), Date.now())).length;
 }
 
 async function cancel(row: Row, req: Request, how: string) {
@@ -184,11 +207,12 @@ async function viewing(actorId: string, id: string) {
 }
 export async function viewData(actorId: string, id: string) {
   const row = await viewing(actorId, id), user = row.userId;
-  const [[profile], maps, grants, dialogs] = await Promise.all([
+  const [[profile], maps, grants, dialogs, [keys]] = await Promise.all([
     db.select().from(profiles).where(eq(profiles.id, user)),
-    db.select({ id: projects.id, title: projects.title, keyVersion: projects.keyVersion, role: members.role, updatedAt: projects.updatedAt, document: projects.document }).from(members).innerJoin(projects, eq(projects.id, members.projectId)).where(and(eq(members.profileId, user), isNull(projects.deletedAt))).orderBy(desc(projects.updatedAt)),
+    db.select({ id: projects.id, title: projects.title, keyVersion: projects.keyVersion, role: members.role, updatedAt: projects.updatedAt, deletedAt: projects.deletedAt, document: projects.document }).from(members).innerJoin(projects, eq(projects.id, members.projectId)).where(eq(members.profileId, user)).orderBy(desc(projects.updatedAt)),
     db.select({ projectId: mapKeys.projectId, keyVersion: mapKeys.keyVersion, wrapped: mapKeys.wrappedKey }).from(mapKeys).where(eq(mapKeys.userId, user)),
     db.select({ groupId: dialogKeys.groupId, keyVersion: dialogKeys.keyVersion, wrapped: dialogKeys.wrappedKey }).from(dialogKeys).where(eq(dialogKeys.userId, user)),
+    db.select({ previous: userKeys.previousKeys }).from(userKeys).where(eq(userKeys.userId, user)),
   ]);
   const ids = [...new Set(dialogs.map((d) => d.groupId))];
   const groups = ids.length ? await db.select().from(chatGroups).where(inArray(chatGroups.id, ids)) : [];
@@ -196,7 +220,8 @@ export async function viewData(actorId: string, id: string) {
   const raw = <T extends { wrapped: string }>(g: T) => (isServerSealed(g.wrapped) ? { ...g, wrapped: `raw:${serverOpen('grant', g.wrapped)}` } : g);
   return {
     cabinet: { name: profile.name, login: profile.login, avatar: profile.avatar, email: maskEmail(decryptEmail(profile.emailEnc)), createdAt: profile.createdAt.toISOString() },
-    maps: maps.map((m) => ({ ...m, updatedAt: m.updatedAt.toISOString() })), grants: grants.map(raw), dialogs: dialogs.map(raw),
+    // Все карты пользователя: свои, общие и лежащие в корзине.
+    maps: maps.map(({ deletedAt, ...m }) => ({ ...m, updatedAt: m.updatedAt.toISOString(), inTrash: Boolean(deletedAt) })), previous: keys?.previous ?? [], grants: grants.map(raw), dialogs: dialogs.map(raw),
     chats: groups.map((g) => ({ id: g.id, title: g.title, emoji: g.emoji, keyVersion: g.keyVersion })),
   };
 }

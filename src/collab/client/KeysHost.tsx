@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Lock, X } from 'lucide-react';
+import { Lock, ShieldAlert, X } from 'lucide-react';
 import { loadKeys } from './keyring';
 import { EncryptMaps, UnlockForm, useKeyInfo } from './EncryptionTab';
 import { plainMaps } from './secure-maps';
@@ -47,11 +47,11 @@ export function KeysHost() {
   if (migrating) return <Dialog title="Шифрование карт" onClose={() => { setMigrating(false); count(); }}><EncryptMaps onDone={() => setPlain(0)} /></Dialog>;
 
   const banner = info.status === 'locked' ? { text: 'Зашифрованные данные закрыты на этом устройстве.', action: 'Открыть', go: () => setAsking(true) }
-    : info.status === 'none' ? { text: 'Карты пока не шифруются.', action: 'Включить шифрование', go: openTab }
-      : info.status === 'unlocked' && plain > 0 ? { text: `Не зашифровано карт: ${plain}.`, action: 'Зашифровать мои карты', go: () => setMigrating(true) } : null;
+    : info.status === 'none' ? { text: info.serverEncrypted ? 'Ваш личный ключ ещё не создан. Пока ключ ваших карт хранит сервер.' : 'Карты на этом устройстве ещё не зашифрованы.', action: 'Создать ключ', go: openTab }
+      : info.status === 'unlocked' && info.serverEncrypted && plain > 0 ? { text: `Не зашифровано карт: ${plain}.`, action: 'Зашифровать мои карты', go: () => setMigrating(true) } : null;
   if (!banner || hidden) return null;
   return createPortal(<div data-testid="encryption-banner" className="fixed bottom-3 left-1/2 z-[45] flex w-max max-w-[94vw] -translate-x-1/2 items-center gap-2 rounded-2xl border border-indigo-400/40 bg-[#141f33]/95 px-3 py-2 text-[12px] text-slate-100 shadow-xl backdrop-blur" onPointerDown={(e) => e.stopPropagation()}>
-    <Lock size={14} className="shrink-0 text-indigo-300" /><span className="min-w-0">{banner.text}</span>
+    <ShieldAlert size={14} className="shrink-0 text-indigo-300" /><span className="min-w-0">{banner.text}</span>
     <button type="button" className="shrink-0 rounded-lg bg-indigo-400 px-2.5 py-1 font-bold text-slate-950 hover:bg-indigo-300" onClick={banner.go}>{banner.action}</button>
     <button type="button" aria-label="Скрыть" className="shrink-0 rounded p-1 text-slate-400 hover:text-white" onClick={() => setHidden(true)}><X size={13} /></button>
   </div>, document.body);

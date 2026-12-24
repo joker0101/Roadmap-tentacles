@@ -115,7 +115,7 @@ export function EncryptionTab({ account }: { account: AccountInfo }) {
     <div className={card}>
       <div className="flex items-center gap-2 text-[13px] font-bold">
         {info.status === 'unlocked' ? <LockOpen size={16} className="text-emerald-300" /> : <Lock size={16} className="text-amber-300" />}
-        {info.status === 'unlocked' ? 'Шифрование включено, данные открыты на этом устройстве' : info.status === 'locked' ? 'Данные закрыты на этом устройстве' : 'Шифрование включится после ввода пароля'}
+        {info.status === 'unlocked' ? (info.serverEncrypted ? 'Зашифровано везде: на сервере, в бэкапах и на этом устройстве' : 'Локальная копия зашифрована; сервер ещё нет') : info.status === 'locked' ? 'Данные закрыты на этом устройстве' : 'Шифрование включится после ввода пароля'}
       </div>
       {info.status === 'locked' && <><UnlockForm />
         <details className="text-[11.5px] text-slate-400"><summary className="cursor-pointer">Ни один способ не подходит</summary>
@@ -130,7 +130,8 @@ export function EncryptionTab({ account }: { account: AccountInfo }) {
         <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Пароль аккаунта" autoComplete="current-password" className={field} />
         <button className={primary} disabled={busy}>{busy ? <Spin /> : <Lock size={14} />}Включить шифрование</button>
       </form> : <p className={body}>Сначала задайте логин и пароль во вкладке «Вход и пароль».</p>)}
-      {info.status === 'unlocked' && <EncryptMaps />}
+      {!info.serverEncrypted && <p className={body} data-testid="pre-encryption">Владелец ещё не включил шифрование сервера. Новые карты уходят туда уже закрытыми, но старые карты, чаты и бэкапы могут лежать открытыми.</p>}
+      {info.status === 'unlocked' && info.serverEncrypted && <EncryptMaps />}
       <Problem>{error}</Problem>
     </div>
 
@@ -144,9 +145,11 @@ export function EncryptionTab({ account }: { account: AccountInfo }) {
     <div className={card}>
       <div className={caption}>Как защищены ваши данные</div>
       <ul className={`${body} space-y-1.5`}>
-        <Row yes>Карты, задачи, комментарии, чаты и файлы шифруются в браузере. На сервере и в бэкапах лежит шифртекст.</Row>
+        {info.serverEncrypted ? <Row yes>Карты, задачи, комментарии, чаты и файлы шифруются в браузере. На сервере и в бэкапах лежит шифртекст.</Row>
+          : <Row yes={false}>Сервер ещё не зашифрован: часть карт, чатов и бэкапов на нём может прочитать тот, у кого есть к нему доступ.</Row>}
+        {info.status === 'none' && <Row yes={false}>Ваш личный ключ ещё не создан. До этого ключи ваших карт держит сервер.</Row>}
         <Row yes>Ключ карты или чата есть только у участников. Когда участника убирают, ключ меняется.</Row>
-        <Row yes>Карты на этом устройстве тоже хранятся зашифрованными и открываются после входа.</Row>
+        <Row yes={info.status !== 'none'}>{info.status === 'none' ? 'Карты на этом устройстве закроются, когда вы создадите ключ.' : 'Карты на этом устройстве тоже хранятся зашифрованными и открываются после входа.'}</Row>
         <Row yes={false}>Сервер видит структуру карты, статусы, сроки, отметки «выполнено», размеры файлов, участников и время правок.</Row>
         <Row yes={false}>{info.recovery ? 'Владелец сервера хранит ключ, которым можно открыть копию вашего ключа. Программа отдаёт эту копию, только если вы согласились в запросе на восстановление. Просмотр попадает в журнал, который нельзя стереть.' : 'Ключа владельца на сервере нет. Если потеряете пароль, секретное слово и все устройства, вернуть данные не сможет никто.'}</Row>
         {info.mailRecovery && <Row yes={false}>Владелец включил восстановление одним письмом. Поэтому сервер хранит копию вашего ключа и технически может открыть данные сам.</Row>}

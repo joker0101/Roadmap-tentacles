@@ -1,0 +1,20 @@
+// 8.06 · 3.1. Экспорт пяти форматов собирается в браузере: на сервер ничего не отправляется.
+import { assert, done, owner, user } from './lib-805.mjs';
+import { writeFileSync } from 'node:fs';
+import { device, finish, pause } from './lib-browser.mjs';
+const u = await user(await owner(), 'export'), d = await device(); await d.login(u);
+await d.tap('start-template'); await d.tap('template-lifesupport'); await d.tap('template-dates'); await d.tap('template-create'); await d.onMap('Испытания'); await pause(2500);
+await d.openNode('Приборы'); const box = await d.page.waitForSelector('[data-testid="node-comments"] textarea'); await box.focus(); await d.page.keyboard.type('Проверить датчик СО2 вдвоём'); await d.page.keyboard.press('Enter'); await pause(300);
+if (!(await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="comment-item"], [data-testid="node-comments"] li')].some((e) => e.innerText.includes('Проверить'))))) await d.page.evaluate(() => { const b = [...document.querySelectorAll('[data-testid="node-comments"] button')].at(-1); b.click(); });
+await pause(1500);
+await d.page.evaluate(() => { window.__out = {}; const blobs = new Map(), make = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { const url = make(b); blobs.set(url, b); return url; }; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__out[this.download.split('.').at(-1)] = blobs.get(this.href); }; });
+const sent = []; d.page.on('request', (r) => { const url = new URL(r.url()); if (/^(data|blob):$/.test(url.protocol)) return; if (r.method() !== 'GET' || r.postData() || url.host !== new URL(d.page.url()).host) sent.push(`${r.method()} ${r.url()}`); });
+const save = async (id) => { await d.press('Файл'); await d.tap(`export-${id}`); await d.wait((x) => window.__out[x], id); return Buffer.from(await d.page.evaluate(async (x) => { const b = new Uint8Array(await window.__out[x].arrayBuffer()); let s = ''; for (const c of b) s += String.fromCharCode(c); return btoa(s); }, id), 'base64'); };
+const png = await save('png'); assert.equal(png.subarray(1, 4).toString(), 'PNG'); assert(png.length > 20_000);
+const svg = (await save('svg')).toString(); assert.match(svg, /^<\?xml|^<svg/); assert.match(svg.replace(/<[^>]+>/g, '').replace(/\s/g, ''), /Испытания/); assert.match(svg, /data-ring/, 'кольцо задач есть в картинке'); assert(!/<animate|https?:\/\/(?!www\.w3\.org)/.test(svg), 'внешних адресов нет');
+const pdf = await save('pdf'), raw = pdf.toString('latin1'); writeFileSync('/tmp/export.pdf', pdf); writeFileSync('/tmp/export.png', png); assert.match(raw, /^%PDF-1\.4/); assert.match(raw, /%%EOF\s*$/);
+const xref = Number(/startxref\n(\d+)/.exec(raw)[1]); assert.equal(raw.slice(xref, xref + 4), 'xref'); [...raw.slice(xref).matchAll(/(\d{10}) 00000 n/g)].forEach((m, i) => assert(raw.slice(Number(m[1])).startsWith(`${i + 1} 0 obj`), `объект ${i + 1}`));
+const md = (await save('md')).toString(); assert.match(md, /^# Life support/); assert.match(md, /## \[.*\] Приборы.*срок \d\d\.\d\d\.\d{4}/); assert.match(md, /- \[ \] Пороги/); assert.match(md, /💬 .*Проверить датчик СО2 вдвоём/);
+const json = JSON.parse((await save('json')).toString()); assert.equal(json.maps.length, 1); assert.equal(json.maps[0].title, 'Life support'); assert(Object.values(json.maps[0].nodes).some((x) => x.tasks?.length));
+assert.deepEqual(sent, [], 'на сервер ничего не ушло');
+await finish('PNG, SVG, PDF, Markdown и JSON собираются в браузере, исходящих данных нет', done);

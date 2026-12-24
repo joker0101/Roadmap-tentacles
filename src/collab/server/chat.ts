@@ -14,6 +14,7 @@ import { enqueueMail } from './mail-queue';
 import { chatMentionMail } from './mail-templates';
 import { ENCRYPTED_MIME } from './files';
 import { encryptedAt } from './settings';
+import { pushMention } from './push';
 import { publicUrl } from './system';
 
 const GROUP_QUOTA = 250 * 1024 * 1024;
@@ -330,6 +331,14 @@ async function notifyMentions(
         .where(eq(chatGroupMembers.groupId, group.id)).limit(500);
   if (!people.length) return;
 
+  const named = (person: { id: string; name: string; login: string | null }) => {
+    const name = (person.name || '').toLocaleLowerCase('ru'), login = (person.login || '').toLocaleLowerCase('ru');
+    return sealed ? mentions.includes(person.id) : tokens.some((t) =>
+      login === t || name.startsWith(t) || name.split(/\s+/).some((part) => t.length >= 3 && part.startsWith(t))
+    );
+  };
+  void pushMention(people.filter((p) => p.id !== actor.id && named(p)).map((p) => p.id)).catch((e: unknown) => console.error('Push failed:', e instanceof Error ? e.message : e));
+
   const onlineCutoff = new Date(Date.now() - MENTION_ONLINE_MS);
   const online = new Set(
     (await db.select({ id: devices.profileId }).from(devices).where(gt(devices.lastSeenAt, onlineCutoff))).map((r) => r.id)
@@ -343,12 +352,7 @@ async function notifyMentions(
     if (person.id === actor.id || !person.emailNotify || online.has(person.id)) continue;
     const last = mentionCooldown.get(person.id) ?? 0;
     if (Date.now() - last < MENTION_COOLDOWN_MS) continue;
-    const name = (person.name || '').toLocaleLowerCase('ru');
-    const login = (person.login || '').toLocaleLowerCase('ru');
-    const hit = sealed ? mentions.includes(person.id) : tokens.some((t) =>
-      login === t || name.startsWith(t) || name.split(/\s+/).some((part) => t.length >= 3 && part.startsWith(t))
-    );
-    if (!hit) continue;
+    if (!named(person)) continue;
     const email = decryptEmail(person.emailEnc);
     if (!email) continue;
     mentionCooldown.set(person.id, Date.now());

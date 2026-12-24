@@ -1,10 +1,10 @@
-import type { MindMapDoc, MindWorkspace } from '@/legacy/types/mindmap';
+import type { MindMapDoc, MindWorkspace, ThemeId } from '@/legacy/types/mindmap';
 import { isSealed, openDoc, openString, sealChange, sealDoc, titleContext } from '../crypto/envelope';
 import { newId, type Delta, type Project } from '../protocol';
 import { externalizeNode, hasAttachments, toDataUrl, withoutAttachments } from './files';
-import { addMapKey, keysForMap, knownKeys, loadKeys, newMapKey, refreshGrants, wrapForMe } from './keyring';
+import { addMapKey, keysForMap, knownKeys, loadKeys, newMapKey, refreshGrants, wrapNewMap } from './keyring';
 import { rawApi, RequestFailure, sendJson } from './raw-api';
-import { exportMapMarkdown, exportMapPng, exportMapSvg } from '@/legacy/utils/mindStorage';
+import { exportMapMarkdown, exportMapPdf, exportMapPng, exportMapSvg, type MapComments } from '@/legacy/utils/mindStorage';
 
 export { RequestFailure, sendJson, deviceId } from './raw-api';
 
@@ -79,8 +79,8 @@ export async function api<T>(path: string, init?: RequestInit, retried = false):
 
 /** Создаёт приватную зашифрованную копию карты на сервере. Вложения отправляются следом, отдельными файлами. */
 export async function createServerMap(doc: MindMapDoc): Promise<Project> {
-  const key = await newMapKey(), mine = await wrapForMe(key);
-  const [made] = (await rawApi<{ projects: Project[] }>('import', sendJson('POST', { maps: [sealDoc(withoutAttachments(doc), key)], grants: { [doc.id]: mine.wrapped } }))).projects;
+  const key = await newMapKey(), wrapped = await wrapNewMap(key);
+  const [made] = (await rawApi<{ projects: Project[] }>('import', sendJson('POST', { maps: [sealDoc(withoutAttachments(doc), key)], grants: { [doc.id]: wrapped } }))).projects;
   versionOf.set(doc.id, 1);
   await addMapKey(doc.id, 1, key);
   let project = await openProject(made as unknown as Obj) as unknown as Project;
@@ -121,17 +121,18 @@ export async function offlineDocument(doc: MindMapDoc, tolerant: boolean) {
   return { ...doc, nodes };
 }
 
-export async function exportDocument(doc: MindMapDoc, format: 'json' | 'png' | 'svg' | 'md', draft = false) {
-  const portable = await offlineDocument(doc, draft);
-  if (format === 'svg') return exportMapSvg(portable, 'midnight');
-  if (format === 'md') return exportMapMarkdown(portable);
-  if (format === 'png') {
-    if (!await exportMapPng(portable, 'midnight')) throw new Error('Браузер не смог создать PNG. Попробуйте SVG.');
+export type ExportFormat = 'png' | 'svg' | 'pdf' | 'md' | 'json';
+/** Файл собирается на этом устройстве из открытой карты. На сервер содержимое не отправляется. */
+export async function exportDocument(doc: MindMapDoc, format: ExportFormat, theme: ThemeId, comments?: MapComments) {
+  if (format === 'md') return exportMapMarkdown(doc, comments);
+  const portable = await offlineDocument(doc, true);
+  if (format === 'svg') return exportMapSvg(portable, theme);
+  if (format === 'png' || format === 'pdf') {
+    if (!await (format === 'png' ? exportMapPng : exportMapPdf)(portable, theme)) throw new Error(`Браузер не смог создать ${format.toUpperCase()}. Попробуйте SVG.`);
     return;
   }
-  const workspace: MindWorkspace = { schemaVersion: 4, activeMapId: portable.id, theme: 'midnight', maps: [portable], updatedAt: new Date().toISOString() };
-  const name = portable.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 85) || 'Карта';
-  downloadData(new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' }), `${name}${draft ? ' — черновик' : ''}.json`);
+  const workspace: MindWorkspace = { schemaVersion: 4, activeMapId: portable.id, theme, maps: [portable], updatedAt: new Date().toISOString() };
+  downloadData(new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' }), `${portable.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 85) || 'Карта'}.json`);
 }
 
 export async function copyText(text: string) {

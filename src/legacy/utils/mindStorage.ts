@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { store } from '@/collab/client/store';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { jpegToPdf } from './pdf';
 import { MapArtwork } from '../components/MapArtwork';
 import { iconLabel } from '../components/TaskIcon';
 import { getAppearance, getCanvasTheme } from './mapAppearance';
@@ -257,58 +258,37 @@ function slugifyFilename(title: string): string {
   return cleaned || 'mindmap';
 }
 
-export function exportMapMarkdown(map: MindMapDoc): void {
+export type MapComments = Record<string, { author: string; at: string; text: string }[]>;
+
+/** Карта списком: узлы, сроки, задачи и комментарии. */
+export function mapMarkdown(map: MindMapDoc, comments: MapComments = {}): string {
   const lines: string[] = [];
-  const root = map.nodes[map.rootId];
-  if (!root) return;
-
-  lines.push(`# ${root.text}`);
-  if (root.meta) lines.push(`> ${root.meta}`);
-  lines.push('');
-
+  const day = (v: string) => v.split('-').reverse().join('.');
   const walk = (id: string, depth: number) => {
     const n = map.nodes[id];
     if (!n) return;
-    const indent = '  '.repeat(Math.max(0, depth - 1));
+    const indent = '  '.repeat(Math.max(0, depth - 2)), inner = depth < 2 ? '' : `${indent}  `;
     const icon = n.icon ? n.icon.startsWith('v:') ? `[${iconLabel(n.icon)}] ` : `${n.icon} ` : '';
-    const ref = n.meta ? ` _(${n.meta})_` : '';
-    const hrs = n.hours ? ` · ~${n.hours}ч` : '';
-
-    if (depth === 1) {
-      lines.push(`## ${icon}${n.text}${ref}`);
-      if (n.note) lines.push(`> ${n.note.replace(/\n/g, '\n> ')}`);
-      lines.push('');
-    } else {
-      let prefix = '-';
-      if (n.status === 'done') prefix = '- [x]';
-      else if (n.status === 'todo') prefix = '- [ ]';
-      else if (n.status === 'in_progress') prefix = '- [ ] **[в работе]**';
-      else if (n.status === 'blocked') prefix = '- [ ] **[вопрос]**';
-      lines.push(`${indent}${prefix} ${icon}${n.text}${ref}${hrs}`);
-      if (n.note) {
-        const firstLine = n.note.split('\n')[0].trim();
-        if (firstLine) lines.push(`${indent}  _${firstLine}_`);
-      }
-      for (const att of n.attachments ?? []) {
-        lines.push(`${indent}  📎 ${att.name}`);
-      }
-      for (const video of n.videos ?? []) {
-        lines.push(`${indent}  🎬 ${video.title || video.provider}: ${video.url}`);
-      }
+    const tail = `${n.meta ? ` _(${n.meta})_` : ''}${n.hours ? ` · ~${n.hours}ч` : ''}${n.dueAt ? ` · срок ${day(n.dueAt)}` : ''}`;
+    if (depth < 2) lines.push(`${depth ? '##' : '#'} ${icon}${n.text.replace(/\n/g, ' ')}${tail}`, '');
+    else {
+      const mark = { done: '- [x]', todo: '- [ ]', in_progress: '- [ ] **[в работе]**', blocked: '- [ ] **[вопрос]**', none: '-' }[n.status];
+      lines.push(`${indent}${mark} ${icon}${n.text.replace(/\n/g, ' ')}${tail}`);
     }
-
-    for (const cid of n.children) {
-      walk(cid, depth + 1);
-    }
-    if (depth === 1) lines.push('');
+    if (n.note?.trim()) lines.push(...n.note.trim().split('\n').map((l) => `${inner}> ${l}`), ...(depth < 2 ? [''] : []));
+    for (const t of n.tasks ?? []) lines.push(`${inner}- [${t.done ? 'x' : ' '}] ${t.text}${t.dueAt ? ` · срок ${day(t.dueAt)}` : ''}`);
+    for (const att of n.attachments ?? []) lines.push(`${inner}- 📎 ${att.name}`);
+    for (const video of n.videos ?? []) lines.push(`${inner}- 🎬 ${video.title || video.provider}: ${video.url}`);
+    for (const c of comments[id] ?? []) lines.push(`${inner}- 💬 ${c.author}, ${c.at}: ${c.text.replace(/\n/g, ' ')}`);
+    for (const cid of n.children) walk(cid, depth + 1);
+    if (depth < 2) lines.push('');
   };
+  for (const id of [map.rootId, ...(map.centers ?? [])]) walk(id, 0);
+  return `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
+}
 
-  for (const cid of root.children) walk(cid, 1);
-
-  downloadBlob(
-    new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }),
-    `tentacles-${slugifyFilename(map.title)}.md`
-  );
+export function exportMapMarkdown(map: MindMapDoc, comments?: MapComments): void {
+  downloadBlob(new Blob([mapMarkdown(map, comments)], { type: 'text/markdown;charset=utf-8' }), `tentacles-${slugifyFilename(map.title)}.md`);
 }
 
 /** Export uses the same vector artwork as the editor, including styles and icons. */
@@ -346,38 +326,31 @@ export function exportMapSvg(map: MindMapDoc, themeId: ThemeId): void {
   );
 }
 
-export async function exportMapPng(map: MindMapDoc, themeId: ThemeId): Promise<boolean> {
+/** Рисует карту на холсте устройства. */
+async function mapCanvas(map: MindMapDoc, themeId: ThemeId): Promise<HTMLCanvasElement | null> {
   const { svg, width, height } = buildExportSvg(map, themeId);
   const scale = Math.min(2, 4096 / Math.max(width, height));
-  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(false);
-          return;
-        }
-        ctx.scale(scale, scale);
-        ctx.drawImage(img, 0, 0);
-        canvas.toBlob((blob) => {
-          if (!blob) {
-            resolve(false);
-            return;
-          }
-          downloadBlob(blob, `tentacles-${slugifyFilename(map.title)}.png`);
-          resolve(true);
-        }, 'image/png');
-      } catch {
-        resolve(false);
-      }
-    };
-    img.onerror = () => resolve(false);
-    img.src = dataUrl;
-  });
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  try { await img.decode(); } catch { return null; }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, 0, 0);
+  return canvas;
 }
+async function exportRaster(map: MindMapDoc, themeId: ThemeId, type: 'image/png' | 'image/jpeg') {
+  try {
+    const canvas = await mapCanvas(map, themeId);
+    const blob = canvas && await new Promise<Blob | null>((done) => canvas.toBlob(done, type, .94));
+    if (!canvas || !blob) return false;
+    const pdf = type === 'image/jpeg';
+    downloadBlob(pdf ? jpegToPdf(new Uint8Array(await blob.arrayBuffer()), canvas.width, canvas.height) : blob, `tentacles-${slugifyFilename(map.title)}.${pdf ? 'pdf' : 'png'}`);
+    return true;
+  } catch { return false; }
+}
+export const exportMapPng = (map: MindMapDoc, themeId: ThemeId) => exportRaster(map, themeId, 'image/png');
+export const exportMapPdf = (map: MindMapDoc, themeId: ThemeId) => exportRaster(map, themeId, 'image/jpeg');

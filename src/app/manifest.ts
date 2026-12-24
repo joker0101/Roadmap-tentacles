@@ -1,4 +1,9 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { MetadataRoute } from 'next';
+
+/** PNG попадают в манифест, только если лежат в public/icons: из-за ссылки на отсутствующий значок браузер не предлагает установку. */
+const PNG: Array<[string, string, 'any' | 'maskable']> = [['icon-192.png', '192x192', 'any'], ['icon-512.png', '512x512', 'any'], ['icon-512.png', '512x512', 'maskable']];
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -15,9 +20,8 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: '#0b1420',
     lang: 'ru',
     icons: [
-      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ...PNG.filter(([name]) => existsSync(join(process.cwd(), 'public', 'icons', name))).map(([name, sizes, purpose]) => ({ src: `/icons/${name}`, sizes, type: 'image/png', purpose })),
+      { src: '/icons/tentacles-logo.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
     ],
   };
 }

@@ -11,6 +11,8 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const nodeId = /^[a-zA-Z0-9_-]{1,100}$/;
 const rooms = new Map();
 const chatClients = new Set();
+// Соединения, которые ждут события списка карт. Каждое получает только события своего профиля.
+const userClients = new Set();
 
 let tunnelCache = { value: '', at: 0 };
 async function tunnelHost() {
@@ -53,7 +55,7 @@ function reply(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function readJsonBody(req, maxBytes = 4096) {
+async function readJsonBody(req, maxBytes = 16384) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -65,7 +67,7 @@ async function readJsonBody(req, maxBytes = 4096) {
 
 const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health') return reply(res, 200, { ok: true, sockets: wss.clients.size, rooms: rooms.size, chat: chatClients.size, people: new Set([...wss.clients].map((s) => s.peer?.id ?? s.profileId).filter(Boolean)).size });
-  if (req.method !== 'POST' || (req.url !== '/internal/publish' && req.url !== '/internal/publish-chat')) {
+  if (req.method !== 'POST' || !['/internal/publish', '/internal/publish-chat', '/internal/publish-users'].includes(req.url)) {
     return reply(res, 404, { ok: false });
   }
   if (!same(req.headers.authorization || '', `Bearer ${secret}`)) return reply(res, 401, { ok: false });
@@ -73,6 +75,12 @@ const server = createServer(async (req, res) => {
     const data = await readJsonBody(req);
     if (req.url === '/internal/publish-chat') {
       broadcastChat({ type: 'chat', ...data });
+      return reply(res, 200, { ok: true });
+    }
+    if (req.url === '/internal/publish-users') {
+      const ids = new Set(Array.isArray(data.userIds) ? data.userIds : []);
+      const body = JSON.stringify({ type: 'user', ...data.event });
+      for (const socket of userClients) if (ids.has(socket.profileId)) write(socket, body);
       return reply(res, 200, { ok: true });
     }
     if (!uuid.test(data.projectId || '')) return reply(res, 400, { ok: false });
@@ -114,22 +122,23 @@ server.on('upgrade', async (request, socket, head) => {
     const allowedHosts = [request.headers.host, forwardedHost, await tunnelHost()];
     if (!allowedHosts.includes(origin.host) || !['http:', 'https:'].includes(origin.protocol)) throw new Error('Invalid origin');
     const cookie = request.headers.cookie;
-    if (!cookie || handshakes >= 40 || wss.clients.size >= 500) throw new Error('No session or over capacity');
+    if (!cookie || handshakes >= 40 || wss.clients.size >= 700) throw new Error('No session or over capacity');
     handshakes++;
     reserved = true;
 
-    if (url.pathname === '/realtime/chat') {
+    if (url.pathname === '/realtime/chat' || url.pathname === '/realtime/user') {
+      const clients = url.pathname === '/realtime/user' ? userClients : chatClients;
       const profile = await chatSession(cookie);
-      if (!profile || chatClients.size >= 200 || socket.destroyed) throw new Error('No chat access');
+      if (!profile || clients.size >= 200 || socket.destroyed) throw new Error('No chat access');
       wss.handleUpgrade(request, socket, head, (ws) => {
         ws.isChat = true;
         ws.cookie = cookie;
         ws.profileId = profile.id;
         ws.alive = true;
-        chatClients.add(ws);
+        clients.add(ws);
         ws.on('error', () => ws.terminate());
         ws.on('pong', () => { ws.alive = true; });
-        ws.on('close', () => { chatClients.delete(ws); });
+        ws.on('close', () => { clients.delete(ws); });
       });
       return;
     }

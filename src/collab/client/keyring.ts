@@ -42,10 +42,12 @@ function remember(id: string, version: number, key: Uint8Array) {
   versions.set(version, key); mapKeys.set(id, versions);
 }
 async function openGrants() {
+  // Ключей ещё нет: ключ своей карты сервер держит у себя и отдаёт только её участнику.
+  for (const g of server?.grants ?? []) if (g.wrapped.startsWith('raw:') && !mapKeys.get(g.projectId)?.has(g.keyVersion)) remember(g.projectId, g.keyVersion, await fromB64(g.wrapped.slice(4)));
   if (!server?.keys || !privateKey) return;
   const pub = await fromB64(server.keys.publicKey);
   for (const g of server.grants) {
-    if (mapKeys.get(g.projectId)?.has(g.keyVersion)) continue;
+    if (g.wrapped.startsWith('raw:') || mapKeys.get(g.projectId)?.has(g.keyVersion)) continue;
     try { remember(g.projectId, g.keyVersion, await unwrapMapKey(pub, privateKey, g.wrapped)); } catch { /* обёртка для прежней пары ключей */ }
   }
 }
@@ -211,6 +213,13 @@ export async function refreshGrants() {
 export async function wrapForMe(key: Uint8Array) {
   if (!server?.keys || !privateKey || !profileId) throw new RequestFailure(428, 'Сначала включите шифрование: кабинет → «Шифрование».', { locked: true });
   return { userId: profileId, wrapped: await wrapMapKeyFor(await fromB64(server.keys.publicKey), key) };
+}
+
+/** Ключ новой карты для её владельца. Личный ключ для этого открывать не нужно; если его ещё нет, ключ карты до первого входа с паролем хранит сервер. */
+export async function wrapNewMap(key: Uint8Array) {
+  await ensure();
+  if (!server) throw new RequestFailure(401, 'Войдите в аккаунт.', {});
+  return server.keys ? wrapMapKeyFor(await fromB64(server.keys.publicKey), key) : `raw:${await toB64(key)}`;
 }
 
 interface ProjectKeys { keyVersion: number; members: { userId: string; name: string; publicKey: string | null; granted: boolean }[] }
