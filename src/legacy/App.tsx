@@ -34,6 +34,8 @@ import {
   X,
   CalendarClock,
   CalendarDays,
+  ChartGantt,
+  History,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -72,9 +74,6 @@ import {
 import {
   LocalFileHandle,
   WORKSPACE_STORAGE_KEY,
-  exportMapMarkdown,
-  exportMapPng,
-  exportMapSvg,
   loadWorkspace,
   normalizeWorkspace,
   openJsonWithPicker,
@@ -97,6 +96,10 @@ import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
 import { CalendarView } from './components/CalendarView';
+import { GanttView } from './components/GanttView';
+import { buildTemplate } from './data/mapTemplates';
+import { HistoryWindow } from '@/collab/client/HistoryWindow';
+import { readAllComments } from '@/collab/client/comments';
 import { DeadlinePanel } from './components/DeadlinePanel';
 import { dueItems } from '@/collab/calendar';
 import { extractVideoLinks, type VideoLink } from './utils/videoEmbeds';
@@ -107,7 +110,7 @@ import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
-import { mapKeyVersion, api, offlineDocument, RequestFailure, sendJson } from '@/collab/client/api';
+import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
 import { newId } from '@/collab/protocol';
 import { acquireNodeLock, getForeignLock, getForeignLockInSubtree, lockBlockedMessage, releaseNodeLock, type LockSnapshot } from '@/collab/client/locks';
 import { diffDocuments, equal } from '@/collab/merge';
@@ -290,6 +293,8 @@ export function App() {
   const [mapMembers, setMapMembers] = useState<Member[]>([]);
   const [deadlinesOpen, setDeadlinesOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [ganttOpen, setGanttOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
   /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
   const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
@@ -1503,10 +1508,15 @@ export function App() {
     );
   }, [setWorkspace, sharedProjects, showToast]);
 
-  const handleExportPng = useCallback(async () => {
-    const ok = await exportMapPng(await offlineDocument(activeMap, true), workspace.theme);
-    showToast(ok ? 'Карта сохранена в PNG' : 'Не удалось создать PNG', ok ? 'success' : 'error');
-  }, [activeMap, workspace.theme, showToast]);
+  const handleExport = async (format: ExportFormat) => {
+    try {
+      const wanted = format === 'md' && liveProjectId;
+      const comments = wanted ? await readAllComments(liveProjectId).catch(() => undefined) : undefined;
+      await exportDocument(activeMap, format, workspace.theme, comments);
+      if (wanted && !comments) showToast('Markdown сохранён без комментариев: их не удалось загрузить', 'error');
+      else showToast(`Карта сохранена: ${format === 'md' ? 'Markdown' : format.toUpperCase()}`, 'success');
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалось сохранить файл', 'error'); }
+  };
 
   const openMapFromStart = useCallback(
     (map: MindMapDoc) => { playSound('preset'); showMap(map); },
@@ -1794,6 +1804,8 @@ export function App() {
 
   const rootCollapsed = Boolean(activeMap.nodes[activeMap.rootId].collapsed);
 
+  useEffect(() => { const open = () => setHistoryOpen(true); window.addEventListener('tentacles:open-history', open); return () => window.removeEventListener('tentacles:open-history', open); }, []);
+
   // Переход из календаря или диаграммы: показать узел, когда его карта открыта.
   useEffect(() => {
     if (!goTo || startScreenOpen || activeMap.id !== goTo.mapId || !activeMap.nodes[goTo.nodeId]) return;
@@ -1840,6 +1852,7 @@ export function App() {
         inviteToken={inviteToken}
         onSelectPreset={handleSelectPreset}
         onCreateBlank={handleCreateFromStart}
+        onCreateTemplate={(id, title, dates) => openMapFromStart(buildTemplate(id, title, dates))}
         onOpenLocalMap={(mapId) => {
           playSound('open');
           switchMap(mapId);
@@ -2171,7 +2184,7 @@ export function App() {
               className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
               style={dropdownStyle}
             >
-              {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)]] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
+              {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)], ['Диаграмма', <ChartGantt key="i" className="h-3.5 w-3.5 text-indigo-400" />, () => setGanttOpen(true)], ...(liveProjectId ? [['История версий', <History key="i" className="h-3.5 w-3.5 text-emerald-400" />, () => setHistoryOpen(true)] as [string, React.ReactNode, () => void]] : [])] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
                 <button key={label} type="button" onClick={() => { setTopMenu('none'); go(); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15">{icon}{label}</button>
               ))}
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
@@ -2216,40 +2229,12 @@ export function App() {
 
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
 
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  handleExportPng();
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
-                Скачать картинку (PNG)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  void offlineDocument(activeMap, true).then((doc) => { exportMapSvg(doc, workspace.theme); showToast('Карта сохранена в SVG', 'success'); });
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <ImageIcon className="h-3.5 w-3.5" style={{ color: theme.textMuted }} />
-                Скачать вектор (SVG)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopMenu('none');
-                  exportMapMarkdown(activeMap);
-                  showToast('Экспортирован Markdown (.md)', 'success');
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15"
-              >
-                <FileCode2 className="h-3.5 w-3.5" style={{ color: theme.textMuted }} />
-                Скачать список (Markdown)
-              </button>
+              <div className="px-2.5 pb-1 pt-0.5 text-[11px] font-semibold" style={{ color: theme.textMuted }}>Экспорт</div>
+              <div className="grid grid-cols-2 gap-0.5" data-testid="export-menu">
+                {([['png', 'PNG', 'картинка'], ['svg', 'SVG', 'вектор'], ['pdf', 'PDF', 'страница'], ['md', 'Markdown', 'список'], ['json', 'JSON', 'эта карта']] as Array<[ExportFormat, string, string]>).map(([id, label, hint]) => (
+                  <button key={id} type="button" data-testid={`export-${id}`} onClick={() => { setTopMenu('none'); void handleExport(id); }} className="flex items-baseline gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">{label}<span className="text-[10px]" style={{ color: theme.textMuted }}>{hint}</span></button>
+                ))}
+              </div>
 
               <div className="my-1 border-t" style={{ borderColor: theme.border }} />
 
@@ -2294,7 +2279,7 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-11 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex sm:top-12"
+        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1440px]:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2343,17 +2328,21 @@ export function App() {
               },
               { id: 'deadlines', label: overdueCount ? `Сроки (${overdueCount})` : 'Сроки' },
               { id: 'calendar', label: 'Календарь' },
-            ] as Array<{ id: QuickFilter | 'deadlines' | 'calendar'; label: string }>
+              { id: 'gantt', label: 'Диаграмма' },
+            ] as Array<{ id: QuickFilter | 'deadlines' | 'calendar' | 'gantt'; label: string }>
           ).map((f) => {
             const active = f.id === 'deadlines' ? deadlinesOpen || quickFilter === 'overdue' || quickFilter === 'soon' : quickFilter === f.id;
             return (
               <button
                 key={f.id}
                 type="button"
+                aria-label={f.label}
+                title={f.label}
                 onClick={() => {
                   playSound('toggle');
                   if (f.id === 'deadlines') { setDeadlinesOpen((v) => !v); return; }
                   if (f.id === 'calendar') { setCalendarOpen(true); return; }
+                  if (f.id === 'gantt') { setGanttOpen(true); return; }
                   setQuickFilter(f.id);
                   if (f.id !== 'all') {
                     pendingFitRef.current = true;
@@ -2381,7 +2370,7 @@ export function App() {
                     : theme.textMuted,
                 }}
               >
-                {f.label}
+                {f.id === 'calendar' ? <CalendarDays className="h-3.5 w-3.5" /> : f.id === 'gantt' ? <ChartGantt className="h-3.5 w-3.5" /> : f.label}
               </button>
             );
           })
@@ -2610,6 +2599,8 @@ export function App() {
         onClose={() => { setDeadlinesOpen(false); if (quickFilter === 'overdue' || quickFilter === 'soon') setQuickFilter('all'); }} />}
 
       {calendarOpen && <CalendarView maps={[activeMap]} onClose={() => setCalendarOpen(false)} onOpen={(mapId, nodeId) => { setCalendarOpen(false); setGoTo({ mapId, nodeId }); }} />}
+      {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
+      {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist title={activeMap.nodes[aiNodeId].text} onClose={() => setAiNodeId(null)} />}
 
       {noteNode && (

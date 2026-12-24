@@ -9,21 +9,29 @@ import { keysForMap, latestKey } from './keyring';
 
 export type OpenComment = NodeComment & { unreadable?: boolean };
 
+export async function readComments(projectId: string, nodeId: string): Promise<OpenComment[]> {
+  const { comments } = await api<{ comments: NodeComment[] }>(`projects/${projectId}/comments?node=${encodeURIComponent(nodeId)}`);
+  if (!comments.some((c) => isSealed(c.text))) return comments;
+  await cryptoReady();
+  const keys = await keysForMap(projectId, mapKeyVersion(projectId) || (await latestKey(projectId))?.version || 1);
+  return comments.map((c): OpenComment => {
+    if (!isSealed(c.text)) return c;
+    try { return { ...c, text: openString(keys, c.text, commentContext(projectId, nodeId)) }; } catch { return { ...c, text: '', unreadable: true }; }
+  });
+}
+/** Комментарии всей карты для сохранения в файл. Расшифровываются на устройстве. */
+export async function readAllComments(projectId: string) {
+  const { counts } = await api<{ counts: Record<string, number> }>(`projects/${projectId}/comments`);
+  const out: Record<string, { author: string; at: string; text: string }[]> = {};
+  for (const id of Object.keys(counts)) out[id] = (await readComments(projectId, id)).filter((c) => !c.unreadable && c.text).map((c) => ({ author: c.authorName, at: new Date(c.createdAt).toLocaleDateString('ru-RU'), text: c.text }));
+  return out;
+}
+
 /** Комментарии узла. Текст шифруется ключом карты, автор и время открыты. */
 export function useComments(projectId: string | null, nodeId: string) {
   const [items, setItems] = useState<OpenComment[]>([]);
   const [error, setError] = useState('');
-  const load = useCallback(async () => {
-    if (!projectId) return [];
-    const { comments } = await api<{ comments: NodeComment[] }>(`projects/${projectId}/comments?node=${encodeURIComponent(nodeId)}`);
-    if (!comments.some((c) => isSealed(c.text))) return comments;
-    await cryptoReady();
-    const keys = await keysForMap(projectId, mapKeyVersion(projectId) || (await latestKey(projectId))?.version || 1);
-    return comments.map((c): OpenComment => {
-      if (!isSealed(c.text)) return c;
-      try { return { ...c, text: openString(keys, c.text, commentContext(projectId, nodeId)) }; } catch { return { ...c, text: '', unreadable: true }; }
-    });
-  }, [projectId, nodeId]);
+  const load = useCallback(async () => (projectId ? readComments(projectId, nodeId) : []), [projectId, nodeId]);
   useEffect(() => {
     let alive = true;
     setItems([]); setError('');

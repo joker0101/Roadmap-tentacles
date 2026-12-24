@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize, Minimize,   ArrowRight,
   CalendarDays,
+  LayoutTemplate,
   FolderOpen,
   LoaderCircle,
   Lock,
@@ -21,6 +22,8 @@ import {
   countPresetTasks,
 } from '../data/buildMindMaps';
 import { CalendarView, type CalendarSource } from './CalendarView';
+import { TemplateDialog } from './TemplateDialog';
+import type { TemplateId } from '../data/mapTemplates';
 import { TentaclesLogo } from './EuropaLogo';
 import { playSound } from '../utils/sound';
 import { mapBadge } from '@/collab/map-status';
@@ -43,6 +46,7 @@ interface StartScreenProps {
   inviteToken: string | null;
   onSelectPreset: (presetId: PresetId) => void;
   onCreateBlank: (title: string) => void;
+  onCreateTemplate: (id: TemplateId, title: string, dates: boolean) => void;
   onOpenLocalMap: (mapId: string) => void;
   onDeleteLocalMap: (mapId: string) => void;
   onOpenSharedProject: (projectId: string) => void;
@@ -338,6 +342,7 @@ export function StartScreen({
   signedIn,
   onSaveFile,
   onOpenNode,
+  onCreateTemplate,
 }: StartScreenProps) {
   // Замок — только когда зашифрован весь сервер, иначе он обещает больше, чем есть.
   const { serverEncrypted } = useKeyInfo();
@@ -356,6 +361,8 @@ export function StartScreen({
   // Create custom map modal (triggered by "+" on Tentacle 1)
   const [createOpen, setCreateOpen] = useState(false);
   const [calendar, setCalendar] = useState<CalendarSource[] | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const closeTemplate = useCallback(() => setTemplateOpen(false), []);
   const closeCalendar = useCallback(() => setCalendar(null), []);
   const [customTitle, setCustomTitle] = useState('');
 
@@ -1088,6 +1095,7 @@ export function StartScreen({
         <div className="relative z-10 mt-7 flex flex-col gap-4 md:pl-[320px] lg:pl-[390px] xl:pl-[420px]">
           {/* ROW 1 — «+» и первая строка созданных карт: круг строго по середине плашек */}
           <div className="flex flex-wrap gap-2">
+            <button type="button" data-testid="start-template" onClick={() => setTemplateOpen(true)} className="flex items-center gap-2 rounded-full border border-indigo-400/40 bg-[#101c30]/90 px-4 py-2 text-[12.5px] font-semibold text-indigo-100 hover:border-cyan-300/70"><LayoutTemplate size={15} className="text-cyan-300" />Новая карта из шаблона</button>
             <button type="button" data-testid="start-calendar" onClick={() => { void openCalendar(); }} className="flex items-center gap-2 rounded-full border border-indigo-400/40 bg-[#101c30]/90 px-4 py-2 text-[12.5px] font-semibold text-indigo-100 hover:border-cyan-300/70"><CalendarDays size={15} className="text-cyan-300" />Календарь</button>
           </div>
           <section
@@ -1272,6 +1280,7 @@ export function StartScreen({
         </footer>
       </div>
 
+      {templateOpen && <TemplateDialog onClose={closeTemplate} onCreate={onCreateTemplate} />}
       {calendar && <CalendarView maps={calendar} onClose={closeCalendar} onOpen={onOpenNode} names={namesOf} />}
 
       {/* ===== MODAL: "+" Create Custom Map Name ===== */}
