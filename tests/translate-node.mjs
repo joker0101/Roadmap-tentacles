@@ -1,0 +1,11 @@
+// 8.07 · 3.4. «Перевести узел» и «с подзадачами» из меню узла: одна правка, один Ctrl+Z.
+import { assert, done, menu, nodes, owner, user } from './lib-ai.mjs';
+import { device, finish, pause } from './lib-browser.mjs';
+const u = await user(await owner(), 'aitrn'), d = await device(); await d.login(u); await d.create('Узлы'); await pause(1500);
+await d.openNode('Этап 1'); await d.type('textarea[placeholder^="Подробности"]', 'Описание тут'); await d.type('[data-testid="node-tasks"] input[aria-label="Новая задача"]', 'Паять'); await d.page.keyboard.press('Enter'); await d.press('Закрыть заметку'); await pause(900);
+const run = async (item, lang) => { await menu(d, 'Этап 1', item); await d.tid('translate-dialog'); if (!(await d.page.$eval('[data-testid="ai-allow"]', (e) => e.checked))) await d.tap('ai-allow'); await d.tap(`lang-${lang}`); await d.wait(() => !document.querySelector('[data-testid="translate-run"]').disabled); await d.tap('translate-run'); await d.wait(() => document.querySelector('[data-testid="translate-message"]')?.innerText.includes('Переведено')); await d.press('Закрыть', '[data-testid="translate-dialog"]'); };
+const card = async (name) => { await d.openNode(name); const out = await d.page.evaluate(() => ({ note: document.querySelector('textarea[placeholder^="Подробности"]').value, task: document.querySelector('[data-testid="task-item"] textarea').value })); await d.press('Закрыть заметку'); return out; };
+const undo = async () => { await d.page.evaluate(() => document.activeElement?.blur()); await d.page.keyboard.down('Control'); await d.page.keyboard.press('KeyZ'); await d.page.keyboard.up('Control'); await pause(400); };
+await run('Перевести узел', 'en'); assert((await nodes(d)).includes('EN(Этап 1)')); assert.deepEqual(await card('EN(Этап 1)'), { note: 'EN(Описание тут)', task: 'Паять' }, 'без подзадач'); await undo(); assert((await nodes(d)).includes('Этап 1'));
+await run('Перевести с подзадачами', 'en'); assert.deepEqual(await card('EN(Этап 1)'), { note: 'EN(Описание тут)', task: 'EN(Паять)' }); await undo(); assert.deepEqual(await card('Этап 1'), { note: 'Описание тут', task: 'Паять' }, 'один Ctrl+Z вернул всё');
+await finish('узел и узел с подзадачами переводятся одной правкой, Ctrl+Z возвращает', done);

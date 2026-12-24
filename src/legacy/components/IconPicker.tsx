@@ -1,24 +1,64 @@
-import { useState } from 'react';
-import { Paintbrush, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Brain, LoaderCircle, Paintbrush, Search, X } from 'lucide-react';
 import { ThemeDef } from '../types/mindmap';
-import { ICON_CATALOG, ICON_CATEGORIES, TaskIcon } from './TaskIcon';
+import { aiScope, isStopped, suggestIcon, useAiStatus, useConsent } from '@/collab/client/ai';
+import { AiState, ConsentSwitch } from './AiParts';
+import { EMOJI_LIST, ICON_CATALOG, ICON_CATEGORIES, TaskIcon } from './TaskIcon';
 
-export function IconPicker({ value, theme, onSelect, onDrawCustom }: { value?: string; theme: ThemeDef; onSelect: (icon: string | undefined) => void; onDrawCustom: () => void }) {
+/** Подбор по тексту узла. До нажатия кнопки запросов нет: галерея работает без сети. */
+function IconSuggest({ text, theme, onSelect }: { text: string; theme: ThemeDef; onSelect: (icon: string) => void }) {
+  const scope = aiScope(), consent = useConsent(scope);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { status, check } = useAiStatus(open);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const run = () => {
+    setOpen(true);
+    if (!consent || busy) return;
+    const ctl = new AbortController(); stop.current = ctl; setBusy(true); setError('');
+    void suggestIcon(text, EMOJI_LIST, scope, ctl.signal).then(onSelect, (e: Error) => { if (!isStopped(e)) { setError(e.message); void check(); } }).finally(() => setBusy(false));
+  };
+  return <div className="mb-2 space-y-2">
+    <button type="button" data-testid="icon-ai" onClick={run} disabled={busy} className="flex w-full items-center gap-2 rounded-lg border border-indigo-400/50 bg-indigo-400/10 px-2.5 py-2 text-left text-[11px] font-medium hover:bg-indigo-400/20 disabled:opacity-60" style={{ color: theme.text }}>{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Brain size={14} />}{busy ? 'ИИ выбирает…' : 'Подобрать с ИИ по тексту узла'}</button>
+    {open && !consent && <div className="rounded-xl bg-[#101a30]"><ConsentSwitch scope={scope} /></div>}
+    {open && status && !status.ready && <div className="rounded-xl bg-[#101a30]"><AiState status={status} onCheck={() => { void check(); }} /></div>}
+    {error && status?.ready && <p role="alert" className="text-[11px] text-rose-400">{error}</p>}
+  </div>;
+}
+
+/** Галерея отдельным окном: из меню узла и из карточки. */
+export function IconDialog({ onClose, ...props }: Parameters<typeof IconPicker>[0] & { onClose: () => void }) {
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); e.stopImmediatePropagation(); }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, []);
+  return createPortal(<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]" onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
+    <div role="dialog" aria-modal="true" aria-label="Иконка узла" data-testid="icon-dialog" className="relative rounded-2xl border p-3" style={{ background: props.theme.surface, borderColor: props.theme.borderStrong, boxShadow: props.theme.shadow }}>
+      <button type="button" aria-label="Закрыть галерею" onClick={onClose} className="absolute -right-2 -top-2 rounded-full border p-1" style={{ background: props.theme.surface, borderColor: props.theme.border, color: props.theme.text }}><X size={13} /></button>
+      <IconPicker {...props} />
+    </div>
+  </div>, document.body);
+}
+
+export function IconPicker({ value, nodeText, theme, onSelect, onDrawCustom }: { value?: string; /** Текст узла для подбора с ИИ. */ nodeText?: string; theme: ThemeDef; onSelect: (icon: string | undefined) => void; onDrawCustom: () => void }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('Все');
-  const filtered = ICON_CATALOG.filter((i) => (category === 'Все' || i.category === category) && (!query.trim() || `${i.label} ${i.id} ${i.category}`.toLowerCase().includes(query.trim().toLowerCase())));
+  const filtered = ICON_CATALOG.filter((i) => (category === 'Все' || i.category === category || i.topics?.includes(category)) && (!query.trim() || `${i.label} ${i.id} ${i.category} ${i.topics?.join(' ') ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())));
   return (
     <div className="w-[296px]" style={{ color: theme.text }}>
       <div className="flex items-center justify-between px-1 pb-2 text-xs font-semibold">
         <span>Иконки для задач</span><span className="font-mono text-[10px] font-normal" style={{ color: theme.textMuted }}>{ICON_CATALOG.length}</span>
       </div>
       <button type="button" aria-label="Нарисовать свою иконку…" onClick={onDrawCustom} className="mb-2 flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition-colors hover:bg-sky-500/10" style={{ borderColor: theme.accent, color: theme.accent }}><Paintbrush size={14} /><span>Нарисовать свою иконку…</span><span className="ml-auto font-mono text-[9px] opacity-60">SVG</span></button>
+      {nodeText && <IconSuggest text={nodeText} theme={theme} onSelect={onSelect} />}
       <label className="mb-2 flex items-center gap-2 rounded-lg border px-2.5 py-2" style={{ borderColor: theme.border }}>
         <Search size={13} style={{ color: theme.textMuted }} />
         <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Реактор, UV, космос…" className="w-full bg-transparent text-xs outline-none" />
         {query && <button title="Очистить поиск иконок" onClick={() => setQuery('')}><X size={12} /></button>}
       </label>
-      <div className="thin-scroll mb-2 flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+      <div className="thin-scroll mb-2 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
         {ICON_CATEGORIES.map((c) => <button key={c} onClick={() => setCategory(c)} className="rounded-md px-2 py-1 text-[10px] transition-colors" style={{ color: category === c ? theme.accent : theme.textMuted, background: category === c ? `${theme.accent}1d` : 'transparent' }}>{c}</button>)}
       </div>
       <div className="thin-scroll grid max-h-[230px] grid-cols-8 gap-1 overflow-y-auto py-1" role="list" aria-label="Каталог иконок">

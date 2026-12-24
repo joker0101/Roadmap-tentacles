@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { CornerDownRight, MessageSquare, SendHorizontal, Trash2, X } from 'lucide-react';
 import type { Member } from '@/collab/protocol';
 import { useComments, type OpenComment } from '@/collab/client/comments';
+import { ForeignText } from './AiParts';
 import type { ThemeDef } from '../types/mindmap';
 
 const when = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -28,7 +29,7 @@ export function NodeComments({ projectId, nodeId, theme, accentColor, members, m
         <button type="button" onClick={() => setReplyTo(c)} aria-label={`Ответить: ${c.authorName}`} className="ml-auto rounded p-0.5 hover:bg-sky-500/15"><CornerDownRight size={11} /></button>
         {(c.authorId === me || isOwner) && <button type="button" onClick={() => { void remove(c.id).catch((x: Error) => setProblem(x.message)); }} aria-label="Удалить комментарий" className="rounded p-0.5 text-rose-400 hover:bg-rose-500/15"><Trash2 size={11} /></button>}
       </div>
-      <p className="whitespace-pre-wrap break-words text-[11.5px] leading-snug" style={{ color: theme.text }}>{c.unreadable ? <i style={{ color: theme.textMuted }}>Нет ключа, чтобы прочитать</i> : c.text}</p>
+      <p className="whitespace-pre-wrap break-words text-[11.5px] leading-snug" style={{ color: theme.text }}>{c.unreadable ? <i style={{ color: theme.textMuted }}>Нет ключа, чтобы прочитать</i> : <ForeignText id={`comment:${c.id}`} text={c.text} />}</p>
     </div>
     {items.some((x) => x.parentId === c.id) && <ul className="mt-1 space-y-1">{items.filter((x) => x.parentId === c.id).map((x) => row(x, depth + 1))}</ul>}
   </li>;

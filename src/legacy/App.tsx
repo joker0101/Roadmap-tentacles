@@ -37,6 +37,8 @@ import {
   ChartGantt,
   History,
   Crosshair,
+  Brain,
+  Globe,
   Settings2,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
@@ -99,6 +101,10 @@ import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
+import { AiChat } from './components/AiChat';
+import { IconDialog } from './components/IconPicker';
+import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
+import { setAiScope, type AiScope } from '@/collab/client/ai';
 import { CalendarView } from './components/CalendarView';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { GanttView } from './components/GanttView';
@@ -305,6 +311,9 @@ export function App() {
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
+  const [aiChatOpen, setAiChatOpen] = useState(false);
+  const [iconNodeId, setIconNodeId] = useState<string | null>(null);
+  const [translating, setTranslating] = useState<TranslateTarget | null>(null);
   /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
   const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
@@ -540,6 +549,8 @@ export function App() {
   // Открытая карта, у которой есть серверная копия, синхронизируется вживую; остальные — фоновым проходом.
   const liveProjectId = !startScreenOpen && sharedProjects.some((p) => p.id === activeMap.id) ? activeMap.id : null;
   liveProjectRef.current = liveProjectId;
+  const aiScope = useMemo<AiScope>(() => ({ id: activeMap.id, projectId: liveProjectId }), [activeMap.id, liveProjectId]);
+  useEffect(() => { setAiScope(aiScope); }, [aiScope]);
   // Вышли из карты: последняя правка (например, новое название) уходит сразу, а не со следующим проходом.
   const leftRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1872,6 +1883,32 @@ export function App() {
 
   const hoursTotal = Object.values(activeMap.nodes).reduce((sum, n) => sum + (n.hours ?? 0), 0);
 
+  /** Перевод ложится одной правкой: Ctrl+Z возвращает всё сразу. Узлы, которые изменились за время перевода, не трогаем. */
+  const applyTranslation = (result: MapTranslation) => {
+    const words = (n: MindNode) => JSON.stringify([n.text, n.note ?? '', (n.tasks ?? []).map((t) => [t.id, t.text])]);
+    const good = result.nodes.filter(({ id, before }) => activeMap.nodes[id] && words(activeMap.nodes[id]) === words(before) && !getForeignLock(id));
+    if (good.length) updateActiveMap((m) => ({ ...m, updatedAt: new Date().toISOString(), nodes: { ...m.nodes, ...Object.fromEntries(good.filter(({ id }) => m.nodes[id]).map(({ id, patch }) => {
+      const now = m.nodes[id], texts = new Map(patch.tasks?.map((t) => [t.id, t.text]));
+      return [id, { ...now, ...patch, ...(patch.tasks ? { tasks: now.tasks?.map((t) => ({ ...t, text: texts.get(t.id) ?? t.text })) } : {}) }];
+    })) } }), true);
+    return { applied: good.length, skipped: result.nodes.length - good.length };
+  };
+  const aiTarget = selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId;
+  const insertAiNode = (answer: string) => {
+    const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
+    const res = addChildNode(activeMap, aiTarget, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
+    if (res.map === activeMap) return;
+    playSound('add'); pinNode(aiTarget);
+    updateActiveMap(() => (short ? res.map : { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note: plain } } }), true);
+    showToast(short ? 'Узел добавлен' : 'Узел добавлен, полный ответ лежит в его описании', 'success');
+  };
+  const insertAiTasks = (tasks: string[]) => {
+    const node = activeMap.nodes[aiTarget], room = 200 - (node.tasks?.length ?? 0), list = tasks.slice(0, Math.max(0, room));
+    if (!list.length || !ensureUnlocked(aiTarget)) { if (!list.length) showToast('У узла уже 200 задач', 'error'); return; }
+    patchNode(aiTarget, { tasks: [...(node.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
+    showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
+  };
+
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
     const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
@@ -1887,6 +1924,9 @@ export function App() {
       command('calendar', 'Календарь', CalendarDays, () => setCalendarOpen(true));
       command('deadlines', 'Сроки', CalendarClock, () => setDeadlinesOpen(true), undefined, 'дедлайны');
       command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
+      command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
+      command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'задачи риски');
       if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
       for (const [id, label] of [['png', 'PNG'], ['svg', 'SVG'], ['pdf', 'PDF'], ['md', 'Markdown'], ['json', 'JSON']] as Array<[ExportFormat, string]>) command(`export-${id}`, `Экспорт в ${label}`, FileDown, () => { void handleExport(id); }, undefined, 'скачать сохранить');
       command('home', 'Начальный экран', FolderOpen, () => setStartScreenOpen(true), undefined, 'все карты');
@@ -2215,6 +2255,7 @@ export function App() {
 
         <BoardSyncButton theme={theme} />
         <ChatDrawer theme={theme} />
+        <button type="button" data-testid="ai-chat-open" title="ИИ-ассистент" aria-label="ИИ-ассистент" aria-pressed={aiChatOpen} onClick={() => setAiChatOpen((v) => !v)} className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"><Brain className="h-3.5 w-3.5" style={{ color: theme.accent }} /></button>
         <span className="h-4 w-px" style={{ backgroundColor: theme.border }} />
 
         {/* File menu */}
@@ -2336,7 +2377,7 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1440px]:top-12"
+        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2662,7 +2703,12 @@ export function App() {
       {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
-      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist title={activeMap.nodes[aiNodeId].text} onClose={() => setAiNodeId(null)} />}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
+      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
+      {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
+        onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
+      {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
+      {signedIn && <SelectionTranslator />}
 
       {noteNode && (
         <NotePopover
@@ -2681,6 +2727,7 @@ export function App() {
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
           onAi={() => setAiNodeId(noteNode.id)}
+          onIcon={() => setIconNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
             const closing = noteNode.id;
@@ -2722,6 +2769,9 @@ export function App() {
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
           onAi={() => setAiNodeId(ctxNode.id)}
+          onIcon={() => setIconNodeId(ctxNode.id)}
+          isCenter={centers.includes(ctxNode.id)}
+          onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
         />
       )}
 

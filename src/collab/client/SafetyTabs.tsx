@@ -68,6 +68,7 @@ const EVENT_LABEL: Record<string, { text: string; tone: 'ok' | 'warn' | 'bad' | 
   recovery_escrow_read: { text: 'Владелец открыл копию ключа', tone: 'warn' },
   recovery_done: { text: 'Доступ восстановлен через поддержку', tone: 'warn' },
   recovery_key_created: { text: 'Ключ восстановления сервера', tone: 'warn' },
+  ai_content: { text: 'ИИ прочитал содержимое', tone: 'info' },
   backup_run: { text: 'Запущен бэкап', tone: 'info' },
   backup_restore: { text: 'Восстановление из бэкапа', tone: 'warn' },
 };
@@ -88,9 +89,12 @@ function Empty({ children }: { children: ReactNode }) {
 export function JournalTab() {
   const [data, setData] = useState<JournalData | null>(null);
   const [audit, setAudit] = useState<(SecurityEvent & { id: string; actor: string })[] | null>(null);
+  /** Сервер пишет в журнал только id карты. Название подставляет это устройство, если у него есть ключ. */
+  const [titles, setTitles] = useState<Map<string, string>>(new Map());
+  const named = (detail?: string | null) => detail?.replace(/карта ([0-9a-f-]{36})/g, (all, id: string) => (titles.has(id) ? `карта «${titles.get(id)}»` : all));
   const [error, setError] = useState('');
   const load = useCallback(async () => {
-    try { setData(await api<JournalData>('account/security')); setAudit((await api<{ audit: (SecurityEvent & { id: string; actor: string })[] }>('account/audit')).audit); setError(''); }
+    try { setData(await api<JournalData>('account/security')); setAudit((await api<{ audit: (SecurityEvent & { id: string; actor: string })[] }>('account/audit')).audit); setTitles(new Map(((await api<{ projects?: Array<{ id: string; title: string }> }>('directory')).projects ?? []).map((p) => [p.id, p.title]))); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить журнал.'); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -147,7 +151,7 @@ export function JournalTab() {
                       {e.login && <span className="text-slate-400">логин: {e.login}</span>}
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-slate-500">
-                      {[e.ip && `IP ${e.ip}`, e.device, e.detail].filter(Boolean).join(' · ')}
+                      {[e.ip && `IP ${e.ip}`, e.device, named(e.detail)].filter(Boolean).join(' · ')}
                     </div>
                   </li>
                 );
@@ -163,7 +167,7 @@ export function JournalTab() {
         {audit && (audit.length === 0 ? <Empty>Записей пока нет.</Empty> : <ul className="thin-scroll max-h-80 space-y-1.5 overflow-y-auto">
           {audit.map((e) => { const label = EVENT_LABEL[e.type] ?? { text: e.type, tone: 'info' as const }; return <li key={e.id} className="rounded-lg bg-black/20 px-2.5 py-1.5 text-[11.5px] text-slate-300">
             <div className="flex flex-wrap items-baseline gap-x-2"><span className="whitespace-nowrap text-slate-500">{stamp(e.at)}</span><span className={`font-semibold ${TONE_CLASS[label.tone]}`}>{label.text}</span>{data?.scope === 'all' && e.login && <span className="text-slate-400">{e.login}</span>}</div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500">{[e.actor === 'owner' ? 'владелец сервера' : e.actor === 'server' ? 'программа' : null, e.ip && `IP ${e.ip}`, e.device, e.detail].filter(Boolean).join(' · ')}</div></li>; })}
+            <div className="mt-0.5 text-[10.5px] text-slate-500">{[e.actor === 'owner' ? 'владелец сервера' : e.actor === 'server' ? 'программа' : null, e.ip && `IP ${e.ip}`, e.device, named(e.detail)].filter(Boolean).join(' · ')}</div></li>; })}
         </ul>)}
       </div>
     </div>
