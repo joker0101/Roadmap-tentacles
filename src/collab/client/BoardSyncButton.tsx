@@ -15,7 +15,7 @@ import { AuthPanel } from './AuthPanel';
 import { Avatar } from './Avatar';
 import { openAccount } from './AccountCabinet';
 import { playSound } from '@/legacy/utils/sound';
-import { confirmAction } from './Confirm';
+import { askRename, confirmAction } from './Confirm';
 import { hasUnsentEdits, markDeletedForSync, markSynced, rememberBase } from './account-sync';
 import { inviteKeyPart } from './secure-maps';
 import { claimInviteKey } from './invite-key';
@@ -173,11 +173,11 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
     };
     window.addEventListener('tentacles:active-project', onActive);
     window.addEventListener('tentacles:project-deleted', onDeleted);
-    window.addEventListener('tentacles:auth-changed', onAuth);
+    window.addEventListener('tentacles:auth-changed', onAuth); window.addEventListener('tentacles:maps-changed', onAuth);
     window.addEventListener('tentacles:shared-selected', onSelected);
     return () => {
       window.removeEventListener('tentacles:presence', onPresence);
-      window.removeEventListener('tentacles:auth-changed', onAuth);
+      window.removeEventListener('tentacles:auth-changed', onAuth); window.removeEventListener('tentacles:maps-changed', onAuth);
       window.removeEventListener('tentacles:shared-selected', onSelected);
       window.removeEventListener('tentacles:project-deleted', onDeleted);
       window.removeEventListener('tentacles:active-project', onActive);
@@ -275,7 +275,7 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
       {!loading && mode === 'lobby' && <div className="space-y-2">
         {directory?.profile && <div className="flex items-center gap-2 text-[11px]"><Avatar id={directory.profile.id} name={directory.profile.name} color={directory.profile.color} avatar={directory.profile.avatar} size={26} /><span className="opacity-75">Вы вошли как</span><strong style={{ color: theme.accent }}>{directory.profile.name}</strong></div>}
         <div className="text-[10px] uppercase tracking-wider opacity-60">Карты на сервере</div>
-        {projects.map((p) => <div key={p.id} className="flex items-center gap-1"><button className="flex min-w-0 flex-1 items-center justify-between rounded-lg border px-2 py-1.5 text-left" style={{ borderColor: activeId === p.id ? theme.accent : theme.border }} onClick={() => { void openProject(p.id); }}><span className="flex min-w-0 items-center gap-1.5"><Server size={13} style={{ color: p.color }} className="shrink-0" /><span className="truncate">{p.title}</span><span className="shrink-0 rounded-full bg-indigo-400/20 px-1.5 py-px text-[9px] font-bold text-indigo-300">{mapBadge(p)}</span></span><span className="shrink-0 text-[10px] opacity-60">{activeId === p.id ? 'открыта · ' : ''}{roleName(p.role)}{p.memberCount ? ` · ${p.memberCount}` : ''}</span></button>{p.role === 'owner' && <button className="rounded p-1 text-rose-400" title={`Удалить карту ${p.title}`} aria-label={`Удалить карту ${p.title}`} onClick={() => { void deleteProject(p); }}><Trash2 size={13} /></button>}</div>)}
+        {projects.map((p) => <div key={p.id} className="flex items-center gap-1"><button className="flex min-w-0 flex-1 items-center justify-between rounded-lg border px-2 py-1.5 text-left" style={{ borderColor: activeId === p.id ? theme.accent : theme.border }} onClick={() => { void openProject(p.id); }}><span className="flex min-w-0 items-center gap-1.5"><Server size={13} style={{ color: p.color }} className="shrink-0" /><span className="truncate">{p.title}</span><span className="shrink-0 rounded-full bg-indigo-400/20 px-1.5 py-px text-[9px] font-bold text-indigo-300">{mapBadge(p)}</span></span><span className="shrink-0 text-[10px] opacity-60">{activeId === p.id ? 'открыта · ' : ''}{roleName(p.role)}{p.memberCount ? ` · ${p.memberCount}` : ''}</span></button>{p.role !== 'viewer' && <button className="rounded p-1 opacity-70 hover:opacity-100" title="Переименовать" aria-label={`Переименовать карту ${p.title}`} onClick={() => { void askRename(p.id, p.title); }}><PencilLine size={13} /></button>}{p.role === 'owner' && <button className="rounded p-1 text-rose-400" title={`Удалить карту ${p.title}`} aria-label={`Удалить карту ${p.title}`} onClick={() => { void deleteProject(p); }}><Trash2 size={13} /></button>}</div>)}
         {!projects.length && <p className="text-[11px] opacity-70">Карт на сервере пока нет. Новая карта сохраняется здесь сама.</p>}
         <div className="space-y-1.5 rounded-xl border p-2" style={{ borderColor: theme.border }}>
           <div className="text-[10px] uppercase tracking-wider opacity-60">Пригласить в открытую карту</div>

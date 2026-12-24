@@ -161,6 +161,8 @@ export const nodeLocks = pgTable('board_node_locks', {
 // ---- Шифрование и восстановление доступа (этап 5) ----
 // Сервер хранит только шифртекст. Приватный ключ пользователя — в двух обёртках:
 // encrypted_private_key (мастер-ключ из пароля) и escrowed_private_key (публичный ключ восстановления владельца).
+/** Ключи, которые пользователь заменил новыми: копия для владельца и обёртки, сделанные прежним ключом. */
+export interface PreviousKeys { publicKey: string; escrow: string; escrowVersion: number; maps: { projectId: string; keyVersion: number; wrapped: string }[]; dialogs: { groupId: string; keyVersion: number; wrapped: string }[] }
 export const userKeys = pgTable('board_user_keys', {
   userId: uuid('user_id').primaryKey().references(() => profiles.id, { onDelete: 'cascade' }),
   publicKey: text('public_key').notNull(),
@@ -177,6 +179,7 @@ export const userKeys = pgTable('board_user_keys', {
   wordWrap: text('word_wrap'),
   // Копия под секретом сервера. Есть, только если владелец включил «Восстановление одним письмом».
   mailCopy: text('mail_copy'),
+  previousKeys: jsonb('previous_keys').$type<PreviousKeys[]>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

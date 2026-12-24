@@ -18,6 +18,7 @@ import {
   Minus,
   Network,
   Palette,
+  PencilLine,
   Plus,
   Redo2,
   RotateCcw,
@@ -102,15 +103,18 @@ import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
-import { mapKeyVersion, api, offlineDocument, RequestFailure } from '@/collab/client/api';
+import { mapKeyVersion, api, offlineDocument, RequestFailure, sendJson } from '@/collab/client/api';
 import { newId } from '@/collab/protocol';
 import { acquireNodeLock, getForeignLock, getForeignLockInSubtree, lockBlockedMessage, releaseNodeLock, type LockSnapshot } from '@/collab/client/locks';
-import { equal } from '@/collab/merge';
+import { diffDocuments, equal } from '@/collab/merge';
 import { store as deviceStore } from '@/collab/client/store';
 import { confirmAction } from '@/collab/client/Confirm';
 import { hasUnsentEdits, markDeletedForSync, rememberBase, syncAccountMaps, wasDeletedHere, wasOnServer } from '@/collab/client/account-sync';
 import { mapBadge } from '@/collab/map-status';
 import { applySync } from '@/collab/sync-merge';
+import { renameMap, repairTitle, tieTitle } from '@/collab/rename';
+import { useAccountEvents } from '@/collab/client/account-events';
+import { askRename } from '@/collab/client/Confirm';
 import { ProjectSummary } from './components/ProjectSummary';
 import { resolveCollisions } from './utils/collisionLayout';
 
@@ -429,10 +433,13 @@ export function App() {
   const liveProjectRef = useRef<string | null>(null);
   const syncJobRef = useRef<Promise<void> | null>(null);
   const blockedNoteRef = useRef('');
+  // Общая для всех проходов отметка: карта, созданная во время синхронизации, уходит на сервер сразу после неё.
+  const againRef = useRef(false);
+  useAccountEvents(signedIn);
   useEffect(() => {
     if (!signedIn) return;
     let alive = true;
-    let again = false;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
     const pass = async (force: boolean) => {
       const outcome = await syncAccountMaps(workspaceRef.current, liveProjectRef.current, force);
       if (outcome.put.length || outcome.remove.length) {
@@ -445,12 +452,13 @@ export function App() {
       if (outcome.blocked && outcome.blocked !== blockedNoteRef.current) showToast(outcome.blocked, 'info');
       blockedNoteRef.current = outcome.blocked ?? '';
       await refreshDirectory();
+      window.dispatchEvent(new CustomEvent('tentacles:maps-changed'));
     };
     const run = (force = false): Promise<void> => {
-      if (syncJobRef.current) { again = true; return syncJobRef.current.then(() => (force ? run(true) : undefined)); }
+      if (syncJobRef.current) { againRef.current = true; return syncJobRef.current.then(() => (force ? run(true) : undefined)); }
       const job = pass(force).catch(() => { /* офлайн: карты остаются в локальном кэше */ }).finally(() => {
         syncJobRef.current = null;
-        if (again && alive && !force) { again = false; void run(); }
+        if (againRef.current) { againRef.current = false; if (alive) void run(); else window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } })); }
       });
       syncJobRef.current = job;
       return job;
@@ -461,6 +469,8 @@ export function App() {
       const done = (event as CustomEvent<{ done?: () => void } | null>).detail?.done;
       void run(true).finally(() => done?.());
     };
+    const onEvent = (event: Event) => { const { kind } = (event as CustomEvent<{ kind: string }>).detail; if (kind === 'refresh' || kind.startsWith('map_')) { clearTimeout(recheck); recheck = setTimeout(wake, 150); } };
+    window.addEventListener('tentacles:account-event', onEvent);
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
     window.addEventListener('tentacles:keys-unlocked', wake);
@@ -469,6 +479,8 @@ export function App() {
     return () => {
       alive = false;
       window.clearInterval(timer);
+      clearTimeout(recheck);
+      window.removeEventListener('tentacles:account-event', onEvent);
       window.removeEventListener('focus', wake);
       window.removeEventListener('online', wake);
       window.removeEventListener('tentacles:keys-unlocked', wake);
@@ -505,6 +517,12 @@ export function App() {
   // Открытая карта, у которой есть серверная копия, синхронизируется вживую; остальные — фоновым проходом.
   const liveProjectId = !startScreenOpen && sharedProjects.some((p) => p.id === activeMap.id) ? activeMap.id : null;
   liveProjectRef.current = liveProjectId;
+  // Вышли из карты: последняя правка (например, новое название) уходит сразу, а не со следующим проходом.
+  const leftRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (leftRef.current && leftRef.current !== liveProjectId) window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } }));
+    leftRef.current = liveProjectId;
+  }, [liveProjectId]);
   useEffect(() => {
     if (startScreenOpen || (!signedIn && !directoryLoaded)) return;
     try {
@@ -707,7 +725,7 @@ export function App() {
       setStore((s) => {
         const cur =
           s.workspace.maps.find((m) => m.id === s.workspace.activeMapId) ?? s.workspace.maps[0];
-        const next = updater(cur);
+        const next = tieTitle(cur, updater(cur));
         if (next === cur) return s;
         const isContinuation = batchKey && s.batch?.key === batchKey && now - s.batch.at < 650;
         return {
@@ -760,6 +778,33 @@ export function App() {
     }
     return true;
   }, [lockIdentity?.profileId, showToast]);
+
+  /** Переименование из любого места: список слева, стартовый экран, кабинет, «Друзья». */
+  const renameAnywhere = useCallback(async (id: string, title: string) => {
+    try {
+      if (!workspaceRef.current.maps.some((m) => m.id === id)) {
+        const project = await api<Project>(`projects/${id}`);
+        const changes = diffDocuments(project.document, renameMap(project.document, title));
+        if (changes.length) await api(`projects/${id}`, sendJson('PATCH', { operationId: newId(), label: 'Карта переименована', changes }));
+      } else {
+        const map = workspaceRef.current.maps.find((m) => m.id === id)!;
+        if (id === liveProjectRef.current && !ensureUnlocked(map.rootId)) return;
+        const next = { ...workspaceRef.current, maps: workspaceRef.current.maps.map((m) => (m.id === id ? renameMap(m, title) : m)) };
+        workspaceRef.current = next;
+        saveWorkspace(next);
+        setStore((s) => ({ ...s, workspace: { ...s.workspace, maps: s.workspace.maps.map((m) => (m.id === id ? renameMap(m, title) : m)) } }));
+      }
+      window.dispatchEvent(new CustomEvent('tentacles:account-event', { detail: { kind: 'refresh' } }));
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалось переименовать карту', 'error'); }
+  }, [ensureUnlocked, showToast]);
+  useEffect(() => {
+    const onRename = (event: Event) => { const { id, title } = (event as CustomEvent<{ id: string; title: string }>).detail; void renameAnywhere(id, title); };
+    window.addEventListener('tentacles:rename-map', onRename);
+    return () => window.removeEventListener('tentacles:rename-map', onRename);
+  }, [renameAnywhere]);
+  // Карты, где центр переименовали в прежней версии программы: название догоняет центр при открытии.
+  const canRepair = !startScreenOpen && directoryLoaded && sharedProjects.find((p) => p.id === activeMap.id)?.role !== 'viewer';
+  useEffect(() => { if (canRepair) updateActiveMap(repairTitle, false); }, [canRepair, activeMap.id, updateActiveMap]);
 
   const startLockedEdit = useCallback((id: string) => {
     if (!ensureUnlocked(id)) return;
@@ -1425,7 +1470,8 @@ export function App() {
       let id = map.id;
       if (!mine || !equal({ ...mine, updatedAt: '' }, { ...map, updatedAt: '' })) {
         id = taken.has(map.id) || !uuidLike.test(map.id) || wasOnServer(map.id) ? newId() : map.id;
-        added.push({ ...map, id, title: mine ? `${map.title} (из файла)`.slice(0, 120) : map.title });
+        const copy = { ...map, id };
+        added.push(mine ? renameMap(copy, `${map.title.slice(0, 107)} (из файла)`) : copy);
       }
       if (map.id === res.workspace.activeMapId) activeId = id;
     }
@@ -1793,6 +1839,8 @@ export function App() {
           void handleOpen();
         }}
         onRefreshDirectory={async () => { await refreshDirectory(); }}
+        signedIn={signedIn || !directoryLoaded}
+        onSaveFile={() => { void handleSaveAs(); }}
         onClearInviteHash={() => {
           setInviteToken(null);
           window.history.replaceState(null, '', window.location.pathname);
@@ -2005,6 +2053,9 @@ export function App() {
                         {count}
                       </span>
                     </button>
+                    {sharedProjects.find((p) => p.id === m.id)?.role !== 'viewer' && (
+                      <button type="button" onClick={() => { void askRename(m.id, m.title); }} title="Переименовать" aria-label={`Переименовать карту ${m.title}`} className="ml-1 rounded p-0.5 opacity-60 hover:bg-sky-500/15 hover:opacity-100"><PencilLine className="h-3 w-3" /></button>
+                    )}
                     {workspace.maps.length > 1 && (
                       <button
                         type="button"

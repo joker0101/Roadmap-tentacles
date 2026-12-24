@@ -10,8 +10,8 @@ import { addChatGrants, addMembersToGroup, chatKeys, groupPeople, removeGroupMem
 import { serveFile, uploadFile } from './files';
 import { publicUrl, publicHosts, systemSnapshot } from './system';
 import { ApiError, checkSetup, clearSessionCookie, deviceLabel, enforceOrigin, getProfile, getSession, input, json, publicProfile, readBytes, readJson, readSession, renewDevice, requireProfile } from './http';
-import { addGrants, archiveFile, archiveList, archiveRead, archiveWrite, confirmRecoverySaved, createKeys, createKeysSchema, grantSchema, myKeys, projectKeys, recoveryKey, rekeyProject, setRecoveryKey, updateKeys, updateKeysSchema, wrappedMapKey, wrapSchema } from './keys';
-import { cancelByLink, cancelMine, closeExpiredViews, closeView, codeFinish, codeView, deskSettings, deskTickets, myRecoveryLog, openView, rejectTicket, requestDesk, saveChecks, saveDeskSettings, sendRecoveryCode, skipWait, viewData, viewMessages } from './recovery-desk';
+import { addGrants, archiveFile, archiveList, archiveRead, archiveWrite, confirmRecoverySaved, createKeys, createKeysSchema, grantSchema, myKeys, newMapGrant, projectKeys, recoveryKey, rekeyProject, setRecoveryKey, updateKeys, updateKeysSchema, wrappedMapKey, wrapSchema } from './keys';
+import { cancelByLink, cancelMine, closeExpiredViews, closeView, codeFinish, codeView, deskSettings, deskTickets, myRecoveryLog, openView, rejectTicket, requestDesk, saveChecks, saveDeskSettings, sendRecoveryCode, skipWait, viewData, viewMessages, waitingTickets } from './recovery-desk';
 import { createLoginRequest, decideLoginRequest, finishSessionReset, pollLoginRequest, viewLoginRequest } from './login-requests';
 import { encryptionState, startEncryption } from './encrypt-server';
 import { listNotices, readNotice } from './notices';
@@ -87,7 +87,7 @@ async function dispatch(req: Request, { params }: Context) {
     const incoming = await readJson(req, MAX_IMPORT_BYTES);
     const list = incoming && typeof incoming === 'object' && 'maps' in incoming ? incoming.maps : [incoming];
     const original = input(z.array(docSchema).min(1).max(12), list);
-    const grants = incoming && typeof incoming === 'object' && 'grants' in incoming ? input(z.record(uuid, wrappedMapKey), incoming.grants) : null;
+    const grants = incoming && typeof incoming === 'object' && 'grants' in incoming ? input(z.record(uuid, newMapGrant), incoming.grants) : null;
     return reply({ projects: grants ? await importSealed(actor, original, grants) : await importProjects(actor, original) }, 201);
   }
 
@@ -281,7 +281,7 @@ async function dispatch(req: Request, { params }: Context) {
     }
     if (id === 'password' && method === 'POST') {
       const body = input(z.object({ current: z.string().max(128).optional(), next: pwd, wrap: wrapSchema.optional() }), await readJson(req));
-      return reply(await changePassword(me, session.device.id, body));
+      return reply(await changePassword(req, me, session.device.id, body));
     }
     if (id === 'secret' && method === 'POST') {
       const body = input(z.object({ password: z.string().max(128).optional(), question: z.string().trim().max(120).default('Секретное слово'), answer: z.string().min(1).max(120), wordWrap: wrapSchema.optional() }), await readJson(req));
@@ -365,7 +365,7 @@ async function dispatch(req: Request, { params }: Context) {
   if (route === 'support') {
     const actor = await requireProfile(req);
     if (path.length === 1 && method === 'GET') return reply(await listTickets(actor.id));
-    if (id === 'badge' && path.length === 2 && method === 'GET') return reply(await supportBadge(actor.id));
+    if (id === 'badge' && path.length === 2 && method === 'GET') { const badge = await supportBadge(actor.id); return reply({ ...badge, recoveries: badge.isAdmin ? await waitingTickets() : 0 }); }
     if (path.length === 1 && method === 'POST') {
       const body = input(z.object({ subject: z.string().trim().max(120).default(''), text: z.string().trim().min(1).max(20_000) }), await readJson(req, 64 * 1024));
       return reply(await createTicket(actor, body), 201);

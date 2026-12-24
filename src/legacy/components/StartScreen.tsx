@@ -6,6 +6,7 @@ import { Maximize, Minimize,   ArrowRight,
   LoaderCircle,
   Lock,
   Monitor,
+  PencilLine,
   Plus,
   Sparkles,
   Users,
@@ -26,6 +27,8 @@ import { api, sendJson } from '@/collab/client/api';
 import type { Directory, InviteRole, ProjectSummary } from '@/collab/protocol';
 import { AuthPanel } from '@/collab/client/AuthPanel';
 import { AccountChip } from '@/collab/client/AccountChip';
+import { askRename } from '@/collab/client/Confirm';
+import { useKeyInfo } from '@/collab/client/EncryptionTab';
 import { APP_VERSION } from '@/collab/app-version';
 
 interface StartScreenProps {
@@ -42,6 +45,8 @@ interface StartScreenProps {
   onImportJson: () => void;
   onRefreshDirectory: () => Promise<void>;
   onClearInviteHash: () => void;
+  signedIn: boolean;
+  onSaveFile: () => void;
 }
 
 interface Pt { x: number; y: number }
@@ -324,7 +329,11 @@ export function StartScreen({
   onImportJson,
   onRefreshDirectory,
   onClearInviteHash,
+  signedIn,
+  onSaveFile,
 }: StartScreenProps) {
+  // Замок — только когда зашифрован весь сервер, иначе он обещает больше, чем есть.
+  const { serverEncrypted } = useKeyInfo();
   const stageRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const plusRef = useRef<HTMLButtonElement>(null);
@@ -385,7 +394,8 @@ export function StartScreen({
     ...sharedProjects.map((project) => ({
       kind: 'shared' as const,
       id: project.id,
-      title: project.title,
+      // Правка с этого устройства может быть новее списка: показываем то же, что в редакторе.
+      title: ((map) => (map && Date.parse(map.updatedAt) > Date.parse(project.updatedAt) ? map.title : project.title))(localMaps.find((m) => m.id === project.id)),
       project,
       map: localMaps.find((m) => m.id === project.id),
     })),
@@ -432,6 +442,8 @@ export function StartScreen({
         >
           <X size={12} />
         </button>
+        {(card.kind === 'local' || card.project.role !== 'viewer') && <button type="button" title="Переименовать" aria-label={`Переименовать карту ${card.title}`} onClick={() => { void askRename(card.id, card.title); }}
+          className="absolute -right-2 bottom-3 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-slate-600 bg-[#0d1828] text-slate-300 shadow-md transition-colors hover:border-indigo-400 hover:text-indigo-200"><PencilLine size={11} /></button>}
 
         <button
           type="button"
@@ -449,7 +461,7 @@ export function StartScreen({
                 color: isGroup ? '#c7d2fe' : '#67e8f9',
               }}
             >
-              {badge} КАРТА{card.kind === 'shared' && (card.project.keyVersion ?? 0) > 0 && <Lock size={9} role="img" aria-label="Карта зашифрована" className="ml-1 inline align-[-1px]" />}
+              {badge} КАРТА{card.kind === 'shared' && serverEncrypted && (card.project.keyVersion ?? 0) > 0 && <Lock size={9} role="img" aria-label="Карта зашифрована" className="ml-1 inline align-[-1px]" />}
             </span>
             <ArrowRight size={12} className="text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-300" />
           </div>
@@ -749,6 +761,10 @@ export function StartScreen({
       <div className="fixed right-3 top-3 z-40 sm:right-5 sm:top-4">
         <AccountChip />
       </div>
+      {!signedIn && !inviteToken && <div data-testid="guest-note" className="fixed bottom-4 left-4 z-40 max-w-[min(330px,calc(100vw-96px))] rounded-2xl border border-amber-400/35 bg-[#101c30]/95 px-3 py-2 text-[11.5px] leading-snug text-slate-200 shadow-xl">
+        Вы не вошли. Карты хранятся только на этом устройстве и на сервер не уходят.
+        {localMaps.length > 0 && <button type="button" onClick={onSaveFile} className="ml-1.5 font-bold text-amber-200 underline underline-offset-2">Сохранить в файл</button>}
+      </div>}
       <button
         type="button"
         data-testid="start-fullscreen-button"

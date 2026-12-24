@@ -27,6 +27,8 @@ function open(name: string, raw: string): string | null {
     return text.startsWith(`${name}\n`) ? text.slice(name.length + 1) : null;
   } catch { return null; }
 }
+/** Отложенное при выходе без ключа лежит открытым, как лежало и раньше: закроется при первом же входе с ключом. */
+const reopen = (name: string, raw: string) => (raw.startsWith(PREFIX) ? open(name, raw) : raw);
 const names = () => { try { return Object.keys(localStorage); } catch { return []; } };
 
 function readDisk() {
@@ -62,7 +64,7 @@ export function unlockStore(profileId: string, privateKey: Uint8Array) {
   const prefix = `${STASH}${owner}:`, extra: MindMapDoc[] = [];
   for (const name of names()) {
     if (!name.startsWith(prefix)) continue;
-    const target = name.slice(prefix.length), value = open(target, localStorage.getItem(name)!);
+    const target = name.slice(prefix.length), value = reopen(target, localStorage.getItem(name)!);
     if (value === null) continue;
     if (target === WORKSPACE && memory.has(WORKSPACE)) {
       try {
@@ -87,6 +89,13 @@ export const store = {
     if (!guarded(name)) { localStorage.setItem(name, value); return; }
     memory.set(name, value);
     localStorage.setItem(name, key ? seal(name, value) : value);
+  },
+  /** Выход из аккаунта: оставшиеся карты откладываем до следующего входа, чтобы гость их не видел. */
+  park(profileId: string) {
+    const value = memory.get(WORKSPACE);
+    if (value === undefined) return;
+    localStorage.setItem(`${STASH}${profileId}:${WORKSPACE}`, key ? seal(WORKSPACE, value) : value);
+    memory.delete(WORKSPACE); localStorage.removeItem(WORKSPACE);
   },
   removeItem(name: string) { memory.delete(name); localStorage.removeItem(name); },
 };

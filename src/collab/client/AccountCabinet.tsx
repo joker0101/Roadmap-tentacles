@@ -7,16 +7,17 @@ import { EncryptionTab } from './EncryptionTab';
 import { afterLogin, forgetKeysOnDevice, linkWord, loadKeys, openTicketText, wrapForNewPassword, wrapWithWord } from './keyring';
 import { ApproveDevice } from './ApproveDevice';
 import { clearSyncedMaps } from './account-sync';
-import { AlertTriangle, Check, Copy, Crown, Database, History, ImagePlus, LifeBuoy, LoaderCircle, Lock, LogOut, Mail, Monitor, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, Trash2, User, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Crown, Database, History, ImagePlus, LifeBuoy, LoaderCircle, Lock, LogOut, Mail, Monitor, Network, PencilLine, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, Trash2, User, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { AVATAR_LIBRARY, AVATAR_MASCOTS, MAIL_STATUS_LABEL, MAIL_TYPE_LABEL, type AccountInfo, type MailLogEntry, type MailStatus, type SupportTicket } from '../protocol';
+import { AVATAR_LIBRARY, AVATAR_MASCOTS, MAIL_STATUS_LABEL, MAIL_TYPE_LABEL, type AccountInfo, type Directory, type ProjectSummary, type MailLogEntry, type MailStatus, type SupportTicket } from '../protocol';
 import { api, copyText, RequestFailure, sendJson } from './api';
 import { AuthPanel } from './AuthPanel';
-import { confirmAction } from './Confirm';
+import { askRename, confirmAction } from './Confirm';
+import { mapBadge } from '../map-status';
 import { Avatar } from './Avatar';
 import { requestEmailConfirmation } from './EmailConfirmationHost';
 
-type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption';
+type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption' | 'maps';
 interface Device { id: string; name: string; createdAt: string; lastSeenAt: string; current: boolean }
 const when = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 const ACCENT = '#818cf8';
@@ -81,6 +82,7 @@ export function AccountCabinet() {
 
   const tabs: { id: Tab; title: string; icon: ReactNode }[] = [
     { id: 'profile', title: 'Профиль', icon: <User size={14} /> },
+    { id: 'maps', title: 'Мои карты', icon: <Network size={14} /> },
     { id: 'security', title: 'Вход и пароль', icon: <ShieldCheck size={14} /> },
     { id: 'encryption', title: 'Шифрование', icon: <Lock size={14} /> },
     { id: 'devices', title: 'Устройства', icon: <Smartphone size={14} /> },
@@ -129,6 +131,7 @@ export function AccountCabinet() {
             {tab === 'profile' && <ProfileTab account={account} run={run} changed={changed} />}
             {tab === 'security' && <SecurityTab account={account} run={run} changed={changed} />}
             {tab === 'encryption' && <EncryptionTab account={account} />}
+            {tab === 'maps' && <MapsTab />}
             {tab === 'devices' && <DevicesTab run={run} />}
             {tab === 'mail' && <MailTab account={account} run={run} />}
             {tab === 'support' && <SupportTab account={account} run={run} />}
@@ -404,9 +407,27 @@ function DevicesTab({ run }: { run: Run }) {
         </div>)}
       </div>
     </div>
-    <button type="button" className={`${secondary} w-full text-rose-300`} onClick={() => { void (async () => { if (!(await confirmAction({ text: 'Выйти из аккаунта на этом устройстве? Ключи и копии карт с сервера будут убраны из браузера, карты без серверной копии останутся.', confirmText: 'Выйти' }))) return; await run(async () => { await clearSyncedMaps(); await api('auth/logout', { method: 'POST' }); await forgetKeysOnDevice(); window.location.reload(); }); })(); }}>
+    <button type="button" className={`${secondary} w-full text-rose-300`} onClick={() => { void (async () => { if (!(await confirmAction({ text: 'Выйти из аккаунта на этом устройстве? Ключи и копии карт с сервера будут убраны из браузера. Карты, которые не успели сохраниться на сервере, появятся снова после входа в этот аккаунт.', confirmText: 'Выйти' }))) return; await run(async () => { await new Promise<void>((done) => { window.dispatchEvent(new CustomEvent('tentacles:sync-now', { detail: { done } })); setTimeout(done, 15_000); }); await clearSyncedMaps(); await api('auth/logout', { method: 'POST' }); await forgetKeysOnDevice(); try { sessionStorage.removeItem('tentacles_editor_session'); } catch { /* недоступно */ } window.location.reload(); }); })(); }}>
       <LogOut size={14} />Выйти на этом устройстве
     </button>
+  </div>;
+}
+
+function MapsTab() {
+  const [maps, setMaps] = useState<ProjectSummary[] | null>(null);
+  useEffect(() => {
+    const load = () => { void api<Directory>('directory').then((d) => setMaps(d.projects), () => {}); };
+    load();
+    window.addEventListener('tentacles:maps-changed', load);
+    return () => window.removeEventListener('tentacles:maps-changed', load);
+  }, []);
+  return <div className="space-y-2" data-testid="cabinet-maps">
+    <p className="text-[12px] text-slate-400">Название карты и её центр меняются вместе, на всех устройствах.</p>
+    {maps?.map((m) => <div key={m.id} className="flex items-center gap-2 rounded-xl border border-white/8 px-3 py-2 text-[12.5px]">
+      <span className="min-w-0 flex-1 truncate font-semibold">{m.title}</span><span className="text-[10px] font-bold text-indigo-300">{mapBadge(m)}</span>
+      {m.role !== 'viewer' && <button type="button" aria-label={`Переименовать карту ${m.title}`} title="Переименовать" className="rounded-lg p-1.5 text-indigo-300 hover:bg-white/10" onClick={() => { void askRename(m.id, m.title); }}><PencilLine size={14} /></button>}
+    </div>)}
+    {maps && !maps.length && <p className="text-[12.5px] text-slate-400">Карт пока нет.</p>}
   </div>;
 }
 

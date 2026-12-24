@@ -8,7 +8,7 @@ import { serveFile } from './files';
 import type { Profile, Role } from '../protocol';
 import { ApiError, token } from './http';
 import { lockProject, ownerQuota } from './projects';
-import { publish } from './realtime';
+import { publish, publishUsers } from './realtime';
 
 /* ---------- Publishing: a read-only snapshot reachable by a secret link ---------- */
 
@@ -107,6 +107,8 @@ export async function restoreProject(projectId: string, actor: Profile) {
     if (!project.deletedAt) throw new ApiError(409, 'Карта уже не в корзине.');
     await tx.update(projects).set({ deletedAt: null }).where(eq(projects.id, projectId));
   });
+  const people = await db.select({ id: members.profileId }).from(members).where(eq(members.projectId, projectId));
+  await publishUsers(people.map((m) => m.id), { kind: 'map_created', projectId });
   return { ok: true };
 }
 

@@ -2,7 +2,7 @@ import type { MindMapDoc, MindWorkspace } from '@/legacy/types/mindmap';
 import { isSealed, openDoc, openString, sealChange, sealDoc, titleContext } from '../crypto/envelope';
 import { newId, type Delta, type Project } from '../protocol';
 import { externalizeNode, hasAttachments, toDataUrl, withoutAttachments } from './files';
-import { addMapKey, keysForMap, knownKeys, loadKeys, newMapKey, refreshGrants, wrapForMe } from './keyring';
+import { addMapKey, keysForMap, knownKeys, loadKeys, newMapKey, refreshGrants, wrapNewMap } from './keyring';
 import { rawApi, RequestFailure, sendJson } from './raw-api';
 import { exportMapMarkdown, exportMapPng, exportMapSvg } from '@/legacy/utils/mindStorage';
 
@@ -79,8 +79,8 @@ export async function api<T>(path: string, init?: RequestInit, retried = false):
 
 /** Создаёт приватную зашифрованную копию карты на сервере. Вложения отправляются следом, отдельными файлами. */
 export async function createServerMap(doc: MindMapDoc): Promise<Project> {
-  const key = await newMapKey(), mine = await wrapForMe(key);
-  const [made] = (await rawApi<{ projects: Project[] }>('import', sendJson('POST', { maps: [sealDoc(withoutAttachments(doc), key)], grants: { [doc.id]: mine.wrapped } }))).projects;
+  const key = await newMapKey(), wrapped = await wrapNewMap(key);
+  const [made] = (await rawApi<{ projects: Project[] }>('import', sendJson('POST', { maps: [sealDoc(withoutAttachments(doc), key)], grants: { [doc.id]: wrapped } }))).projects;
   versionOf.set(doc.id, 1);
   await addMapKey(doc.id, 1, key);
   let project = await openProject(made as unknown as Obj) as unknown as Project;

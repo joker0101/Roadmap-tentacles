@@ -24,8 +24,8 @@ export function NoticeHost() {
     setMounted(true);
     const go = () => { if (!document.hidden) void load().catch(() => {}); };
     go(); const timer = setInterval(go, 10_000);
-    window.addEventListener('tentacles:auth-changed', go); document.addEventListener('visibilitychange', go);
-    return () => { clearInterval(timer); window.removeEventListener('tentacles:auth-changed', go); document.removeEventListener('visibilitychange', go); };
+    window.addEventListener('tentacles:auth-changed', go); window.addEventListener('tentacles:account-event', go); document.addEventListener('visibilitychange', go);
+    return () => { clearInterval(timer); window.removeEventListener('tentacles:auth-changed', go); window.removeEventListener('tentacles:account-event', go); document.removeEventListener('visibilitychange', go); };
   }, [load]);
   const read = async (n: AppNotice) => { setList((l) => l.filter((x) => x.id !== n.id)); await api(`account/notices/${n.id}`, { method: 'POST' }); };
   if (!mounted) return null;
@@ -39,6 +39,7 @@ export function NoticeHost() {
     <div className="flex flex-wrap gap-2">
       {n.kind.startsWith('approve') && n.refId && <button type="button" className={primary} onClick={() => { setApprove(n.refId); void run(() => read(n)); }}>Проверить запрос</button>}
       {n.kind === 'desk' && n.refId && <button type="button" className={primary} disabled={busy} onClick={() => { void run(async () => { await api(`keys/cancel/${n.refId}`, { method: 'POST' }); await read(n); }); }}>Отменить восстановление</button>}
+      {n.kind === 'desk-new' && <button type="button" className={primary} onClick={() => { window.dispatchEvent(new CustomEvent('tentacles:open-account', { detail: { tab: 'encryption' } })); void run(() => read(n)); }}>Открыть запрос</button>}
       {mine && <><button type="button" className={secondary} disabled={busy} onClick={() => { void run(() => read(n)); }}>Это я</button>
         <button type="button" className={secondary} disabled={busy} onClick={() => { void (async () => {
           if (!(await confirmAction({ title: 'Это не вы?', text: 'Все остальные устройства выйдут из аккаунта. Затем сразу задайте новый пароль.', confirmText: 'Отключить остальные', danger: true }))) return;

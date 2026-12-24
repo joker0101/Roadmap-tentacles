@@ -4,6 +4,7 @@ import { diffDocuments, equal } from '@/collab/merge';
 import type { MindMapDoc, MindWorkspace } from '@/legacy/types/mindmap';
 import type { Directory, Project } from '../protocol';
 import { newId } from '../protocol';
+import { renameMap } from '../rename';
 import { planUnion, type SyncResult } from '../sync-merge';
 import { api, createServerMap, RequestFailure, sendJson } from './api';
 import { store } from './store';
@@ -51,12 +52,14 @@ export function unmarkDeleted(id: string) {
 /** Выход из аккаунта: убираем с устройства копии, которые есть на сервере. Остальные карты остаются. */
 export async function clearSyncedMaps() {
   const ws = readJson<MindWorkspace | null>('tentacles_workspace_v1', null);
-  const directory = await api<Directory>('directory').catch(() => null);
-  if (!ws?.maps || !directory?.profile) return;
+  const directory = await api<Directory>('directory');
+  if (!ws?.maps || !directory.profile) return;
   const online = new Set(directory.projects.map((p) => p.id));
   const maps = ws.maps.filter((m) => !online.has(m.id) || hasUnsentEdits(m));
   for (const id of online) if (!maps.some((m) => m.id === id)) store.removeItem(`tentacles-shared-base:${id}`);
   writeJson('tentacles_workspace_v1', { ...ws, maps, activeMapId: maps[0]?.id ?? '' });
+  // Что не успело уйти на сервер, видно только после входа в этот же аккаунт.
+  if (maps.length) store.park(directory.profile.id); else store.removeItem('tentacles_workspace_v1');
   for (const name of ['tentacles_directory_cache_v1', 'tentacles_active_project', 'tentacles_local_backup']) store.removeItem(name);
 }
 
@@ -112,7 +115,7 @@ export async function syncAccountMaps(current: MindWorkspace, activeProjectId: s
           if (!(e instanceof RequestFailure) || e.status === 0 || e.status >= 500 || e.status === 423) continue;
           if (e.status === 409) {
             // Одно и то же поле изменили в двух местах. Свою версию не выбрасываем: она остаётся отдельной картой.
-            outcome.put.push({ baseline: null, doc: { ...local, id: newId(), title: `${local.title} (копия с этого устройства)`.slice(0, 120) } });
+            outcome.put.push({ baseline: null, doc: renameMap({ ...local, id: newId() }, `${local.title.slice(0, 92)} (копия с этого устройства)`) });
           }
         }
       }
@@ -124,9 +127,7 @@ export async function syncAccountMaps(current: MindWorkspace, activeProjectId: s
   const upload = force ? [...plan.upload, ...plan.orphan] : plan.upload;
   if (upload.length) {
     await loadKeys().catch(() => {});
-    if (keyStatus() !== 'unlocked') {
-      outcome.blocked = 'Карты пока только на этом устройстве. Включите шифрование в кабинете, чтобы они сохранились на сервере.';
-    } else for (const id of upload) {
+    for (const id of upload) {
       const local = current.maps.find((m) => m.id === id)!;
       const known = plan.orphan.includes(id);
       let doc = UUID.test(id) && !known ? local : { ...local, id: newId() };

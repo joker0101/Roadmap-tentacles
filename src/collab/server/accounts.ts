@@ -9,7 +9,7 @@ import { AVATAR_LIBRARY, AVATAR_MASCOTS, type AccountInfo, type Profile, type Su
 import { ApiError, checkSetup, createDevice, deviceLabel, hash, identity, publicProfile, token } from './http';
 import { acceptInvite, previewInvite } from './projects';
 import { enqueueMail, smtpConfigured } from './mail-queue';
-import { renderMail, emailConfirmMail, inviteMail, mailConnectedMail, recoveryCodeMail, securityAlertMail, testMail } from './mail-templates';
+import { esc, renderMail, emailConfirmMail, inviteMail, mailConnectedMail, recoveryCodeMail, securityAlertMail, testMail } from './mail-templates';
 import { publicUrl } from './system';
 import type { Wrap } from './keys';
 import { isSealed } from '../crypto/envelope';
@@ -268,7 +268,7 @@ export async function resetPassword(req: Request, profileId: string, newPassword
   const [row] = await db.select().from(profiles).where(eq(profiles.id, profileId));
   await db.delete(resetCodes).where(eq(resetCodes.profileId, profileId));
   await logSecurity({ type: 'recover_ok', profileId, login: row.login, ...requestMeta(req), detail: 'вход после смены пароля' });
-  await notifyNewDevice(row, req, 'Выполнено восстановление пароля', true);
+  await tellPasswordChanged(row, req);
   const made = await createDevice(profileId, req, deviceName);
   return { actor: publicProfile(row), credential: made.credential };
 }
@@ -372,7 +372,25 @@ export async function setCredentials(id: string, body: { login: string; password
   return accountInfo(updated);
 }
 
-export async function changePassword(id: string, currentDeviceId: string, body: { current?: string; next: string; wrap?: Wrap }) {
+/** Пароль изменён любым способом: письмо и уведомление на всех устройствах. */
+async function tellPasswordChanged(row: ProfileRow, req: Request) {
+  try {
+    const from = origin(req);
+    await addNotice(row.id, 'password', 'Пароль изменён', `${from.when}. Устройство: ${from.device}, регион: ${from.region}. Если это не вы — запросите сброс пароля.`);
+    const address = decryptEmail(row.emailEnc);
+    if (!address || !row.emailVerified) return;
+    const url = await notMeUrl(row.id);
+    const mail = await renderMail({
+      subject: 'ТЕНТАКЛИ: пароль изменён', heading: 'Пароль изменён',
+      body: `<p style="margin:0 0 10px;">Пароль аккаунта <b>${esc(row.login ?? row.name)}</b> изменён.</p><p style="margin:0 0 4px;font-size:13.5px;">Время: ${esc(from.when)}</p><p style="margin:0;font-size:13.5px;">Устройство: ${esc(from.device)}, регион: ${esc(from.region)}</p>`,
+      ctaLabel: url ? 'Это не я, сбросить пароль' : undefined, ctaUrl: url,
+      note: 'Если это вы — ничего делать не нужно. Если не вы — запросите сброс пароля.',
+    });
+    await enqueueMail('securityAlert', address, mail.subject, mail.html, mail.text, { profileId: row.id });
+  } catch (error) { console.error('Password notice failed:', error); }
+}
+
+export async function changePassword(req: Request, id: string, currentDeviceId: string, body: { current?: string; next: string; wrap?: Wrap }) {
   const row = await loadRow(id);
   // Активная сессия сама подтверждает личность: прежний пароль проверяем, только если его ввели.
   if (body.current !== undefined) await requirePassword(row, body.current);
@@ -383,12 +401,7 @@ export async function changePassword(id: string, currentDeviceId: string, body: 
   // Other devices must sign in again with the new password.
   await db.delete(devices).where(and(eq(devices.profileId, id), ne(devices.id, currentDeviceId)));
   await logSecurity({ type: 'sessions_revoked', profileId: id, detail: 'другие устройства отключены' });
-  if (body.current === undefined) await addNotice(id, 'password', 'Пароль сменён', 'Пароль сменили из активной сессии, без ввода прежнего.');
-  const address = decryptEmail(row.emailEnc);
-  if (body.current === undefined && address && row.emailVerified) {
-    const mail = await renderMail({ subject: 'ТЕНТАКЛИ: пароль сменён', heading: 'Пароль сменён', body: '<p style="margin:0;">Пароль вашего аккаунта сменили с устройства, где уже был выполнен вход. Другие устройства отключены.</p>', ctaLabel: 'Это не я', ctaUrl: await notMeUrl(id), note: 'Если это вы — ничего делать не нужно. Если не вы — запросите сброс пароля и смените пароль.' });
-    await enqueueMail('securityAlert', address, mail.subject, mail.html, mail.text, { profileId: id });
-  }
+  await tellPasswordChanged(row, req);
   return accountInfo(await loadRow(id));
 }
 
