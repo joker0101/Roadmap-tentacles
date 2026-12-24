@@ -5,6 +5,7 @@ import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag, findMagnetTarget, previewDragLayout } from '../utils/dragLayout';
 import { MapArtwork } from './MapArtwork';
+import { MapBackdrop } from './MapBackgrounds';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
 import { resolveCollisions } from '../utils/collisionLayout';
 import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
@@ -409,16 +410,7 @@ export function MindCanvas(props: MindCanvasProps) {
   return <div ref={containerRef} data-testid="mind-canvas" className="mind-canvas relative h-full w-full touch-none overflow-hidden select-none" style={{ backgroundColor: gradientCss ? appearance.gradient!.from : theme.canvasBg, backgroundImage: gradientCss ?? theme.canvasGlow, cursor: drag ? 'grabbing' : linkFromId ? 'crosshair' : panning ? 'grabbing' : 'grab' }} onPointerDown={startPan} onDoubleClick={(e) => { if (!(e.target as Element).closest('[data-node-id]')) zoomAtPoint(e.clientX, e.clientY, 1.5); }} onPointerMove={(e) => { const w = world(e.clientX, e.clientY); propsRef.current.onPointerWorld?.(w); if (linkFromId) setLinkCursor(w); }} onContextMenu={(e) => { e.preventDefault(); if ((e.target as Element).closest('[data-node-id]')) return; propsRef.current.onCanvasContextMenu(e.clientX, e.clientY, world(e.clientX, e.clientY)); }}>
     {/* viewBox performs native vector zoom. No transformed bitmap/compositor layer. */}
     <svg data-testid="map-svg" data-renderer="svg-viewbox" data-folding={foldAnimation ? 'true' : 'false'} width="100%" height="100%" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMinYMin meet" shapeRendering="geometricPrecision" textRendering="geometricPrecision" className="absolute inset-0" role="tree" aria-label={map.title}>
-      <defs>
-        <pattern id="map-background" width="28" height="28" patternUnits="userSpaceOnUse">
-          {appearance.background === 'grid' ? <path d="M 28 0 H 0 V 28" fill="none" stroke={canvasTheme.dotColor} strokeWidth="1" /> : <circle cx="1.2" cy="1.2" r="1.15" fill={canvasTheme.dotColor} />}
-        </pattern>
-        <pattern id="blueprint-background" width="100" height="100" patternUnits="userSpaceOnUse">
-          <path d="M20 0V100 M40 0V100 M60 0V100 M80 0V100 M0 20H100 M0 40H100 M0 60H100 M0 80H100" fill="none" stroke={canvasTheme.dotColor} strokeWidth=".5" strokeOpacity=".65" />
-          <path d="M100 0H0V100" fill="none" stroke={canvasTheme.accent} strokeWidth="1" strokeOpacity=".27" />
-        </pattern>
-      </defs>
-      {appearance.background !== 'plain' && <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill={appearance.style === 'blueprint' && appearance.background === 'grid' ? 'url(#blueprint-background)' : 'url(#map-background)'} pointerEvents="none" />}
+      <MapBackdrop background={appearance.background} theme={canvasTheme} id="map-background" x={vb.x} y={vb.y} w={vb.w} h={vb.h} />
       <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1 }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,

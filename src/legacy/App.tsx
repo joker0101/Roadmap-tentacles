@@ -71,6 +71,7 @@ import {
 import {
   computeWorkspaceLayout,
   computeWorkspaceStats,
+  percentOf,
   readiness,
   getResolvedColor,
 } from './utils/mindLayout';
@@ -126,6 +127,8 @@ import { applySync } from '@/collab/sync-merge';
 import { renameMap, repairTitle, tieTitle } from '@/collab/rename';
 import { useAccountEvents } from '@/collab/client/account-events';
 import { askRename } from '@/collab/client/Confirm';
+import { Confetti } from './components/Confetti';
+import { useProjectParty } from './utils/useProjectParty';
 import { ProjectSummary } from './components/ProjectSummary';
 import { resolveCollisions } from './utils/collisionLayout';
 
@@ -346,7 +349,7 @@ export function App() {
       return next;
     });
   }, [activeMap.id]);
-  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle }) as MapAppearance, [activeMap, localStyle]);
+  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle]);
   const layoutMode = getLayoutMode(activeMap);
   const previousMode = useRef(layoutMode);
   // Restrict low-power mode to touch/mobile devices so 4-core desktops keep live tentacles & animated center octopus.
@@ -1851,6 +1854,7 @@ export function App() {
   const ctxNode = contextMenu ? activeMap.nodes[contextMenu.id] : null;
   const centers = [activeMap.rootId, ...(activeMap.centers ?? [])];
   const projectStats = readiness(centers.map((id) => stats[id]).filter(Boolean));
+  const percent = percentOf(projectStats), party = useProjectParty(activeMap.id, percent, !startScreenOpen);
 
   const pillStyle: React.CSSProperties = {
     backgroundColor: theme.surface,
@@ -2533,7 +2537,9 @@ export function App() {
           onChange={(patch) => {
             if (patch.fontScale !== undefined) pinNode(activeMap.rootId);
             playSound('toggle');
-            setStyle({ ...(patch.style === 'blueprint' ? { background: 'grid' as const } : {}), ...patch });
+            const { background, ...own } = patch;
+            if (background) updateActiveMap((m) => (getAppearance(m).background === background ? m : { ...m, appearance: { ...getAppearance(m), background }, updatedAt: new Date().toISOString() }), true);
+            if (Object.keys(own).length) setStyle(own);
           }}
           onResetPositions={() => {
             pendingFitRef.current = true;
@@ -2652,6 +2658,7 @@ export function App() {
         onClose={() => { setDeadlinesOpen(false); if (quickFilter === 'overdue' || quickFilter === 'soon') setQuickFilter('all'); }} />}
 
       {calendarOpen && <CalendarView maps={[activeMap]} onClose={() => setCalendarOpen(false)} onOpen={(mapId, nodeId) => { setCalendarOpen(false); setGoTo({ mapId, nodeId }); }} />}
+      {party.on && (() => { const c = layout.nodes[activeMap.rootId]; return <Confetti key={party.on} x={c ? (c.x + c.width / 2) * camera.zoom + camera.x : window.innerWidth / 2} y={c ? (c.y + c.height / 2) * camera.zoom + camera.y : window.innerHeight / 2} onDone={party.end} />; })()}
       {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}

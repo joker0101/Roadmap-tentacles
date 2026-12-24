@@ -10,9 +10,9 @@ export const MAX_SEALED_BYTES = MAX_MODEL_BYTES + 64;
 export const MAX_IMPORT_BYTES = 24 * 1024 * 1024;
 export const PROJECT_COLORS = ['#a78bfa', '#54c6dd', '#f091b3', '#55d6ad', '#f1b970', '#8a99fb'];
 
-// Appearance (style, palette, background, thickness…) is a personal per-user
-// preference and is deliberately NOT synchronised. Only structure and the
-// shared spatial layout travel between collaborators.
+// Appearance (style, palette, thickness…) is a personal per-user preference and is
+// deliberately NOT synchronised. The only shared field is appearance.background,
+// see diffDocuments/applyChanges in merge.ts.
 export const MAP_KEYS = ['title', 'centers', 'layout', 'links'] as const;
 export type Delta = { scope: 'map' | 'node'; key: string; before: unknown; after: unknown };
 export interface Mutation { operationId: string; label: string; changes: Delta[] }

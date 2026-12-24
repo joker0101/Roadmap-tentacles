@@ -1,7 +1,8 @@
-import { Check, Grid2X2, LayoutTemplate, Minus, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Check, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
 import { LayoutMode, MapAppearance, ThemeDef, ThemeId, THEMES, THEME_ORDER } from '../types/mindmap';
 import { DEFAULT_APPEARANCE, MAP_LAYOUTS, MAP_PALETTES, MAP_STYLES } from '../utils/mapAppearance';
 import { BackgroundPicker } from './BackgroundPicker';
+import { BackgroundGallery } from './MapBackgrounds';
 import { StylePreview } from './StylePreview';
 
 interface Props {
@@ -19,7 +20,7 @@ export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, o
   return (
     <aside data-testid="style-panel" className="animate-pop-in thin-scroll fixed bottom-16 right-4 top-[104px] z-40 w-[292px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border p-4 shadow-2xl" style={{ background: theme.isDark ? theme.canvasBg : '#ffffff', borderColor: theme.borderStrong, color: theme.text }} onPointerDown={(e) => e.stopPropagation()}>
       <header className="mb-5 flex items-start justify-between">
-        <div><h2 className="text-sm font-semibold">Оформление</h2><p className="mt-1 text-[11px]" style={{ color: theme.textMuted }}>Стиль — только у вас. Расположение — общее.</p></div>
+        <div><h2 className="text-sm font-semibold">Оформление</h2><p className="mt-1 text-[11px]" style={{ color: theme.textMuted }}>Стиль — только у вас. Расположение и фон — общие.</p></div>
         <button title="Закрыть оформление" onClick={onClose} className="rounded-lg p-1 hover:bg-sky-500/15"><X size={15} /></button>
       </header>
 
@@ -34,6 +35,9 @@ export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, o
         })}
       </div>
       <p className="mb-5 text-[10px] leading-snug" style={{ color: theme.textMuted }}>Меняется у всех участников сразу.</p>
+
+      <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[.14em]" style={{ color: theme.textMuted }}>Фон карты · общий</h3>
+      <div className="mb-5"><BackgroundGallery value={appearance.background} theme={theme} onPick={(background) => onChange({ background })} /></div>
 
       <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[.14em]" style={{ color: theme.textMuted }}>Цвет пространства · лично</h3>
       <div className="mb-5 flex justify-between gap-1">
@@ -63,7 +67,6 @@ export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, o
         <label className="block text-[11px]"><span className="flex justify-between"><span>Толщина ветвей</span><span className="font-mono" style={{ color: theme.textMuted }}>{Math.round(appearance.branchWidth * 100)}%</span></span><input aria-label="Толщина ветвей" type="range" min=".5" max="2" step=".05" value={appearance.branchWidth} onChange={(e) => onChange({ branchWidth: +e.target.value })} className="mt-2 h-1 w-full accent-sky-400" /></label>
         <label className="block text-[11px]"><span className="flex justify-between"><span>Размер текста</span><span className="font-mono" style={{ color: theme.textMuted }}>{Math.round(appearance.fontScale * 100)}%</span></span><input aria-label="Размер текста" type="range" min=".85" max="1.4" step=".05" value={appearance.fontScale} onChange={(e) => onChange({ fontScale: +e.target.value })} className="mt-2 h-1 w-full accent-sky-400" /></label>
       </div>
-      <div className="mb-4 flex items-center justify-between text-[11px]"><span>Разметка фона</span><div className="flex gap-1">{(['dots', 'grid', 'plain'] as const).map((bg) => <button key={bg} title={{ dots: 'Точки', grid: 'Сетка', plain: 'Без сетки' }[bg]} aria-label={{ dots: 'Точки', grid: 'Сетка', plain: 'Без сетки' }[bg]} onClick={() => onChange({ background: bg })} className="flex h-7 w-8 items-center justify-center rounded-lg border" style={{ borderColor: appearance.background === bg ? theme.accent : theme.border, color: appearance.background === bg ? theme.accent : theme.textMuted }}>{bg === 'grid' ? <Grid2X2 size={13} /> : bg === 'dots' ? <span className="text-base leading-none tracking-widest">··</span> : <Minus size={13} />}</button>)}</div></div>
       <div className="space-y-3 border-t pt-3" style={{ borderColor: theme.border }}>
         <label className="flex items-center justify-between text-[11px]"><span className="flex items-center gap-1.5"><Sparkles size={12} />Живое выбранное щупальце</span><input type="checkbox" checked={appearance.animate} onChange={(e) => onChange({ animate: e.target.checked })} className="accent-sky-400" /></label>
         <label className="flex items-center justify-between text-[11px]"><span>Магнитное присоединение</span><input type="checkbox" checked={appearance.magnetic} onChange={(e) => onChange({ magnetic: e.target.checked })} className="accent-sky-400" /></label>

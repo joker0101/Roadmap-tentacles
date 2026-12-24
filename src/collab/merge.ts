@@ -14,9 +14,12 @@ export function equal(a: unknown, b: unknown): boolean {
 }
 
 const json = (value: unknown): unknown => value === undefined ? null : JSON.parse(JSON.stringify(value));
+const backgroundOf = (doc: MindMapDoc) => doc.appearance?.background ?? 'dots';
 export function diffDocuments(before: MindMapDoc, after: MindMapDoc): Delta[] {
   const diff: Delta[] = [];
   for (const key of MAP_KEYS) if (!equal(before[key], after[key])) diff.push({ scope: 'map', key, before: json(before[key]), after: json(after[key]) });
+  // Из оформления общий только фон: стиль и палитра у каждого свои.
+  if (backgroundOf(before) !== backgroundOf(after)) diff.push({ scope: 'map', key: 'appearance', before: { background: backgroundOf(before) }, after: { background: backgroundOf(after) } });
   for (const key of new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])) {
     if (!equal(before.nodes[key], after.nodes[key])) diff.push({ scope: 'node', key, before: json(before.nodes[key]), after: json(after.nodes[key]) });
   }
@@ -78,6 +81,11 @@ function mergeValue(base: unknown, mine: unknown, server: unknown, field: string
 export function applyChanges(doc: MindMapDoc, changes: Delta[]): MindMapDoc {
   const next = { ...doc, nodes: { ...doc.nodes } };
   for (const { scope, key, before, after } of changes) {
+    // Фон выбирают из списка: побеждает последний выбор, конфликта быть не может.
+    if (scope === 'map' && key === 'appearance') {
+      if (object(after) && typeof after.background === 'string') next.appearance = { ...next.appearance, background: after.background } as MindMapDoc['appearance'];
+      continue;
+    }
     const target = (scope === 'node' ? next.nodes : next) as Obj;
     const value = mergeValue(before ?? undefined, after ?? undefined, valueAt(target, key), key);
     if (value === undefined) delete target[key]; else target[key] = value;

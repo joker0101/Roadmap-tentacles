@@ -60,7 +60,7 @@ export function getAppearance(map: Pick<MindMapDoc, 'appearance'>): MapAppearanc
     palette: MAP_PALETTES.some((p) => p.id === a.palette) ? a.palette : 'color',
     branchWidth: Math.min(2, Math.max(.5, Number(a.branchWidth) || 1)),
     fontScale: Math.min(1.4, Math.max(.85, Number(a.fontScale) || 1)),
-    background: ['dots', 'grid', 'plain'].includes(a.background) ? a.background : 'dots',
+    background: ['dots', 'grid', 'plain', 'blueprint', 'space', 'organic', 'circuit', 'paper', 'dark-plain'].includes(a.background) ? a.background : 'dots',
     gradient:
       a.gradient && typeof a.gradient === 'object' && /^#[0-9a-f]{6}$/i.test(a.gradient.from) && /^#[0-9a-f]{6}$/i.test(a.gradient.to)
         ? { from: a.gradient.from, to: a.gradient.to, angle: Math.min(360, Math.max(0, Number(a.gradient.angle) || 0)) }

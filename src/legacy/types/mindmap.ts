@@ -59,10 +59,13 @@ export interface NodeAttachment {
 /** Пункт чек-листа узла. Текст на сервере зашифрован, done открыт. */
 export interface NodeTask { id: string; text: string; done: boolean; dueAt?: string }
 
+export type MapBackground = 'dots' | 'grid' | 'plain' | 'blueprint' | 'space' | 'organic' | 'circuit' | 'paper' | 'dark-plain';
+
 export interface MapAppearance {
   style: MapStyleId;
   palette: 'color' | 'white' | 'silver' | 'graphite' | 'black';
-  background: 'dots' | 'grid' | 'plain';
+  /** Общий для всех участников: хранится в карте открыто. Остальное оформление личное. */
+  background: MapBackground;
   /** Optional custom two-colour gradient behind the whole map. */
   gradient?: { from: string; to: string; angle: number } | null;
   branchWidth: number;
