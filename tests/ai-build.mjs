@@ -19,8 +19,20 @@ await d.tid('ai-build-list');
 await d.page.$$eval('[data-testid="ai-build-idea"]', (a) => { a[0].click(); a[3].click(); });
 await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-apply"]').click());
 await d.wait(() => !document.querySelector('[data-testid="ai-build-dialog"]'));
-await d.has('Приз за первый отзыв'); await d.has('Видео-обзор за минуту');
-assert.equal((await nodes(d)).includes('Скидка для друзей'), false, 'неотмеченная идея не добавлена');
+// 2.3.3: по умолчанию идеи становятся задачами узла, неотмеченные не добавляются.
+await d.openNode('Этап 1');
+const taskTexts = () => d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
+const got = await taskTexts();
+assert.ok(got.includes('Приз за первый отзыв') && got.includes('Видео-обзор за минуту'), 'отмеченные идеи — задачи узла');
+assert.equal(got.includes('Скидка для друзей'), false, 'неотмеченная идея не добавлена');
+assert.equal((await nodes(d)).includes('Приз за первый отзыв'), false, 'по умолчанию идеи не становятся узлами');
+// Переключатель «Как ветки (узлы)» — те же идеи создают дочерние узлы.
+await menu(d, 'Этап 1', 'Мозговой штурм'); await d.type('[data-testid="ai-build-input"]', 'реклама'); await d.tap('ai-build-run');
+await d.tid('ai-build-list'); await d.tap('ai-build-as-nodes');
+await d.page.$$eval('[data-testid="ai-build-idea"]', (a) => a[1].click());
+await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-apply"]').click());
+await d.wait(() => !document.querySelector('[data-testid="ai-build-dialog"]'));
+assert.ok((await nodes(d)).includes('Письмо с кейсом'), 'ветка создана узлом');
 
 // 3) GDD в новой карте: согласие отдельное для каждой функции.
 await d.page.keyboard.down('Control'); await d.page.keyboard.press('KeyK'); await d.page.keyboard.up('Control');
@@ -32,4 +44,4 @@ await d.tid('ai-build-preview');
 await d.press('Применить', '[data-testid="ai-build-dialog"]');
 await d.wait(() => document.title.startsWith('GDD:'));
 await d.onMap('Механики'); await d.onMap('Монетизация');
-await finish('Функции 2.1 и мозговой штурм: отмена, применение выбранных идей, GDD в новой карте и отдельное согласие', done);
+await finish('Функции 2.1 и 2.3.3: отмена, идеи задачами или ветками, GDD в новой карте и отдельное согласие', done);

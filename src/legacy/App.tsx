@@ -1956,7 +1956,10 @@ export function App() {
 
   const applyBuild = (result: BuildResult) => {
     if (result.kind === 'names') {
-      if (result.picked) { updateActiveMap((m) => renameMap(m, result.picked!)); showToast('Название применено', 'success'); }
+      const id = buildAi?.nodeId;
+      if (result.picked && id) {
+        if (ensureUnlocked(id) && activeMap.nodes[id]) { patchNode(id, { text: result.picked }); showToast('Название узла применено', 'success'); }
+      } else if (result.picked) { updateActiveMap((m) => renameMap(m, result.picked!)); showToast('Название карты применено', 'success'); }
       setBuildAi(null); return;
     }
     const target = buildAi?.nodeId;
@@ -1967,7 +1970,12 @@ export function App() {
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
     if (result.graph) updateActiveMap((m) => attachGraph(m, target, result.graph!));
-    if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
+    if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
+    else if (result.texts) {
+      // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
+      const n = activeMap.nodes[target], list = result.texts.slice(0, Math.max(0, 200 - (n.tasks?.length ?? 0)));
+      patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
+    }
     playSound('add'); pinNode(target); setBuildAi(null);
     showToast('Добавлено из ИИ', 'success');
   };
@@ -1993,7 +2001,8 @@ export function App() {
       command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
       command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
       command('ai-protocol', 'Протокол встречи с ИИ', Brain, () => setBuildAi({ kind: 'protocol' }), undefined, 'встреча решения задачи');
-      command('ai-names', 'Подобрать название с ИИ', Brain, () => setBuildAi({ kind: 'names' }), undefined, 'имя заголовок');
+      command('ai-names', 'Подобрать название карты с ИИ', Brain, () => setBuildAi({ kind: 'names' }), undefined, 'имя заголовок');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-names-node', 'Подобрать название узла с ИИ', Brain, () => setBuildAi({ kind: 'names', nodeId: selectedId }), undefined, 'имя узел текст');
       if (selectedId && activeMap.nodes[selectedId]) {
         command('ai-brainstorm', 'Мозговой штурм с ИИ', Brain, () => setBuildAi({ kind: 'brainstorm', nodeId: selectedId }), undefined, 'идеи');
       }
@@ -2780,7 +2789,7 @@ export function App() {
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
-      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
       {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}

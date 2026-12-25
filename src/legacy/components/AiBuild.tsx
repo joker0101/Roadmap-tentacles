@@ -14,7 +14,7 @@ import { AiState, ConsentSwitch } from './AiParts';
 export type BuildKind = 'develop' | 'project' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
-export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean };
+export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean };
 
 type Parsed = { type: 'graph'; graph: Graph; name?: string } | { type: 'list'; items: string[] };
 
@@ -120,6 +120,8 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [off, setOff] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
+  const [asNodes, setAsNodes] = useState(false);
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -149,7 +151,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
       const links = parsed.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to) && !off.has(`${l.from}>${l.to}`));
       onApply({ kind, graph: { roots, links }, name: parsed.name, center: kind === 'project' });
     } else {
-      onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean) });
+      onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean), asNodes: kind === 'brainstorm' && asNodes });
     }
   };
 
@@ -170,7 +172,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
   const keep = preview ? ids(finalize(preview.graph.roots, removed, edit)) : new Set<string>();
   const shownLinks = preview ? preview.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to)) : [];
   const names = new Map(preview ? flat(preview.graph.roots).map((i) => [i.id, edit[i.id] ?? i.text] as const) : []);
-  const apply2 = kind === 'names' ? 'Выберите название' : kind === 'brainstorm' ? 'Добавить выбранные как подзадачи' : 'Применить';
+  const apply2 = kind === 'names' ? 'Выберите название' : kind === 'brainstorm' ? (asNodes ? 'Добавить выбранные как ветки' : 'Добавить выбранные как задачи') : 'Применить';
 
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]" onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
@@ -215,7 +217,10 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
         </div>}
 
         {parsed?.type === 'list' && <div data-testid="ai-build-list" className="space-y-2 border-t border-white/10 pt-3">
-          {kind === 'names' ? <p className="text-[12px] text-slate-300">Нажмите вариант, чтобы применить его.</p> : <p className="text-[12px] text-slate-300">Отметьте лучшие идеи.</p>}
+          {kind === 'names' ? <p className="text-[12px] text-slate-300">Нажмите вариант, чтобы применить его.</p> : <p className="text-[12px] text-slate-300">Отметьте лучшие идеи. Они станут задачами узла, а если выбрать ниже — ветками.</p>}
+          {kind === 'brainstorm' && <div role="radiogroup" aria-label="Куда добавить идеи" className="flex gap-1 rounded-xl bg-black/25 p-1">
+            {([[false, 'Как задачи узла'], [true, 'Как ветки (узлы)']] as const).map(([v, label]) => <button key={label} type="button" role="radio" aria-checked={asNodes === v} data-testid={`ai-build-as-${v ? 'nodes' : 'tasks'}`} onClick={() => setAsNodes(v)} className={`flex-1 rounded-lg px-2 py-1.5 text-[12px] font-semibold ${asNodes === v ? 'bg-indigo-400/30 text-white' : 'text-slate-400 hover:text-white'}`}>{label}</button>)}
+          </div>}
           <ul className="space-y-1.5">{parsed.items.map((x, i) => <li key={x}>
             {kind === 'names'
               ? <button type="button" data-testid="ai-build-name" onClick={() => onApply({ kind, picked: x })} className="w-full rounded-lg bg-white/[0.05] px-3 py-2 text-left text-[13px] hover:bg-cyan-300/15">{x}</button>
@@ -224,6 +229,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
                 <span>{x}</span>
               </label>}
           </li>)}</ul>
+          {kind === 'names' && <button type="button" data-testid="ai-build-more" disabled={busy} onClick={() => { void run(); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px] hover:bg-white/5 disabled:opacity-40">Ещё варианты</button>}
           {kind !== 'names' && <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={picked.size === 0} onClick={apply}>{apply2} ({picked.size})</button>
             <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px] font-semibold hover:bg-white/5">Отменить</button>
