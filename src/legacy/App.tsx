@@ -800,7 +800,7 @@ export function App() {
   useEffect(() => {
     if (!deadlinesOpen || !phonePortrait()) return;
     setNoteOpenId(null); setTopMenu('none'); setTopCollapsed(true);
-  }, [deadlinesOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [deadlinesOpen]);
   useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
     setEditingId(null);
