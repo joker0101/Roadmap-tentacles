@@ -140,7 +140,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
       data-testid="node-toolbar"
       data-placement={bottom ? 'bottom' : 'top'}
       data-expanded={bottom && expanded ? 'true' : 'false'}
-      className={`animate-pop-in fixed z-30 select-none ${bottom ? 'node-toolbar-bottom' : ''}`}
+      className={`animate-pop-in fixed z-40 select-none ${bottom ? 'node-toolbar-bottom' : ''}`}
       style={bottom
         ? { left, right: 8, bottom: 'calc(12px + env(safe-area-inset-bottom))', top: 'auto', width: barWidth }
         : { left, top }}

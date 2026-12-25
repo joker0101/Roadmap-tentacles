@@ -2,16 +2,22 @@
 import { assert, done, owner, user } from './lib-806.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 const u = await user(await owner(), 'tpolish'), d = await device({ phone: true }); await d.login(u); await d.create('Полировка'); await pause(600);
+const closeNotices = async () => { for (let i = 0; i < 5; i++) { const b = await d.page.$('[data-testid="app-notice"] button[aria-label="Скрыть"]'); if (!b) return; await b.click(); await pause(250); } };
 const H = () => d.page.evaluate(() => window.innerHeight), W = () => d.page.evaluate(() => window.innerWidth);
 const box = (sel) => d.page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }; });
 
 // Стиль-панель на телефоне: нижний лист, не перекрывает верх экрана.
+await closeNotices(); // серверные уведомления аккаунта (вход/устройство) висят до «Скрыть» и перекрывают низ экрана
+await d.page.evaluate(() => document.querySelector('button[aria-label="Стили и оформление карты"]').scrollIntoView({ block: 'center' })); await pause(150);
 await d.page.click('button[aria-label="Стили и оформление карты"]'); await d.tid('style-panel'); await pause(300);
 const sp = await box('[data-testid="style-panel"]'), h = await H(), w = await W();
 assert(sp.bottom <= h - 4, `лист не уходит за низ экрана: ${sp.bottom} ≤ ${h}`);
 assert(sp.top > h * 0.3, `лист снизу, сверху свободно: top ${sp.top} из ${h}`);
 assert(sp.left >= 0 && sp.right <= w, `лист в ширину экрана: ${sp.left}–${sp.right} из ${w}`);
-await d.page.click('button[aria-label="Стили и оформление карты"]'); await pause(200);
+await closeNotices(); // серверные уведомления аккаунта (вход/устройство) висят до «Скрыть» и перекрывают низ экрана
+// 8.08 · п.7: лист стиля перекрывает кнопку в колонке — закрываем клавишей Escape.
+await d.page.keyboard.press('Escape'); await pause(200);
+if (await d.page.$('[data-testid="style-panel"]')) await d.page.click('button[aria-label="Стили и оформление карты"]').catch(() => {}); await pause(200);
 
 // ИИ-чат: высота совпадает с видимой областью; поле ввода внутри неё.
 await d.tap('ai-chat-open'); await d.tid('ai-chat'); await pause(300);

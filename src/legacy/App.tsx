@@ -40,6 +40,7 @@ import {
   Brain,
   Globe,
   Settings2,
+  Grid3x3,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -96,6 +97,7 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { StylePanel } from './components/StylePanel';
 import { getAppearance, getLayoutMode, MAP_LAYOUTS } from './utils/mapAppearance';
 import { placeDraggedNode } from './utils/dragLayout';
+import { useSnapGrid } from './utils/snapGrid';
 import { fileToAttachment, MAX_RAW_FILE, pickFiles } from './utils/attachments';
 import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
@@ -123,6 +125,7 @@ import { StartScreen } from './components/StartScreen';
 import { BoardSyncButton } from '@/collab/client/BoardSyncButton';
 import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
+import { SyncBanner } from '@/collab/client/SyncBanner';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
 import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
@@ -785,6 +788,20 @@ export function App() {
     []
   );
 
+  const [snapOn, setSnapOn] = useSnapGrid();
+  /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
+  const [topCollapsed, setTopCollapsed] = useState(false);
+  // 8.08 · п.8: оверлеи не перекрывают друг друга.
+  // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
+  useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (noteOpenId && topMenu === 'theme') setTopMenu('none'); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Телефон в портрете: сроки (слева, на всю ширину) не вместе с заметкой и стилем; колонка инструментов сворачивается.
+  const phonePortrait = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
+  useEffect(() => {
+    if (!deadlinesOpen || !phonePortrait()) return;
+    setNoteOpenId(null); setTopMenu('none'); setTopCollapsed(true);
+  }, [deadlinesOpen]);
+  useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
     setEditingId(null);
     setStore((s) => {
@@ -1939,9 +1956,11 @@ export function App() {
     });
     return () => setSelectionHandlers(null);
   }, [patchNode, showToast]);
-  const insertAiNode = (answer: string) => {
+  const insertAiNode = (answer: string, placement: 'inside' | 'beside' = 'inside') => {
     const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
-    const res = addChildNode(activeMap, aiTarget, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
+    // 8.08 (п.4): «Рядом с веткой» — узел становится соседом выбранной ветки под её родителем.
+    const parentId = placement === 'beside' && activeMap.nodes[aiTarget]?.parentId ? activeMap.nodes[aiTarget].parentId! : aiTarget;
+    const res = addChildNode(activeMap, parentId, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
     if (res.map === activeMap) return;
     playSound('add'); pinNode(aiTarget);
     updateActiveMap(() => (short ? res.map : { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note: plain } } }), true);
@@ -1969,7 +1988,10 @@ export function App() {
       showToast(`Карта создана: ${created.title}`, 'success'); return;
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
-    if (result.graph) updateActiveMap((m) => attachGraph(m, target, result.graph!));
+    // 8.08 (п.4): «От ветки» — корни графа становятся соседями узла под его родителем; у центра родителя нет — ветви центра.
+    const parentOfTarget = activeMap.nodes[target].parentId;
+    const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;
+    if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
     if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
     else if (result.texts) {
       // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
@@ -2209,6 +2231,20 @@ export function App() {
         />
       )}
 
+      {/* 8.08 · п.7: на портретном телефоне три панели складываются в одну прокручиваемую колонку слева (globals.css).
+          На остальных экранах обёртка display: contents — раскладка прежняя. */}
+      <div className={`top-panel ${topCollapsed ? 'tp-collapsed' : ''}`} data-testid="top-panel">
+        <button
+          type="button"
+          className="tp-toggle"
+          onClick={() => setTopCollapsed((c) => !c)}
+          aria-expanded={!topCollapsed}
+          aria-label={topCollapsed ? 'Развернуть панель инструментов' : 'Свернуть панель инструментов'}
+          title={topCollapsed ? 'Развернуть панель' : 'Свернуть панель'}
+          data-testid="top-panel-toggle"
+        >
+          <ChevronDown className={`h-4 w-4 ${topCollapsed ? '-rotate-90' : 'rotate-180'}`} />
+        </button>
       {/* ===== Top-Left Floating Pill: Map switcher + File + Undo/Redo ===== */}
       <div
         className="fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
@@ -2436,7 +2472,7 @@ export function App() {
         </div>
 
         {/* Undo / Redo */}
-        <div className="hidden items-center sm:flex">
+        <div className="hidden items-center sm:flex tp-show">
           <span className="h-4 w-px mr-0.5" style={{ backgroundColor: theme.border }} />
           <button
             type="button"
@@ -2456,12 +2492,23 @@ export function App() {
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => setSnapOn(!snapOn)}
+            aria-pressed={snapOn}
+            aria-label="Привязка к сетке"
+            title={snapOn ? 'Привязка к сетке: включена' : 'Привязка к сетке: выключена'}
+            data-testid="snap-toggle"
+            className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 ${snapOn ? 'bg-sky-500/25 text-sky-300' : ''}`}
+          >
+            <Grid3x3 className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12"
+        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-show tp-center"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2573,14 +2620,15 @@ export function App() {
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
           title="Поиск на карте (Ctrl+F)"
-          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex tp-show"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
           <Search className="h-3.5 w-3.5" />
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="max-[767px]:hidden"><ServerStatus theme={theme} /></div>
+        <div className="max-[767px]:hidden tp-show"><ServerStatus theme={theme} /></div>
+        <SyncBanner />
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}
@@ -2652,6 +2700,7 @@ export function App() {
           <HelpCircle className="h-3.5 w-3.5" />
         </button>
       </div>
+      </div>{/* /top-panel */}
 
       {topMenu === 'theme' && (
         <StylePanel

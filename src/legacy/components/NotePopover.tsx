@@ -74,7 +74,8 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
   return (
     <>
       <div
-        className="animate-pop-in thin-scroll fixed right-4 top-[104px] z-30 max-h-[calc(100vh-5rem)] w-[min(340px,calc(100vw-32px))] overflow-y-auto rounded-2xl border backdrop-blur-md"
+        data-testid="note-popover"
+        className="animate-pop-in thin-scroll fixed right-4 top-[104px] z-30 max-h-[calc(100dvh-7rem)] w-[min(340px,calc(100vw-32px))] overflow-y-auto rounded-2xl border backdrop-blur-md"
         style={{
           backgroundColor: theme.surface,
           borderColor: theme.borderStrong,

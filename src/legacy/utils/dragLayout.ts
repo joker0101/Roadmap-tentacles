@@ -4,6 +4,9 @@ import { isDescendant, moveNode } from './mindOps';
 import { getLayoutMode } from './mapAppearance';
 import { resolveCollisions } from './collisionLayout';
 
+/** Максимальный сдвиг узла относительно его авто-места после дропа на новую ветку (мировые px). */
+const MAX_DROP_OFFSET = 260;
+
 export interface LiveDrag {
   id: string;
   dx: number;
@@ -119,15 +122,24 @@ export function placeDraggedNode(
   const stats = computeWorkspaceStats(cleared);
   const auto = computeWorkspaceLayout(cleared, stats, undefined, cleared.appearance).nodes[id];
   if (!auto) return map;
-  const offset = isCenter
+  const reparented = next.nodes[id]?.parentId !== map.nodes[id].parentId;
+  let offset = isCenter
     ? { x: position.x + auto.width / 2, y: position.y + auto.height / 2 }
     : { x: position.x - auto.x, y: position.y - auto.y };
+  // 8.08: после смены родителя узел не может «улететь» дальше допустимого сдвига от своей новой ветки.
+  if (!isCenter && reparented) {
+    offset = {
+      x: Math.max(-MAX_DROP_OFFSET, Math.min(MAX_DROP_OFFSET, offset.x)),
+      y: Math.max(-MAX_DROP_OFFSET, Math.min(MAX_DROP_OFFSET, offset.y)),
+    };
+  }
   const placed = {
     ...cleared,
     nodes: { ...cleared.nodes, [id]: withNodeOffset(cleared.nodes[id], mode, offset) },
     updatedAt: new Date().toISOString(),
   };
-  if (!motion) return placed;
+  // Смена родителя переносит узел в другую ветку: каскадный сдвиг соседей для такого дропа отключён.
+  if (!motion || reparented) return placed;
   const final = computeWorkspaceLayout(placed, stats);
   const displaced = resolveCollisions(final, placed, id, motion);
   if (final === displaced) return placed;

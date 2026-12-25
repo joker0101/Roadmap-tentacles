@@ -17,7 +17,7 @@ export function replyTasks(text: string) {
   return rows.length > 1 ? rows.slice(0, 20) : [plain(text)].filter(Boolean);
 }
 
-export function AiChat({ map, scope, target, onNode, onTasks, onClose }: { map: MindMapDoc; scope: AiScope; target: string; onNode: (text: string) => void; onTasks: (tasks: string[]) => void; onClose: () => void }) {
+export function AiChat({ map, scope, target, onNode, onTasks, onClose }: { map: MindMapDoc; scope: AiScope; target: string; onNode: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [turns, setTurns] = useState<Turn[]>(() => talks.get(scope.id) ?? []);
@@ -64,7 +64,7 @@ export function AiChat({ map, scope, target, onNode, onTasks, onClose }: { map: 
         <button type="button" data-testid="ai-summary" disabled={!status?.ready} onClick={() => { void send('Резюме карты', true); }} className="rounded-lg border border-indigo-400/40 px-3 py-1.5 text-[12px] font-semibold text-slate-100 hover:bg-indigo-400/15 disabled:opacity-40">Резюме карты</button></div>}
       {turns.map((t) => <div key={t.id} data-testid={`ai-${t.role}`} className={t.role === 'user' ? 'ml-8 rounded-2xl bg-indigo-400/20 px-3 py-2 text-[12.5px]' : 'text-[12.5px] leading-relaxed'}>
         <p className="whitespace-pre-wrap break-words">{t.role === 'user' ? t.content : <ForeignText id={`ai:${t.id}`} text={t.content} />}</p>
-        {t.role === 'assistant' && <div className="mt-1.5 flex flex-wrap gap-1.5"><button type="button" title={`В узел «${target}»`} onClick={() => onNode(t.content)} className={mini}><CornerDownLeft size={11} />Вставить как узел</button><button type="button" title={`В узел «${target}»`} onClick={() => onTasks(replyTasks(t.content))} className={mini}><ListPlus size={11} />Добавить задачу</button></div>}
+        {t.role === 'assistant' && <div className="mt-1.5 flex flex-wrap gap-1.5"><button type="button" title={`В узел «${target}»`} onClick={() => onNode(t.content)} className={mini}><CornerDownLeft size={11} />Вставить как узел</button><button type="button" title={`Рядом с веткой «${target}»`} data-testid="ai-chat-beside" onClick={() => onNode(t.content, 'beside')} className={mini}>Рядом с веткой</button><button type="button" title={`В узел «${target}»`} onClick={() => onTasks(replyTasks(t.content))} className={mini}><ListPlus size={11} />Добавить задачу</button></div>}
       </div>)}
       {live !== null && <p data-testid="ai-live" className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">{live || <span className="animate-pulse text-slate-400">ИИ думает…</span>}</p>}
       {error && <p role="alert" className="rounded-lg bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">{error}</p>}

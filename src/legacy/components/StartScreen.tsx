@@ -33,6 +33,7 @@ import { AccountChip } from '@/collab/client/AccountChip';
 import { askRename } from '@/collab/client/Confirm';
 import { useKeyInfo } from '@/collab/client/EncryptionTab';
 import { APP_VERSION } from '@/collab/app-version';
+import { ChangelogModal } from '@/collab/client/ChangelogModal';
 
 /** Имена узлов карты, которой нет на устройстве: расшифровываются здесь же, если ключ открыт. */
 const namesOf = (id: string) => api<Project>(`projects/${id}`).then((p) => ({ id, title: p.document.title, nodes: p.document.nodes }));
@@ -351,6 +352,7 @@ export function StartScreen({
   onOpenNode,
   onCreateTemplate,
 }: StartScreenProps) {
+  const [whatsNew, setWhatsNew] = useState(false);
   // Замок — только когда зашифрован весь сервер, иначе он обещает больше, чем есть.
   const { serverEncrypted } = useKeyInfo();
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1200,17 +1202,19 @@ export function StartScreen({
         </div>
 
         {/* ===== Авторская подпись ===== */}
-        <footer className="relative z-10 mt-10 pb-4 text-center select-none">
+        <footer className="relative z-10 mt-10 pb-28 text-center select-none sm:pb-4">
           <p className="text-[12px] font-medium tracking-[0.08em] text-slate-300/85 sm:text-[13px]">
             Дизайн Дубровин Пётр
           </p>
           <p className="mt-1.5 text-[12px] font-medium tracking-[0.08em] text-slate-400 sm:text-[13px]">
             Красноярск 2026
           </p>
-          <p className="mt-6 font-mono text-[10px] font-semibold tracking-[0.34em] text-slate-500 sm:text-[11px]">
+          <button type="button" onClick={() => setWhatsNew(true)} aria-label="Что нового в версии 8.08"
+            className="mt-6 rounded px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.34em] text-slate-500 underline-offset-4 hover:text-slate-300 hover:underline sm:text-[11px]">
             v. {APP_VERSION}
-          </p>
+          </button>
         </footer>
+        <ChangelogModal open={whatsNew} onClose={() => setWhatsNew(false)} />
       </div>
 
 

@@ -214,6 +214,12 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
               {n.node.meta && <text x={n.x + 58} y={n.y + 20 + n.lines.length * n.lineHeight} fill={rootPaint.sub} fontSize="9.5">{n.node.meta}</text>}
               {rootStats?.total > 0 && <g><rect x={n.x + 58} y={n.y + n.height - 14} width={n.width - 96} height="3.5" rx="1.75" fill={theme.isDark ? '#00000035' : '#00000015'} /><rect x={n.x + 58} y={n.y + n.height - 14} width={Math.max(0, n.width - 96) * pct / 100} height="3.5" rx="1.75" fill="#34c99b" /><text x={n.x + n.width - 13} y={n.y + n.height - 10} textAnchor="end" fill={rootPaint.sub} fontSize="9" fontWeight="600">{pct}%</text></g>}
             </g>}
+            {/* 8.08: заголовок центра на сенсорном экране — HTML-подпись (выделяется двойным тапом), как у остальных узлов. */}
+            {liveText && !editing && <foreignObject x={n.x + 58} y={n.y + 18} width={Math.max(20, n.width - 62)} height={n.lines.length * n.lineHeight + 8} className="node-text-fo">
+              <div data-tr-key={`node:${n.id}`} data-tr-original={n.node.text} data-node-label={n.id} style={{ fontFamily: appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT, fontSize: n.fontSize, fontWeight: 700, lineHeight: `${n.lineHeight}px`, letterSpacing: '-.4px', color: rootPaint.text, whiteSpace: 'nowrap', userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text' }}>
+                {n.lines.map((line, i) => <div key={i}>{line}</div>)}
+              </div>
+            </foreignObject>}
             {events && n.node.children.length > 0 && <g role="button" aria-label={hidden ? 'Развернуть все ветви у головы' : 'Свернуть все ветви у головы'} data-testid="root-collapse" transform={`translate(${n.x + n.width / 2 - 62} ${layoutMode === 'down' ? n.y - 32 : n.y + n.height + 8})`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); events.onCollapse(n.id); }} style={{ cursor: 'pointer' }}>
               <rect width="124" height="22" rx="11" fill={theme.canvasBg} stroke={theme.borderStrong} strokeWidth=".8" />
               <g transform="translate(8 5)" color={theme.textMuted}>{hidden ? <UnfoldHorizontal size={12} /> : <FoldHorizontal size={12} />}</g>

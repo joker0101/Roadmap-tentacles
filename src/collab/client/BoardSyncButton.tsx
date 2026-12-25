@@ -250,7 +250,8 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
   const style: CSSProperties = { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text, boxShadow: theme.shadow };
   const panel: CSSProperties = { ...style, backgroundColor: theme.isDark === false ? '#ffffff' : '#141c2b' };
   const projects: ProjectSummary[] = directory?.projects ?? [];
-  const failed = saveLabel.startsWith('Нет') || saveLabel.startsWith('Не');
+  // Сбой виден на кнопке, без открытого меню: нет связи, таймаут, ошибка сервера, конфликт, отказ.
+  const failed = /Нет связи|не ответил|ошибкой|Конфликт|отклонил|Не удалось|Доступ к общей/.test(saveLabel);
   const online = members.filter((m) => m.online).length;
 
   return <div className="relative" ref={root} onPointerDown={(e) => e.stopPropagation()}>
@@ -259,6 +260,7 @@ export function BoardSyncButton({ theme }: { theme: ThemeLike }) {
       {directory?.profile ? <Avatar id={directory.profile.id} name={directory.profile.name} color={directory.profile.color} avatar={directory.profile.avatar} size={20} /> : <Users size={13} style={{ color: theme.accent }} className="shrink-0" />}<span className="hidden sm:inline">Друзья</span>
       {directory?.profile && <span className="hidden truncate font-normal opacity-75 2xl:inline">· {directory.profile.name}</span>}
       {online > 0 && <span className="rounded-full bg-emerald-500/20 px-1.5 text-[9px] text-emerald-300">{online}</span>}
+      {failed && <span data-testid="sync-status" className="hidden max-w-[150px] truncate text-[10px] text-amber-400 md:inline">{saveLabel}</span>}
       <ChevronDown size={12} className="shrink-0 opacity-60" />
     </button>
     {open && <div className="animate-pop-in thin-scroll absolute left-0 mt-2 z-50 max-h-[calc(100vh-110px)] w-[min(340px,calc(100vw-24px))] overflow-y-auto rounded-2xl border p-3 text-xs" style={panel}>
