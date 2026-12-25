@@ -4,11 +4,11 @@ import { LANGS, type AiStatus, type Lang } from '@/collab/ai-text';
 import { setConsent, showTranslation, useConsent, useShown, type AiScope } from '@/collab/client/ai';
 
 /** Разрешение читать текст: своё у каждого человека и каждой карты. */
-export function ConsentSwitch({ scope }: { scope: AiScope }) {
+export function ConsentSwitch({ scope, label }: { scope: AiScope; label?: string }) {
   const on = useConsent(scope);
   return <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-white/[0.05] p-3 text-[12px] leading-snug text-slate-100">
     <input type="checkbox" role="switch" data-testid="ai-allow" checked={on} onChange={(e) => setConsent(scope, e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-cyan-300" />
-    <span>{scope.chat ? 'Разрешить ИИ читать переписку' : 'Разрешить ИИ читать содержимое этой карты'}
+    <span>{label ?? (scope.chat ? 'Разрешить ИИ читать переписку' : 'Разрешить ИИ читать содержимое этой карты')}
       <span className="mt-0.5 block text-[11px] text-slate-400">{on ? 'Текст расшифровывается на этом устройстве и уходит только в Ollama на вашем сервере. Обращение попадёт в журнал безопасности, сам текст в журнал не пишется.' : scope.chat ? 'Пока выключено, ИИ не видит сообщений.' : 'Пока выключено, ИИ видит только структуру, статусы и сроки.'}</span></span>
   </label>;
 }

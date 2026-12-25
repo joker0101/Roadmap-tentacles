@@ -14,12 +14,14 @@ import { AiState, ConsentSwitch } from './AiParts';
 export type BuildKind = 'nodes' | 'project' | 'decompose' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
-export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string };
+export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean };
 
 type Parsed = { type: 'graph'; graph: Graph; name?: string } | { type: 'list'; items: string[] };
 
 interface Cfg {
   title: string; hint: string; label: string; placeholder: string; cta: string; required: boolean;
+  /** Что именно уходит в ИИ: подпись согласия (2.2 — расшифровка встречи и т.п.). */
+  consent: string;
   purpose: AiPurpose; fn: string; system: string;
   build: (input: string, node?: MindNode) => string;
   parse: (raw: string, input: string) => Parsed | null;
@@ -42,6 +44,7 @@ const CFG: Record<BuildKind, Cfg> = {
   nodes: {
     title: 'Создать как отдельные узлы', hint: 'ИИ добавит дочерние узлы, в каждом — задачи, и предложит связи между ними.',
     label: 'Направление (необязательно)', placeholder: 'Например: этапы производства', cta: 'Создать узлы', required: false,
+    consent: 'Разрешить ИИ прочитать текст узла',
     purpose: 'nodes', fn: 'nodes', system: NODES_PROMPT,
     build: (input, node) => `Узел: ${node?.text ?? ''}\nОписание: ${node?.note?.trim() || 'нет'}${input.trim() ? `\nНаправление: ${input.trim()}` : ''}`,
     parse: (raw) => { const g = parseNodes(raw); return g && { type: 'graph', graph: g }; },
@@ -49,6 +52,7 @@ const CFG: Record<BuildKind, Cfg> = {
   project: {
     title: 'Создать проект с ИИ', hint: 'ИИ построит структуру карты: ветки, задачи, связи и сроки. Сначала покажем превью.',
     label: 'Опишите проект', placeholder: 'Например: разработка игры про космических пиратов', cta: 'Создать структуру', required: true,
+    consent: 'Разрешить ИИ прочитать описание проекта',
     purpose: 'project', fn: 'project', system: PROJECT_PROMPT,
     build: (input) => `Описание проекта: ${input.trim()}`,
     parse: (raw) => { const g = parseProject(raw); return g && { type: 'graph', graph: g }; },
@@ -56,6 +60,7 @@ const CFG: Record<BuildKind, Cfg> = {
   decompose: {
     title: 'Авто-декомпозиция', hint: 'Дерево подзадач на 2–3 уровня. Стрелки показывают, что от чего зависит.',
     label: 'Задача', placeholder: '', cta: 'Разбить на дерево', required: true,
+    consent: 'Разрешить ИИ прочитать текст задачи',
     purpose: 'decompose', fn: 'decompose', system: DECOMPOSE_PROMPT,
     build: (input) => `Задача: ${input.trim()}`,
     parse: (raw) => { const g = parseDecompose(raw); return g && { type: 'graph', graph: g }; },
@@ -63,13 +68,15 @@ const CFG: Record<BuildKind, Cfg> = {
   gdd: {
     title: 'Создать GDD', hint: 'Карта из 7 разделов: жанр, сеттинг, механики, персонажи, уровни, монетизация, технический стек.',
     label: 'Опишите идею игры: жанр, сеттинг, ключевые механики', placeholder: 'Например: RPG про космических пиратов, открытый мир, абордаж', cta: 'Создать GDD', required: true,
+    consent: 'Разрешить ИИ прочитать описание игры',
     purpose: 'gdd', fn: 'gdd', system: GDD_PROMPT,
     build: (input) => `Идея игры: ${input.trim()}`,
     parse: (raw, input) => { const g = parseGdd(raw); return g && { type: 'graph', graph: g, name: `GDD: ${input.trim().slice(0, 40)}` }; },
   },
   protocol: {
     title: 'Протокол встречи', hint: 'Вставьте текст или расшифровку встречи. Получится карта с участниками, решениями и задачами.',
-    label: 'Текст встречи', placeholder: 'Вставьте текст встречи…', cta: 'Создать протокол', required: true,
+    label: 'Расшифровка встречи', placeholder: 'Вставьте расшифровку или заметки встречи…', cta: 'Создать протокол', required: true,
+    consent: 'Разрешить ИИ прочитать расшифровку встречи',
     purpose: 'protocol', fn: 'protocol', system: PROTOCOL_PROMPT,
     build: (input) => `Текст встречи:\n${input.trim()}`,
     parse: (raw) => { const p = parseProtocol(raw); return p && { type: 'graph', graph: protocolGraph(p), name: `Протокол от ${ruDate(today())}` }; },
@@ -77,6 +84,7 @@ const CFG: Record<BuildKind, Cfg> = {
   brainstorm: {
     title: 'Мозговой штурм', hint: 'ИИ предложит 10–15 идей. Отметьте лучшие — они станут подзадачами.',
     label: 'Тема', placeholder: '', cta: 'Придумать идеи', required: true,
+    consent: 'Разрешить ИИ прочитать тему',
     purpose: 'brainstorm', fn: 'brainstorm', system: BRAINSTORM_PROMPT,
     build: (input) => `Тема: ${input.trim()}`,
     parse: (raw) => { const ideas = parseIdeas(raw); return ideas && { type: 'list', items: ideas }; },
@@ -84,6 +92,7 @@ const CFG: Record<BuildKind, Cfg> = {
   names: {
     title: 'Подобрать название', hint: 'Выберите вариант — он сразу применится.',
     label: 'Название сейчас', placeholder: '', cta: 'Предложить названия', required: false,
+    consent: 'Разрешить ИИ прочитать название карты',
     purpose: 'names', fn: 'names', system: NAMES_PROMPT,
     build: (input) => `Текущее название: ${input.trim() || 'без названия'}`,
     parse: (raw) => { const names = parseNames(raw); return names && { type: 'list', items: names }; },
@@ -144,7 +153,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
     if (parsed.type === 'graph') {
       const roots = finalize(parsed.graph.roots, removed, edit), keep = ids(roots);
       const links = parsed.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to) && !off.has(`${l.from}>${l.to}`));
-      onApply({ kind, graph: { roots, links }, name: parsed.name });
+      onApply({ kind, graph: { roots, links }, name: parsed.name, center: kind === 'project' });
     } else {
       onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean) });
     }
@@ -182,7 +191,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
           <label className="block text-[12px] text-slate-300">{cfg.label}
             <textarea data-testid="ai-build-input" rows={kind === 'protocol' || kind === 'gdd' ? 6 : 3} maxLength={20_000} value={input} onChange={(e) => setInput(e.target.value)} placeholder={cfg.placeholder} className="mt-1 w-full resize-y rounded-xl border border-white/15 bg-black/25 p-2.5 text-[13px] outline-none focus:border-cyan-300" />
           </label>
-          <ConsentSwitch scope={fnScope} />
+          <ConsentSwitch scope={fnScope} label={cfg.consent} />
           {!consent && <p role="note" className="text-[11.5px] text-amber-100">Разрешите ИИ прочитать текст, чтобы запустить эту функцию.</p>}
           <AiState status={status} onCheck={() => { void check(); }} />
           <button type="button" disabled={!can} data-testid="ai-build-run" onClick={() => { void run(); }} className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-400 py-2.5 text-[13px] font-bold text-slate-950 hover:bg-indigo-300 disabled:cursor-not-allowed disabled:opacity-40">

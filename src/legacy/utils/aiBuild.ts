@@ -50,13 +50,19 @@ export function attachGraph(map: MindMapDoc, parentId: string, graph: Graph): Mi
   return addLinks(next, graph.links, ids);
 }
 
-/** Новая карта из предложений (GDD, протокол встречи). */
-export function mapFromGraph(name: string, graph: Graph): MindMapDoc {
+/**
+ * Новая карта из предложений (проект, GDD, протокол). center=true: единственный корень предложения
+ * (центр проекта) становится заголовком карты, а его ветки — дочерними узлами.
+ */
+export function mapFromGraph(name: string, graph: Graph, center = false): MindMapDoc {
+  const top = center && graph.roots.length === 1 ? graph.roots[0] : null;
+  const title = top?.text || name;
   const rootId = uid('root');
   const empty: MindMapDoc = {
-    id: newId(), title: name, rootId, layout: 'balanced', links: [], updatedAt: new Date().toISOString(),
-    nodes: { [rootId]: { id: rootId, parentId: null, text: name, children: [], status: 'none' } },
+    id: newId(), title, rootId, layout: 'balanced', links: [], updatedAt: new Date().toISOString(),
+    nodes: { [rootId]: { id: rootId, parentId: null, text: title, children: [], status: 'none' } },
   };
+  if (top) return attachGraph(empty, rootId, { roots: top.children, links: graph.links });
   return attachGraph(empty, rootId, graph);
 }
 

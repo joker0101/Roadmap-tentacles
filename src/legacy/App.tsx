@@ -1961,7 +1961,7 @@ export function App() {
     }
     const target = buildAi?.nodeId;
     if (result.graph && !target) {
-      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph);
+      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph, result.center);
       showMap(created); playSound('preset'); setBuildAi(null);
       showToast(`Карта создана: ${created.title}`, 'success'); return;
     }
@@ -2141,6 +2141,10 @@ export function App() {
           <button type="button" onClick={() => { const w = canvasMenu.world; setCanvasMenu(null); void createCenterAtPoint(w); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">
             <Plus className="h-3.5 w-3.5" style={{ color: theme.accent }} />
             <span>Добавить центр</span>
+          </button>
+          <button type="button" data-testid="canvas-menu-ai-project" onClick={() => { setCanvasMenu(null); setBuildAi({ kind: 'project' }); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">
+            <Brain className="h-3.5 w-3.5" style={{ color: theme.accent }} />
+            <span>Создать проект с ИИ</span>
           </button>
           <button type="button" onClick={async () => {
             const w = canvasMenu.world; setCanvasMenu(null);
