@@ -7,7 +7,8 @@ import { rawApi, rawFetch, RequestFailure, sendJson } from './raw-api';
 import { storeOwner } from './store';
 
 /** Чьё содержимое читает ИИ: карта (id карты и id проекта на сервере) или переписка. */
-export interface AiScope { id: string; projectId: string | null; chat?: boolean }
+/** fn — отдельное согласие на одну функцию (8.08): без него разрешение на карту не распространяется. */
+export interface AiScope { id: string; projectId: string | null; chat?: boolean; fn?: string }
 export const CHAT_SCOPE: AiScope = { id: 'chat', projectId: null, chat: true };
 let current: AiScope = { id: 'none', projectId: null };
 export const setAiScope = (scope: AiScope) => { current = scope; };
@@ -18,7 +19,7 @@ export const aiScope = () => current;
 const CONSENT = 'tentacles-ai-consent';
 const listeners = new Set<() => void>();
 const consents = (): string[] => { try { const v: unknown = JSON.parse(localStorage.getItem(CONSENT) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } };
-const consentKey = (scope: AiScope) => `${storeOwner() ?? 'local'}:${scope.id}`;
+const consentKey = (scope: AiScope) => `${storeOwner() ?? 'local'}:${scope.id}${scope.fn ? `:${scope.fn}` : ''}`;
 export const hasConsent = (scope: AiScope) => consents().includes(consentKey(scope));
 export function setConsent(scope: AiScope, on: boolean) {
   const key = consentKey(scope), rest = consents().filter((k) => k !== key);

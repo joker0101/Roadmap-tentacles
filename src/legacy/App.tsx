@@ -101,6 +101,8 @@ import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
+import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
+import { addLinks, attachGraph, attachList, mapFromGraph } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
 import { IconDialog } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
@@ -315,6 +317,8 @@ export function App() {
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
+  /** 8.08: общее окно «ИИ предлагает — человек применяет». nodeId — куда вставить, без него — новая карта. */
+  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string } | null>(null);
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [iconNodeId, setIconNodeId] = useState<string | null>(null);
   const [translating, setTranslating] = useState<TranslateTarget | null>(null);
@@ -1950,6 +1954,23 @@ export function App() {
     showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
   };
 
+  const applyBuild = (result: BuildResult) => {
+    if (result.kind === 'names') {
+      if (result.picked) { updateActiveMap((m) => renameMap(m, result.picked!)); showToast('Название применено', 'success'); }
+      setBuildAi(null); return;
+    }
+    const target = buildAi?.nodeId;
+    if (result.graph && !target) {
+      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph);
+      showMap(created); playSound('preset'); setBuildAi(null);
+      showToast(`Карта создана: ${created.title}`, 'success'); return;
+    }
+    if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
+    if (result.graph) updateActiveMap((m) => attachGraph(m, target, result.graph!));
+    if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
+    playSound('add'); pinNode(target); setBuildAi(null);
+    showToast('Добавлено из ИИ', 'success');
+  };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
     const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
@@ -1968,6 +1989,15 @@ export function App() {
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
       if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'задачи риски');
+      command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
+      command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
+      command('ai-protocol', 'Протокол встречи с ИИ', Brain, () => setBuildAi({ kind: 'protocol' }), undefined, 'встреча решения задачи');
+      command('ai-names', 'Подобрать название с ИИ', Brain, () => setBuildAi({ kind: 'names' }), undefined, 'имя заголовок');
+      if (selectedId && activeMap.nodes[selectedId]) {
+        command('ai-nodes', 'Создать как отдельные узлы (ИИ)', Brain, () => setBuildAi({ kind: 'nodes', nodeId: selectedId }), undefined, 'дочерние этапы связи');
+        command('ai-decompose', 'Авто-декомпозиция с ИИ', Brain, () => setBuildAi({ kind: 'decompose', nodeId: selectedId }), undefined, 'подзадачи дерево');
+        command('ai-brainstorm', 'Мозговой штурм с ИИ', Brain, () => setBuildAi({ kind: 'brainstorm', nodeId: selectedId }), undefined, 'идеи');
+      }
       if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
       for (const [id, label] of [['png', 'PNG'], ['svg', 'SVG'], ['pdf', 'PDF'], ['md', 'Markdown'], ['json', 'JSON']] as Array<[ExportFormat, string]>) command(`export-${id}`, `Экспорт в ${label}`, FileDown, () => { void handleExport(id); }, undefined, 'скачать сохранить');
       command('home', 'Начальный экран', FolderOpen, () => setStartScreenOpen(true), undefined, 'все карты');
@@ -2747,6 +2777,7 @@ export function App() {
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
       {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
@@ -2813,6 +2844,7 @@ export function App() {
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
           onAi={() => setAiNodeId(ctxNode.id)}
+          onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
           onIcon={() => setIconNodeId(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
