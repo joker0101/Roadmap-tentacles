@@ -789,6 +789,8 @@ export function App() {
   );
 
   const [snapOn, setSnapOn] = useSnapGrid();
+  /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
+  const [topCollapsed, setTopCollapsed] = useState(false);
   const handleUndo = useCallback(() => {
     setEditingId(null);
     setStore((s) => {
@@ -2218,6 +2220,20 @@ export function App() {
         />
       )}
 
+      {/* 8.08 · п.7: на портретном телефоне три панели складываются в одну прокручиваемую колонку слева (globals.css).
+          На остальных экранах обёртка display: contents — раскладка прежняя. */}
+      <div className={`top-panel ${topCollapsed ? 'tp-collapsed' : ''}`} data-testid="top-panel">
+        <button
+          type="button"
+          className="tp-toggle"
+          onClick={() => setTopCollapsed((c) => !c)}
+          aria-expanded={!topCollapsed}
+          aria-label={topCollapsed ? 'Развернуть панель инструментов' : 'Свернуть панель инструментов'}
+          title={topCollapsed ? 'Развернуть панель' : 'Свернуть панель'}
+          data-testid="top-panel-toggle"
+        >
+          <ChevronDown className={`h-4 w-4 ${topCollapsed ? '-rotate-90' : 'rotate-180'}`} />
+        </button>
       {/* ===== Top-Left Floating Pill: Map switcher + File + Undo/Redo ===== */}
       <div
         className="fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
@@ -2445,7 +2461,7 @@ export function App() {
         </div>
 
         {/* Undo / Redo */}
-        <div className="hidden items-center sm:flex">
+        <div className="hidden items-center sm:flex tp-show">
           <span className="h-4 w-px mr-0.5" style={{ backgroundColor: theme.border }} />
           <button
             type="button"
@@ -2481,7 +2497,7 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12"
+        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-show tp-center"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2593,14 +2609,14 @@ export function App() {
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
           title="Поиск на карте (Ctrl+F)"
-          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex tp-show"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
           <Search className="h-3.5 w-3.5" />
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="max-[767px]:hidden"><ServerStatus theme={theme} /></div>
+        <div className="max-[767px]:hidden tp-show"><ServerStatus theme={theme} /></div>
         <SyncBanner />
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
@@ -2673,6 +2689,7 @@ export function App() {
           <HelpCircle className="h-3.5 w-3.5" />
         </button>
       </div>
+      </div>{/* /top-panel */}
 
       {topMenu === 'theme' && (
         <StylePanel
