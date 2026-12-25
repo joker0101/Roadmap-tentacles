@@ -18,10 +18,15 @@ function answer(path, b) {
   if (state.mode === 'bad') return 'Извините, не могу.';
   // 8.08: ответы для новых функций. Формат как у настоящей модели: JSON в обёртке.
   const sys = b.system ?? '';
-  if (/Для узла создай 4-6 ДОЧЕРНИХ/.test(sys)) return JSON.stringify({ nodes: [
-    { text: 'Концепт', tasks: ['Описать механику', 'Собрать референсы'] }, { text: 'Прототип', tasks: ['Серые блоки', 'Проверить управление'] },
-    { text: 'Арт', tasks: ['Стиль', 'Персонаж'] }, { text: 'Звук', tasks: ['Музыкальная тема'] }, { text: 'Плейтест', tasks: ['Собрать отзывы'] }],
-    links: [{ from: 'Концепт', to: 'Прототип' }, { from: 'Прототип', to: 'Плейтест' }, { from: 'Арт', to: 'Звук' }] });
+  // 8.08: «Развить с ИИ» — дерево: дети ссылаются по id, у каждого узла 1-3 задачи с днями.
+  if (/Разбей задачу \"/.test(sys)) return JSON.stringify({ nodes: [
+    { id: 'r1', text: 'Дизайн', icon: '🎨', children: ['r1a', 'r1b'], tasks: [{ text: 'Согласовать палитру', days: 2 }] },
+    { id: 'r1a', text: 'Макеты экранов', icon: '🖼️', children: [], tasks: [{ text: 'Нарисовать главную', days: 3 }, { text: 'Нарисовать каталог', days: 4 }] },
+    { id: 'r1b', text: 'Иконки', icon: '✏️', children: [], tasks: [{ text: 'Нарисовать 10 иконок', days: 2 }] },
+    { id: 'r2', text: 'Разработка', icon: '💻', children: ['r2a'], tasks: [{ text: 'Выбрать стек', days: 1 }] },
+    { id: 'r2a', text: 'Вёрстка', icon: '🧱', children: [], tasks: [{ text: 'Сверстать шапку', days: 2 }] },
+    { id: 'r3', text: 'Запуск', icon: '🚀', children: [], tasks: [{ text: 'Опубликовать сайт', days: 1 }] }],
+    links: [{ from: 'r1', to: 'r2' }, { from: 'r2', to: 'r3' }] });
   if (/помощник по планированию проектов/.test(sys)) return JSON.stringify({ nodes: [
     { id: 'c', text: 'Космические пираты', children: ['a', 'b', 'd', 'e', 'f', 'g'] },
     { id: 'a', text: 'Концепт', icon: 'compass', children: [], tasks: [{ text: 'Питч на одну страницу', days: 3 }, { text: 'Игровой цикл', days: 2 }] },
@@ -31,11 +36,6 @@ function answer(path, b) {
     { id: 'f', text: 'Плейтест', icon: 'users', children: [], tasks: [{ text: 'Собрать игроков', days: 3 }] },
     { id: 'g', text: 'Релиз', icon: 'rocket', children: [], tasks: [{ text: 'Опубликовать сборку', days: 2 }] }],
     links: [{ from: 'a', to: 'b' }, { from: 'b', to: 'f' }, { from: 'd', to: 'e' }, { from: 'f', to: 'g' }] });
-  if (/Разбей задачу на дерево/.test(sys)) return JSON.stringify({ subtasks: [
-    { text: 'Собрать требования', children: [{ text: 'Опросить заказчика', depends: [] }] },
-    { text: 'Сделать макет', depends: ['Собрать требования'], children: [{ text: 'Выбрать цвета', depends: [] }, { text: 'Вёрстка страниц', depends: ['Выбрать цвета'] }] },
-    { text: 'Написать код', depends: ['Сделать макет'], children: [{ text: 'Настроить хостинг', depends: [] }] },
-    { text: 'Запустить', depends: ['Написать код'], children: [] }] });
   if (/составь GDD/.test(sys)) return JSON.stringify({ sections: [
     { title: 'Жанр', tasks: ['Определить поджанр'] }, { title: 'Сеттинг', tasks: ['Описать вселенную', 'Карта галактики'] },
     { title: 'Механики', tasks: ['Бой в космосе', 'Торговля'] }, { title: 'Персонажи', tasks: ['Капитан', 'Команда'] },

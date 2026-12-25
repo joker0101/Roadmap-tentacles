@@ -1988,14 +1988,13 @@ export function App() {
       command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
-      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId }), undefined, 'дерево подзадачи декомпозиция задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-describe', 'Описание и задачи с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'описание узла задачи из текста');
       command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
       command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
       command('ai-protocol', 'Протокол встречи с ИИ', Brain, () => setBuildAi({ kind: 'protocol' }), undefined, 'встреча решения задачи');
       command('ai-names', 'Подобрать название с ИИ', Brain, () => setBuildAi({ kind: 'names' }), undefined, 'имя заголовок');
       if (selectedId && activeMap.nodes[selectedId]) {
-        command('ai-nodes', 'Создать как отдельные узлы (ИИ)', Brain, () => setBuildAi({ kind: 'nodes', nodeId: selectedId }), undefined, 'дочерние этапы связи');
-        command('ai-decompose', 'Авто-декомпозиция с ИИ', Brain, () => setBuildAi({ kind: 'decompose', nodeId: selectedId }), undefined, 'подзадачи дерево');
         command('ai-brainstorm', 'Мозговой штурм с ИИ', Brain, () => setBuildAi({ kind: 'brainstorm', nodeId: selectedId }), undefined, 'идеи');
       }
       if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
@@ -2805,7 +2804,7 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
-          onAi={() => setAiNodeId(noteNode.id)}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id })}
           onIcon={() => setIconNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
@@ -2847,8 +2846,9 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
-          onAi={() => setAiNodeId(ctxNode.id)}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id })}
           onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
+          onDescribe={() => setAiNodeId(ctxNode.id)}
           onIcon={() => setIconNodeId(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}

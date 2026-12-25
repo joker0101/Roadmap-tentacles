@@ -50,8 +50,10 @@ interface ContextMenuProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onAi: () => void;
-  /** 8.08: пункты ИИ для узла — открывают общее окно с превью. */
-  onAiBuild?: (kind: 'nodes' | 'decompose' | 'brainstorm') => void;
+  /** 8.08: мозговой штурм — общее окно с превью. */
+  onAiBuild?: (kind: 'brainstorm') => void;
+  /** Описание узла и задачи из текста — прежняя модалка. */
+  onDescribe?: () => void;
   onIcon: () => void;
   onTranslate: (kind: 'node' | 'tasks' | 'map') => void;
   isCenter: boolean;
@@ -86,6 +88,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onDelete,
   onAi,
   onAiBuild,
+  onDescribe,
   onIcon,
   onTranslate,
   isCenter,
@@ -237,11 +240,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {sep}
       {item('🧠 Развить с ИИ', <Brain className="h-3.5 w-3.5" />, onAi)}
-      {onAiBuild && <>
-        {item('Создать как отдельные узлы', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('nodes'))}
-        {item('Авто-декомпозиция', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('decompose'))}
-        {item('Мозговой штурм', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('brainstorm'))}
-      </>}
+      {onAiBuild && item('Мозговой штурм', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('brainstorm'))}
+      {onDescribe && item('Описание и задачи с ИИ', <Brain className="h-3.5 w-3.5" />, onDescribe)}
       {item('🎨 Иконка', <Palette className="h-3.5 w-3.5" />, onIcon)}
       {item('Перевести узел', <Globe className="h-3.5 w-3.5" />, () => onTranslate('node'))}
       {item('Перевести с подзадачами', <Globe className="h-3.5 w-3.5" />, () => onTranslate('tasks'))}

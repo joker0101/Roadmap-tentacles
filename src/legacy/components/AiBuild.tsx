@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, LoaderCircle, X } from 'lucide-react';
 import {
-  BRAINSTORM_PROMPT, DECOMPOSE_PROMPT, GDD_PROMPT, NAMES_PROMPT, NODES_PROMPT, PROJECT_PROMPT, PROTOCOL_PROMPT,
-  parseDecompose, parseGdd, parseIdeas, parseNames, parseNodes, parseProject, parseProtocol,
+  BRAINSTORM_PROMPT, GDD_PROMPT, NAMES_PROMPT, PROJECT_PROMPT, PROTOCOL_PROMPT, treePrompt,
+  parseGdd, parseIdeas, parseNames, parseProject, parseProtocol, parseTree,
   type AiPurpose, type Graph, type Item, type Protocol,
 } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
@@ -11,7 +11,7 @@ import { today } from '@/collab/deadlines';
 import type { MindNode } from '../types/mindmap';
 import { AiState, ConsentSwitch } from './AiParts';
 
-export type BuildKind = 'nodes' | 'project' | 'decompose' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
+export type BuildKind = 'develop' | 'project' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
 export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean };
@@ -22,7 +22,9 @@ interface Cfg {
   title: string; hint: string; label: string; placeholder: string; cta: string; required: boolean;
   /** Что именно уходит в ИИ: подпись согласия (2.2 — расшифровка встречи и т.п.). */
   consent: string;
-  purpose: AiPurpose; fn: string; system: string;
+  purpose: AiPurpose; fn: string; system?: string;
+  /** Системный промпт, зависящий от узла (дерево вшивает текст узла). */
+  systemFor?: (node?: MindNode) => string;
   build: (input: string, node?: MindNode) => string;
   parse: (raw: string, input: string) => Parsed | null;
 }
@@ -41,13 +43,13 @@ function protocolGraph(p: Protocol): Graph {
 }
 
 const CFG: Record<BuildKind, Cfg> = {
-  nodes: {
-    title: 'Создать как отдельные узлы', hint: 'ИИ добавит дочерние узлы, в каждом — задачи, и предложит связи между ними.',
-    label: 'Направление (необязательно)', placeholder: 'Например: этапы производства', cta: 'Создать узлы', required: false,
-    consent: 'Разрешить ИИ прочитать текст узла',
-    purpose: 'nodes', fn: 'nodes', system: NODES_PROMPT,
-    build: (input, node) => `Узел: ${node?.text ?? ''}\nОписание: ${node?.note?.trim() || 'нет'}${input.trim() ? `\nНаправление: ${input.trim()}` : ''}`,
-    parse: (raw) => { const g = parseNodes(raw); return g && { type: 'graph', graph: g }; },
+  develop: {
+    title: 'Развить с ИИ', hint: 'Дерево подзадач на 2–3 уровня: ветки, задачи, сроки и связи между ними. Ничего не меняется до «Применить».',
+    label: 'Направление (необязательно)', placeholder: 'Например: упор на бюджет и сроки', cta: 'Сгенерировать', required: false,
+    consent: 'Разрешить ИИ читать содержимое этой карты',
+    purpose: 'develop', fn: 'develop', systemFor: (node) => treePrompt(node?.text ?? ''),
+    build: (input) => `Направление: ${input.trim() || 'не задано'}`,
+    parse: (raw) => { const g = parseTree(raw); return g && { type: 'graph', graph: g }; },
   },
   project: {
     title: 'Создать проект с ИИ', hint: 'ИИ построит структуру карты: ветки, задачи, связи и сроки. Сначала покажем превью.',
@@ -56,14 +58,6 @@ const CFG: Record<BuildKind, Cfg> = {
     purpose: 'project', fn: 'project', system: PROJECT_PROMPT,
     build: (input) => `Описание проекта: ${input.trim()}`,
     parse: (raw) => { const g = parseProject(raw); return g && { type: 'graph', graph: g }; },
-  },
-  decompose: {
-    title: 'Авто-декомпозиция', hint: 'Дерево подзадач на 2–3 уровня. Стрелки показывают, что от чего зависит.',
-    label: 'Задача', placeholder: '', cta: 'Разбить на дерево', required: true,
-    consent: 'Разрешить ИИ прочитать текст задачи',
-    purpose: 'decompose', fn: 'decompose', system: DECOMPOSE_PROMPT,
-    build: (input) => `Задача: ${input.trim()}`,
-    parse: (raw) => { const g = parseDecompose(raw); return g && { type: 'graph', graph: g }; },
   },
   gdd: {
     title: 'Создать GDD', hint: 'Карта из 7 разделов: жанр, сеттинг, механики, персонажи, уровни, монетизация, технический стек.',
@@ -138,7 +132,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
   const run = async () => {
     const ctl = new AbortController(); stop.current = ctl;
     setBusy(true); setError(''); setParsed(null); setRemoved(new Set()); setEdit({}); setOff(new Set()); setPicked(new Set());
-    const ask = () => askAi({ scope: fnScope, signal: ctl.signal, purpose: cfg.purpose, content: true, system: cfg.system, prompt: cfg.build(input, node), json: true });
+    const ask = () => askAi({ scope: fnScope, signal: ctl.signal, purpose: cfg.purpose, content: true, system: cfg.systemFor ? cfg.systemFor(node) : (cfg.system ?? ''), prompt: cfg.build(input, node), json: true });
     try {
       const first = cfg.parse(await ask(), input) ?? cfg.parse(await ask(), input);
       if (!first) throw new Error('ИИ ответил не по форме. Повторите запрос или измените текст.');
