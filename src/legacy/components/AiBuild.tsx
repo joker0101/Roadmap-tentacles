@@ -14,7 +14,9 @@ import { AiState, ConsentSwitch } from './AiParts';
 export type BuildKind = 'develop' | 'project' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
-export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean };
+export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean; placement?: Placement };
+/** 8.08 (п.4): inside — корни графа подзадачами выбранного узла; beside — соседями узла под его родителем. */
+export type Placement = 'inside' | 'beside';
 
 type Parsed = { type: 'graph'; graph: Graph; name?: string } | { type: 'list'; items: string[] };
 
@@ -122,6 +124,8 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
   const [asNodes, setAsNodes] = useState(false);
+  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки. */
+  const [placement, setPlacement] = useState<Placement>('inside');
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -149,7 +153,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
     if (parsed.type === 'graph') {
       const roots = finalize(parsed.graph.roots, removed, edit), keep = ids(roots);
       const links = parsed.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to) && !off.has(`${l.from}>${l.to}`));
-      onApply({ kind, graph: { roots, links }, name: parsed.name, center: kind === 'project' });
+      onApply({ kind, graph: { roots, links }, name: parsed.name, center: kind === 'project', placement: kind === 'develop' ? placement : undefined });
     } else {
       onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean), asNodes: kind === 'brainstorm' && asNodes });
     }
@@ -209,6 +213,13 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
                 <span>{names.get(l.from)} → {names.get(l.to)}</span>
               </label>;
             })}
+          </div>}
+          {kind === 'develop' && node && <div className="space-y-1.5" role="radiogroup" aria-label="Куда добавить результат">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Куда добавить</div>
+            {([['inside', 'Внутри ветки как подзадачи', `Станут подзадачами «${node.text}».`], ['beside', 'От ветки как новые ветвления-задачи', `Станут соседями «${node.text}» под его родителем.`]] as const).map(([v, label, hint]) => <label key={v} className="flex cursor-pointer items-start gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[12.5px]">
+              <input type="radio" name="ai-placement" role="radio" aria-checked={placement === v} data-testid={`ai-build-placement-${v}`} checked={placement === v} onChange={() => setPlacement(v)} className="mt-0.5 accent-cyan-300" />
+              <span><span className="font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{hint}</span></span>
+            </label>)}
           </div>}
           <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={keep.size === 0} onClick={apply}>{apply2}</button>

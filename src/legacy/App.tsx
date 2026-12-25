@@ -1943,9 +1943,11 @@ export function App() {
     });
     return () => setSelectionHandlers(null);
   }, [patchNode, showToast]);
-  const insertAiNode = (answer: string) => {
+  const insertAiNode = (answer: string, placement: 'inside' | 'beside' = 'inside') => {
     const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
-    const res = addChildNode(activeMap, aiTarget, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
+    // 8.08 (п.4): «Рядом с веткой» — узел становится соседом выбранной ветки под её родителем.
+    const parentId = placement === 'beside' && activeMap.nodes[aiTarget]?.parentId ? activeMap.nodes[aiTarget].parentId! : aiTarget;
+    const res = addChildNode(activeMap, parentId, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
     if (res.map === activeMap) return;
     playSound('add'); pinNode(aiTarget);
     updateActiveMap(() => (short ? res.map : { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note: plain } } }), true);
@@ -1973,7 +1975,10 @@ export function App() {
       showToast(`Карта создана: ${created.title}`, 'success'); return;
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
-    if (result.graph) updateActiveMap((m) => attachGraph(m, target, result.graph!));
+    // 8.08 (п.4): «От ветки» — корни графа становятся соседями узла под его родителем; у центра родителя нет — ветви центра.
+    const parentOfTarget = activeMap.nodes[target].parentId;
+    const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;
+    if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
     if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
     else if (result.texts) {
       // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
