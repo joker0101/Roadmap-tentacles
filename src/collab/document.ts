@@ -41,7 +41,7 @@ export const appearanceSchema = z.looseObject({
   style: z.enum(['organic', 'variantA', 'soft', 'outline', 'neon', 'blueprint', 'minimal', 'topDown', 'bottomUp', 'fishLeft', 'fishRight']).optional(),
   palette: z.enum(['color', 'white', 'silver', 'graphite', 'black']).optional(),
   gradient: z.object({ from: hex, to: hex, angle: z.number().min(-360).max(360) }).nullable().optional(),
-  background: z.enum(['dots', 'grid', 'plain']).optional(),
+  background: z.enum(['dots', 'grid', 'plain', 'blueprint', 'space', 'organic', 'circuit', 'paper', 'dark-plain']).optional(),
   branchWidth: z.number().min(.25).max(3).optional(), fontScale: z.number().min(.5).max(2).optional(),
   animate: z.boolean().optional(), magnetic: z.boolean().optional(), thumbnails: z.boolean().optional(),
 });
@@ -82,7 +82,7 @@ export const mutationSchema = z.object({
   const seen = new Set<string>();
   for (const change of changes) {
     const path = `${change.scope}:${change.key}`;
-    const schema = change.scope === 'node' ? nodeSchema.nullable() : MAP_KEYS.includes(change.key as typeof MAP_KEYS[number]) ? mapValue[change.key as keyof typeof mapValue] : null;
+    const schema = change.scope === 'node' ? nodeSchema.nullable() : MAP_KEYS.includes(change.key as typeof MAP_KEYS[number]) || change.key === 'appearance' ? mapValue[change.key as keyof typeof mapValue] : null;
     if (seen.has(path) || !schema || !schema.safeParse(change.before).success || !schema.safeParse(change.after).success) {
       ctx.addIssue({ code: 'custom', message: 'Неподдерживаемая правка карты.' });
       return;

@@ -7,12 +7,12 @@ const R = 13, C = 2 * Math.PI * R;
 export function ProgressRing({ cx, cy, done, total, color, text, live = true }: { cx: number; cy: number; done: number; total: number; color: string; text: string; live?: boolean }) {
   const id = `ring${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const full = done >= total, part = Math.min(1, done / total), seg = C / total;
-  // Мелкие части не разделяем: просвет съел бы всё кольцо.
-  const gap = total > 1 && total <= 20 ? Math.min(2.2, seg * .35) : 0;
+  // Частей всегда ровно total; у мелких просвет уже, чтобы не съесть кольцо.
+  const gap = total > 1 ? Math.min(2.2, seg * .35) : 0;
   // В сохранённой картинке стилей страницы нет, поэтому там цвет задан числом.
   const paint = full ? (live ? 'var(--ok)' : '#34d399') : color;
   const label = `${done}/${total}`;
-  return <g data-ring={label} data-ring-state={full ? 'done' : done ? 'part' : 'empty'} transform={`translate(${cx} ${cy})`} pointerEvents="none" style={live ? { color: paint } : undefined}>
+  return <g data-ring={label} data-segments={total} data-ring-state={full ? 'done' : done ? 'part' : 'empty'} transform={`translate(${cx} ${cy})`} pointerEvents="none" style={live ? { color: paint } : undefined}>
     {gap > 0 && <mask id={id} maskUnits="userSpaceOnUse" x={-20} y={-20} width={40} height={40}><circle r={R} fill="none" stroke="#fff" strokeWidth="8" strokeLinecap="butt" strokeDasharray={`${seg - gap} ${gap}`} strokeDashoffset={-gap / 2} transform="rotate(-90)" /></mask>}
     {live && done > 0 && <circle key={done} r={R} fill="none" stroke={paint} strokeWidth="3" opacity="0" className="ring-pulse" />}
     <circle r={R} fill={paint} fillOpacity=".1" />

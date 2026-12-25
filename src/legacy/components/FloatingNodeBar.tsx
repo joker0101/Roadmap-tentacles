@@ -357,7 +357,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
           )}
 
           {popover === 'icon' && (
-            <IconPicker value={node.icon} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
+            <IconPicker value={node.icon} nodeText={node.text} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
           )}
         </div>, document.body
       )}

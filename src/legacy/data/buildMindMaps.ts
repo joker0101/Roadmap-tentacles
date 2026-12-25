@@ -1,4 +1,6 @@
 import { newId } from '@/collab/protocol';
+import { addDays } from '@/collab/calendar';
+import { today } from '@/collab/deadlines';
 import {
   BranchColorId,
   MindMapDoc,
@@ -34,7 +36,7 @@ export interface RoadmapPreset {
 export const ROADMAP_PRESETS: RoadmapPreset[] = [
   {
     id: 'gamedev',
-    title: 'Разработка игры',
+    title: 'GameDev: инди-проект',
     tag: 'GameDev · Инди и 3D',
     description: 'От кор-механики и прототипа до арта, звука, плейтеста и релиза.',
     meta: 'Прототип → Контент → Релиз',
@@ -293,7 +295,7 @@ export function countPresetTasks(preset: RoadmapPreset): number {
   return preset.branches.reduce((sum, b) => sum + b.tasks.length, 0);
 }
 
-export function buildPresetMap(presetId: PresetId, customTitle?: string): MindMapDoc {
+export function buildPresetMap(presetId: PresetId, customTitle?: string, dates = false): MindMapDoc {
   const preset = ROADMAP_PRESETS.find((p) => p.id === presetId) ?? ROADMAP_PRESETS[0];
   const title = customTitle?.trim() || preset.title;
   const rootId = uid('root');
@@ -309,6 +311,7 @@ export function buildPresetMap(presetId: PresetId, customTitle?: string): MindMa
     },
   };
 
+  let day = today();
   for (const branch of preset.branches) {
     const branchId = uid('b');
     nodes[rootId].children.push(branchId);
@@ -333,6 +336,7 @@ export function buildPresetMap(presetId: PresetId, customTitle?: string): MindMa
         children: [],
         status,
         hours,
+        ...(dates ? { dueAt: (day = addDays(day, Math.max(1, Math.round((hours ?? 8) / 6)))) } : {}),
       };
     }
   }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
-import type { Collaborator, Member, Profile, Project } from '../protocol';
+import type { Collaborator, PeerDrag, Member, Profile, Project } from '../protocol';
 import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
 import { newId, type NodeLock } from '../protocol';
 import { deviceLabel, osPart } from '../device';
@@ -43,7 +43,7 @@ function replaceBrowserMap(doc: MindMapDoc) {
 export function useOriginalSync(projectId: string | null, profile: Profile | null, realtime: boolean, onStatus: (text: string) => void) {
   const statusRef = useRef(onStatus); statusRef.current = onStatus;
   const wsRef = useRef<WebSocket | null>(null);
-  const selection = useRef<{ nodeId: string | null; x?: number; y?: number }>({ nodeId: null });
+  const selection = useRef<{ nodeId: string | null; x?: number; y?: number; drag?: PeerDrag }>({ nodeId: null });
   const lastSend = useRef(0);
   const membersRef = useRef<Member[]>([]);
   const peersRef = useRef<Collaborator[]>([]);
@@ -149,6 +149,11 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
       if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
       selection.current.x = point.x; selection.current.y = point.y; sendPresence();
     };
+    const onDrag = (event: Event) => {
+      const drag = (event as CustomEvent<PeerDrag | null>).detail;
+      if (drag) selection.current.drag = drag; else delete selection.current.drag;
+      sendPresence();
+    };
     // Указатель ушёл с карты, вкладка скрыта — курсор у остальных исчезает.
     const onLeave = () => { delete selection.current.x; delete selection.current.y; sendPresence(); };
     const onHidden = () => { if (document.hidden) onLeave(); };
@@ -188,6 +193,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     };
     window.addEventListener('tentacles:selection', onSelect);
     window.addEventListener('tentacles:pointer-world', onMove);
+    window.addEventListener('tentacles:drag', onDrag);
     document.documentElement.addEventListener('pointerleave', onLeave);
     window.addEventListener('blur', onLeave);
     document.addEventListener('visibilitychange', onHidden);
@@ -195,6 +201,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     return () => {
       alive = false; clearTimeout(reconnect); clearTimeout(heartbeat);
       window.removeEventListener('tentacles:selection', onSelect); window.removeEventListener('tentacles:pointer-world', onMove);
+      window.removeEventListener('tentacles:drag', onDrag); delete selection.current.drag;
       document.documentElement.removeEventListener('pointerleave', onLeave); window.removeEventListener('blur', onLeave); document.removeEventListener('visibilitychange', onHidden);
       wsRef.current?.close(); wsRef.current = null; membersRef.current = []; peersRef.current = [];
       window.dispatchEvent(new CustomEvent('tentacles:presence', { detail: { peers: [], members: [], connected: false } }));

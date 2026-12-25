@@ -22,6 +22,8 @@ import { addComment, commentCounts, deleteComment, listComments } from './commen
 import { acceptInvite, bootstrap, calendar, createInvite, createProject, deleteProject, directory, editProject, getProject, heartbeat, importProjects, importSealed, listMembers, listVersions, previewInvite, removeMember, removeUntouchedDemo, restoreVersion, revokeInvite, roleFor } from './projects';
 import { createPairCode, createRecoveryKey, listDevices, recoverWithKey, redeemPairCode, revokeDevice, revokeOtherDevices } from './devices';
 import { changeRole, dropDraft, publication, publishProject, readDraft, readPublished, restoreProject, saveDraft, servePublishedFile, trashList, unpublishProject } from './sharing';
+import { AI_PURPOSES, type AiPurpose } from '../ai-text';
+import { aiStatus, MAX_AI_BYTES, runAi } from './ai';
 import { listBackups, maintenance, restoreBackup, snapshotProject } from './backups';
 import { listBackups as listBackupFiles, runBackupJob } from './ops';
 import { readAudit, readSecurityEvents } from './security';
@@ -57,6 +59,20 @@ async function dispatch(req: Request, { params }: Context) {
     if (method === 'GET') return reply(await pushState(session.device.id));
     if (method === 'POST') return reply(await subscribePush(session.profile.id, session.device.id, input(z.object({ endpoint: z.string().min(10).max(2000) }), await readJson(req)).endpoint));
     if (method === 'DELETE') return reply(await unsubscribePush(session.profile.id, session.device.id));
+  }
+  if (route === 'ai') {
+    const actor = await requireProfile(req);
+    if (id === 'status' && method === 'GET') return reply(await aiStatus());
+    if (id === 'run' && method === 'POST') {
+      const text = z.string().max(200_000);
+      const body = input(z.object({
+        kind: z.enum(['generate', 'chat']), purpose: z.enum(Object.keys(AI_PURPOSES) as [AiPurpose, ...AiPurpose[]]), scope: z.union([uuid, z.literal('chat'), z.literal('local')]),
+        content: z.boolean(), batch: uuid, system: text.optional(), prompt: text.optional(), json: z.boolean().optional(), stream: z.boolean().optional(),
+        messages: z.array(z.object({ role: z.enum(['system', 'user', 'assistant']), content: text })).min(1).max(200).optional(),
+      }).refine((b) => (b.kind === 'chat' ? b.messages : b.prompt?.trim()), 'Пустой запрос к ИИ.'), await readJson(req, MAX_AI_BYTES));
+      if (body.scope !== 'chat' && body.scope !== 'local') await roleFor(body.scope, actor.id);
+      return runAi(req, actor, body.scope, body);
+    }
   }
   if (route === 'calendar' && method === 'GET') return reply(await calendar((await requireProfile(req)).id));
   if (route === 'directory' && path.length === 1 && method === 'GET') {

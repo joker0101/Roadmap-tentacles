@@ -1,6 +1,6 @@
 import { GitBranch } from 'lucide-react';
 import type { ThemeDef } from '../types/mindmap';
-import type { TaskRollup } from '../utils/mindLayout';
+import { percentOf, type TaskRollup } from '../utils/mindLayout';
 import { TentaclesLogo } from './EuropaLogo';
 
 export function ProjectSummary({ title, stats, projects, hours, theme, onOpenHome }: {
@@ -11,7 +11,7 @@ export function ProjectSummary({ title, stats, projects, hours, theme, onOpenHom
   theme: ThemeDef;
   onOpenHome?: () => void;
 }) {
-  const percent = stats.total ? Math.round(stats.done / stats.total * 100) : 0;
+  const percent = percentOf(stats);
   return (
     <header aria-label="Сводка проекта" data-testid="project-summary" className="fixed inset-x-0 top-0 z-30 grid h-10 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-3 tabular-nums backdrop-blur-md sm:gap-4 sm:px-5" style={{ background: theme.surface, borderColor: theme.border, color: theme.text }}>
       {/* Left: project name and readiness */}
@@ -19,7 +19,7 @@ export function ProjectSummary({ title, stats, projects, hours, theme, onOpenHom
         <GitBranch size={13} className="hidden shrink-0 sm:block" style={{ color: theme.accent }} />
         <span className="hidden shrink-0 lg:inline" style={{ color: theme.textMuted }}>Сводка</span>
         <span className="hidden min-w-0 truncate text-xs font-semibold md:inline" title={title}>{title}</span>
-        <span className="flex shrink-0 items-center gap-2" style={{ color: theme.textMuted }} title={`Выполнено задач: ${stats.done} из ${stats.total}`}>
+        <span className="flex shrink-0 items-center gap-2" style={{ color: theme.textMuted }} title={percent === 100 ? 'Проект готов' : `${stats.tasks ? 'Выполнено задач' : 'Готово узлов'}: ${stats.done} из ${stats.total}`}>
           <span role="progressbar" aria-label="Готовность проекта" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1 w-10 overflow-hidden rounded-full sm:w-20" style={{ background: theme.borderStrong }}>
             <span className="block h-full rounded-full transition-[width] duration-300" style={{ width: `${percent}%`, background: theme.accent }} />
           </span>

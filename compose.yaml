@@ -50,6 +50,14 @@ services:
       # Бэкапы из кабинета владельца и журнал безопасности (см. backup service и data/logs).
       BACKUP_DIR: /data/backups
       SECURITY_LOG_DIR: /data/logs
+      # ИИ: только локальный Ollama на этом компьютере (см. .env.docker.example).
+      TENTACLES_IN_DOCKER: '1'
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.8:27b}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     user: '${APP_UID:-1000}:${APP_GID:-1000}'
     volumes:
       - type: bind

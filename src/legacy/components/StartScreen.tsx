@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize, Minimize,   ArrowRight,
   CalendarDays,
-  LayoutTemplate,
+  LayoutGrid,
   FolderOpen,
   LoaderCircle,
   Lock,
@@ -14,16 +14,14 @@ import { Maximize, Minimize,   ArrowRight,
   Users,
   X,
 } from 'lucide-react';
-import { BRANCH_COLORS, MindMapDoc, ThemeDef } from '../types/mindmap';
+import { BRANCH_COLORS, type BranchColorId, MindMapDoc, type NodeSide, ThemeDef } from '../types/mindmap';
 import {
   PresetId,
   ROADMAP_PRESETS,
-  RoadmapPreset,
   countPresetTasks,
 } from '../data/buildMindMaps';
 import { CalendarView, type CalendarSource } from './CalendarView';
-import { TemplateDialog } from './TemplateDialog';
-import type { TemplateId } from '../data/mapTemplates';
+import { MAP_TEMPLATES, templateBranches, type TemplateId } from '../data/mapTemplates';
 import { TentaclesLogo } from './EuropaLogo';
 import { playSound } from '../utils/sound';
 import { mapBadge } from '@/collab/map-status';
@@ -44,7 +42,7 @@ interface StartScreenProps {
   localMaps: MindMapDoc[];
   sharedProjects: ProjectSummary[];
   inviteToken: string | null;
-  onSelectPreset: (presetId: PresetId) => void;
+  onSelectPreset: (presetId: PresetId, dates?: boolean) => void;
   onCreateBlank: (title: string) => void;
   onCreateTemplate: (id: TemplateId, title: string, dates: boolean) => void;
   onOpenLocalMap: (mapId: string) => void;
@@ -74,9 +72,8 @@ interface Geometry {
   /** Начало каждой строки созданных карт: к ней прикрепляется отдельное щупальце. */
   userRowStarts: Pt[];
   row1Left: Pt | null;
-  row1Bridge: { x0: number; y0: number; x1: number; y1: number } | null;
   row2Left: Pt | null;
-  row2Bridge: { x0: number; y0: number; x1: number; y1: number } | null;
+  presetBridges: Array<{ x0: number; y0: number; x1: number; y1: number }>;
   openBtnLeft: Pt | null;
 }
 
@@ -201,8 +198,18 @@ function buildBridgePath(x0: number, y0: number, x1: number, y1: number, spread:
   ].join(' ');
 }
 
+interface TemplateCard { id: string; template?: TemplateId; title: string; tag: string; about: string; accent: string; branches: Array<{ label: string; color: BranchColorId; side: NodeSide }>; tasks: number }
+const TEMPLATE_CARDS: TemplateCard[] = [
+  ...ROADMAP_PRESETS.map((p) => ({ id: p.id, title: p.title, tag: p.tag, about: p.description, accent: p.accent, branches: p.branches, tasks: countPresetTasks(p) })),
+  ...MAP_TEMPLATES.map((t) => ({ id: t.id, template: t.id, title: t.title, tag: t.tag, about: t.about.replaceAll(' → ', ', '), accent: t.accent, branches: templateBranches(t), tasks: t.stages.reduce((n, s) => n + s[3].reduce((k, x) => k + x[1].length, 0), 0) })),
+];
+function plural(n: number, one: string, few: string, many: string) {
+  const d = n % 10, h = n % 100;
+  return `${n} ${d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many}`;
+}
+
 /** Векторная миниатюра пресета в стиле холста ТЕНТАКЛИ. */
-function PresetMiniature({ preset }: { preset: RoadmapPreset }) {
+function PresetMiniature({ preset }: { preset: TemplateCard }) {
   const right = preset.branches.filter((b) => b.side === 'right');
   const left = preset.branches.filter((b) => b.side === 'left');
   const yPos = (idx: number, total: number) => (total <= 1 ? 42 : 42 - 24 + (idx / (total - 1)) * 48);
@@ -361,10 +368,18 @@ export function StartScreen({
   // Create custom map modal (triggered by "+" on Tentacle 1)
   const [createOpen, setCreateOpen] = useState(false);
   const [calendar, setCalendar] = useState<CalendarSource[] | null>(null);
-  const [templateOpen, setTemplateOpen] = useState(false);
-  useEffect(() => { const open = (e: Event) => { if ((e as CustomEvent<string>).detail === 'template') setTemplateOpen(true); else setCreateOpen(true); }; window.addEventListener('tentacles:new-map', open); return () => window.removeEventListener('tentacles:new-map', open); }, []);
-  const closeTemplate = useCallback(() => setTemplateOpen(false), []);
-  const closeCalendar = useCallback(() => setCalendar(null), []);
+  const [tab, setTab] = useState<'maps' | 'calendar'>('maps');
+  const [dates, setDates] = useState(false);
+  useEffect(() => {
+    const open = (e: Event) => {
+      setTab('maps');
+      if ((e as CustomEvent<string>).detail === 'template') setTimeout(() => document.getElementById('templates')?.scrollIntoView({ behavior: 'smooth' }), 50);
+      else setCreateOpen(true);
+    };
+    window.addEventListener('tentacles:new-map', open);
+    return () => window.removeEventListener('tentacles:new-map', open);
+  }, []);
+  const closeCalendar = useCallback(() => setTab('maps'), []);
   const [customTitle, setCustomTitle] = useState('');
 
   // Invite acceptance modal when a friend opens #invite=... link
@@ -564,10 +579,9 @@ export function StartScreen({
 
     const hb = rel(hr);
     const pr = plusRef.current ? rel(plusRef.current.getBoundingClientRect()) : null;
-    const p0 = presetRefs.current[0] ? rel(presetRefs.current[0].getBoundingClientRect()) : null;
-    const p1 = presetRefs.current[1] ? rel(presetRefs.current[1].getBoundingClientRect()) : null;
-    const p2 = presetRefs.current[2] ? rel(presetRefs.current[2].getBoundingClientRect()) : null;
-    const p3 = presetRefs.current[3] ? rel(presetRefs.current[3].getBoundingClientRect()) : null;
+    const cards = presetRefs.current.map((el) => (el?.isConnected ? rel(el.getBoundingClientRect()) : null));
+    const p0 = cards[0], p4 = cards[4];
+    const presetBridges = cards.slice(1).flatMap((c, i) => { const p = cards[i]; return p && c && Math.abs(p.cy - c.cy) < 40 && c.left > p.right - 4 ? [{ x0: p.right - 2, y0: p.cy, x1: c.left + 2, y1: c.cy }] : []; });
     const ob = openBtnRef.current ? rel(openBtnRef.current.getBoundingClientRect()) : null;
 
     const userBridges: Geometry['userBridges'] = [];
@@ -615,12 +629,11 @@ export function StartScreen({
       userBridges,
       userRowStarts,
       row1Left: p0 ? { x: p0.left + 2, y: p0.cy } : null,
-      row1Bridge: p0 && p1 && Math.abs(p0.cy - p1.cy) < 40 ? { x0: p0.right - 2, y0: p0.cy, x1: p1.left + 2, y1: p1.cy } : null,
-      row2Left: p2 ? { x: p2.left + 2, y: p2.cy } : null,
-      row2Bridge: p2 && p3 && Math.abs(p2.cy - p3.cy) < 40 ? { x0: p2.right - 2, y0: p2.cy, x1: p3.left + 2, y1: p3.cy } : null,
+      row2Left: p4 ? { x: p4.left + 2, y: p4.cy } : null,
+      presetBridges,
       openBtnLeft: ob ? { x: ob.left + 4, y: ob.cy } : null,
     });
-  }, [topCards.length]);
+  }, [topCards.length, tab]);
 
   useLayoutEffect(() => {
     measure();
@@ -959,37 +972,8 @@ export function StartScreen({
               />
             ))}
 
-            {/* Organic bridge between Preset Row 1 cards */}
-            {geo.row1Bridge && (
-              <path
-                d={buildBridgePath(
-                  geo.row1Bridge.x0,
-                  geo.row1Bridge.y0,
-                  geo.row1Bridge.x1,
-                  geo.row1Bridge.y1,
-                  16,
-                  5.5,
-                  Math.sin(phase * 1.3 + 0.8) * 2.5
-                )}
-                fill="url(#st-bridge-cyan)"
-              />
-            )}
-
-            {/* Organic bridge between Preset Row 2 cards */}
-            {geo.row2Bridge && (
-              <path
-                d={buildBridgePath(
-                  geo.row2Bridge.x0,
-                  geo.row2Bridge.y0,
-                  geo.row2Bridge.x1,
-                  geo.row2Bridge.y1,
-                  16,
-                  5.5,
-                  Math.sin(phase * 1.3 + 2.1) * 2.5
-                )}
-                fill="url(#st-bridge-purple)"
-              />
-            )}
+            {/* Мостики между соседними шаблонами */}
+            {geo.presetBridges.map((b, i) => <path key={`pb-${i}`} d={buildBridgePath(b.x0, b.y0, b.x1, b.y1, 14, 5, Math.sin(phase * 1.3 + i) * 2.2)} fill={i < 3 ? 'url(#st-bridge-cyan)' : 'url(#st-bridge-purple)'} />)}
           </svg>
         )}
 
@@ -1069,20 +1053,11 @@ export function StartScreen({
                           ИИ-помощник для дорожных карт
                         </h2>
                         <span className="rounded-md border border-violet-400/25 bg-violet-400/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-violet-200">
-                          в разработке
+                          локально
                         </span>
                       </div>
                       <p className="mt-1.5 text-[10.5px] leading-relaxed text-slate-300/90">
-                        Поможет быстро собрать структуру проекта, предложит задачи и подскажет следующие шаги прямо в редакторе — в духе{' '}
-                        <a
-                          href="https://mind-map-online.ru/"
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="text-violet-200 underline decoration-violet-400/40 underline-offset-2 transition-colors hover:text-violet-100"
-                        >
-                          mind-map-online.ru
-                        </a>
-                        .
+                        Поможет быстро собрать структуру проекта, предложит задачи и подскажет следующие шаги прямо в редакторе. Модель работает на вашем компьютере, данные в интернет не уходят.
                       </p>
                     </div>
                   </div>
@@ -1095,10 +1070,11 @@ export function StartScreen({
         {/* ===== BRANCHES AREA (aligned right of the 4 vertical tentacle stems) ===== */}
         <div className="relative z-10 mt-7 flex flex-col gap-4 md:pl-[320px] lg:pl-[390px] xl:pl-[420px]">
           {/* ROW 1 — «+» и первая строка созданных карт: круг строго по середине плашек */}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" data-testid="start-template" onClick={() => setTemplateOpen(true)} className="flex items-center gap-2 rounded-full border border-indigo-400/40 bg-[#101c30]/90 px-4 py-2 text-[12.5px] font-semibold text-indigo-100 hover:border-cyan-300/70"><LayoutTemplate size={15} className="text-cyan-300" />Новая карта из шаблона</button>
-            <button type="button" data-testid="start-calendar" onClick={() => { void openCalendar(); }} className="flex items-center gap-2 rounded-full border border-indigo-400/40 bg-[#101c30]/90 px-4 py-2 text-[12.5px] font-semibold text-indigo-100 hover:border-cyan-300/70"><CalendarDays size={15} className="text-cyan-300" />Календарь</button>
-          </div>
+          <nav role="tablist" aria-label="Разделы начального экрана" className="flex w-fit items-center gap-1 rounded-2xl border border-indigo-400/25 bg-[#0e1a2d]/85 p-1">
+            {([['maps', 'Карты и шаблоны', LayoutGrid], ['calendar', 'Календарь', CalendarDays]] as const).map(([id, label, Icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id} data-testid={`start-${id}`} onClick={() => { playSound('toggle'); setTab(id); if (id === 'calendar') void openCalendar(); }} className={`flex items-center gap-2 rounded-xl px-4 py-2 text-[12.5px] font-semibold transition-colors ${tab === id ? 'bg-indigo-400/25 text-white' : 'text-slate-400 hover:text-slate-100'}`}><Icon size={15} className={tab === id ? 'text-cyan-300' : ''} />{label}</button>)}
+          </nav>
+          {tab === 'calendar' && calendar && <CalendarView embedded maps={calendar} onClose={closeCalendar} onOpen={onOpenNode} names={namesOf} />}
+          {tab === 'maps' && <>
           <section
             aria-label="Ваши и общие карты"
             onMouseEnter={() => setHoveredBranch(0)}
@@ -1156,85 +1132,41 @@ export function StartScreen({
             ))}
           </section>
 
-          {/* ROW 2 — Tentacle 2: Preset Row 1 (GameDev <-> Web/Mobile App) */}
-          <section
-            aria-label="Пресеты разработки"
-            onMouseEnter={() => setHoveredBranch(1)}
-            onMouseLeave={() => setHoveredBranch(null)}
-            className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:gap-10"
-          >
-            {ROADMAP_PRESETS.slice(0, 2).map((preset, i) => {
-              const tasks = countPresetTasks(preset);
-              return (
+          {/* Шаблоны: два ряда по четыре карточки, к каждому ряду своё щупальце */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-1">
+            <h2 id="templates" className="scroll-mt-6 text-[13px] font-bold text-slate-200">Шаблоны карт</h2>
+            <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-slate-400 hover:text-slate-200"><input type="checkbox" data-testid="template-dates" checked={dates} onChange={(e) => setDates(e.target.checked)} className="h-3.5 w-3.5 accent-cyan-300" />Расставить примерные сроки с сегодняшнего дня</label>
+          </div>
+          {[0, 4].map((from) => (
+            <section
+              key={from}
+              aria-label={from ? 'Шаблоны производства' : 'Шаблоны разработки и запуска'}
+              onMouseEnter={() => setHoveredBranch(from ? 2 : 1)}
+              onMouseLeave={() => setHoveredBranch(null)}
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+            >
+              {TEMPLATE_CARDS.slice(from, from + 4).map((card, i) => (
                 <button
-                  key={preset.id}
-                  ref={(el) => { presetRefs.current[i] = el; }}
+                  key={card.id}
+                  ref={(el) => { presetRefs.current[from + i] = el; }}
                   type="button"
-                  data-testid={`preset-card-${preset.id}`}
-                  onClick={() => onSelectPreset(preset.id)}
-                  className="group flex flex-col rounded-[26px] border border-sky-400/30 bg-[#0f1d31]/92 p-3.5 text-left shadow-[0_14px_34px_rgba(2,8,20,0.5)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-400/70 hover:bg-[#132540]"
+                  data-testid={`preset-card-${card.id}`}
+                  onClick={() => { playSound('open'); if (card.template) onCreateTemplate(card.template, '', dates); else onSelectPreset(card.id as PresetId, dates); }}
+                  className="group flex min-w-0 flex-col rounded-[22px] border border-sky-400/30 bg-[#0f1d31]/92 p-3 text-left shadow-[0_14px_34px_rgba(2,8,20,0.5)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-400/70 hover:bg-[#132540]"
                 >
-                  <PresetMiniature preset={preset} />
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    <span
-                      className="rounded-full px-2 py-0.5 font-mono text-[10px] font-medium"
-                      style={{ backgroundColor: `${preset.accent}1a`, color: preset.accent }}
-                    >
-                      {preset.tag}
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {preset.branches.length} ветвей · {tasks} задач
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-100 group-hover:text-white">{preset.title}</h3>
-                    <ArrowRight size={15} className="shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-300" />
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{preset.description}</p>
+                  <PresetMiniature preset={card} />
+                  <span className="mt-2.5 w-fit max-w-full truncate rounded-full px-2 py-0.5 font-mono text-[10px] font-medium" style={{ backgroundColor: `${card.accent}1a`, color: card.accent }}>{card.tag}</span>
+                  <span className="mt-1.5 flex items-start justify-between gap-2">
+                    <b className="text-sm font-semibold leading-snug text-slate-100 group-hover:text-white">{card.title}</b>
+                    <ArrowRight size={15} className="mt-0.5 shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-300" />
+                  </span>
+                  <span className="mt-1 flex-1 text-[11.5px] leading-relaxed text-slate-400">{card.about}</span>
+                  <span data-testid="preset-count" className="mt-2 font-mono text-[10px] text-slate-400">{plural(card.branches.length, 'ветвь', 'ветви', 'ветвей')} · {plural(card.tasks, 'задача', 'задачи', 'задач')}</span>
                 </button>
-              );
-            })}
-          </section>
-
-          {/* ROW 3 — Tentacle 3: Preset Row 2 (Launch <-> Study) */}
-          <section
-            aria-label="Пресеты запуска и обучения"
-            onMouseEnter={() => setHoveredBranch(2)}
-            onMouseLeave={() => setHoveredBranch(null)}
-            className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:gap-10"
-          >
-            {ROADMAP_PRESETS.slice(2, 4).map((preset, i) => {
-              const tasks = countPresetTasks(preset);
-              return (
-                <button
-                  key={preset.id}
-                  ref={(el) => { presetRefs.current[i + 2] = el; }}
-                  type="button"
-                  data-testid={`preset-card-${preset.id}`}
-                  onClick={() => onSelectPreset(preset.id)}
-                  className="group flex flex-col rounded-[26px] border border-indigo-400/30 bg-[#0f1d31]/92 p-3.5 text-left shadow-[0_14px_34px_rgba(2,8,20,0.5)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-fuchsia-400/65 hover:bg-[#132540]"
-                >
-                  <PresetMiniature preset={preset} />
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    <span
-                      className="rounded-full px-2 py-0.5 font-mono text-[10px] font-medium"
-                      style={{ backgroundColor: `${preset.accent}1a`, color: preset.accent }}
-                    >
-                      {preset.tag}
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {preset.branches.length} ветвей · {tasks} задач
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-100 group-hover:text-white">{preset.title}</h3>
-                    <ArrowRight size={15} className="shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-sky-300" />
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{preset.description}</p>
-                </button>
-              );
-            })}
-          </section>
+              ))}
+            </section>
+          ))}
+          </>}
         </div>
 
         {/* ===== BOTTOM LEFT — Tentacle 4: "ОТКРЫТЬ ПРОЕКТ" (JSON file) ===== */}
@@ -1281,8 +1213,6 @@ export function StartScreen({
         </footer>
       </div>
 
-      {templateOpen && <TemplateDialog onClose={closeTemplate} onCreate={onCreateTemplate} />}
-      {calendar && <CalendarView maps={calendar} onClose={closeCalendar} onOpen={onOpenNode} names={namesOf} />}
 
       {/* ===== MODAL: "+" Create Custom Map Name ===== */}
       {createOpen && (

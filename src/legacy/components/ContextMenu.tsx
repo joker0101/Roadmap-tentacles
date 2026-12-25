@@ -8,7 +8,9 @@ import {
   FileText,
   FoldHorizontal,
   GitBranchPlus,
+  Globe,
   Link2,
+  Palette,
   Paperclip,
   Pencil,
   Trash2,
@@ -47,6 +49,9 @@ interface ContextMenuProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onAi: () => void;
+  onIcon: () => void;
+  onTranslate: (kind: 'node' | 'tasks' | 'map') => void;
+  isCenter: boolean;
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -73,6 +78,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onDuplicate,
   onDelete,
   onAi,
+  onIcon,
+  onTranslate,
+  isCenter,
 }) => {
   useEffect(() => {
     const close = () => onClose();
@@ -90,7 +98,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const menuW = 224;
-  const menuH = 470;
+  const menuH = Math.min(600, vh - 20);
   const left = Math.min(x, vw - menuW - 10);
   const top = Math.max(8, Math.min(y, vh - menuH - 10));
 
@@ -128,7 +136,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   return (
     <div
-      className="animate-pop-in fixed z-50 w-[224px] rounded-xl border p-1.5 backdrop-blur-md select-none"
+      className="animate-pop-in thin-scroll fixed z-50 max-h-[calc(100vh-16px)] w-[224px] overflow-y-auto rounded-xl border p-1.5 backdrop-blur-md select-none"
       style={{
         left,
         top,
@@ -216,6 +224,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {sep}
       {item('🧠 Развить с ИИ', <Brain className="h-3.5 w-3.5" />, onAi)}
+      {item('🎨 Иконка', <Palette className="h-3.5 w-3.5" />, onIcon)}
+      {item('Перевести узел', <Globe className="h-3.5 w-3.5" />, () => onTranslate('node'))}
+      {item('Перевести с подзадачами', <Globe className="h-3.5 w-3.5" />, () => onTranslate('tasks'))}
+      {isCenter && item('Перевести всю карту', <Globe className="h-3.5 w-3.5" />, () => onTranslate('map'))}
       {!isRoot && (
         <>
           {sep}

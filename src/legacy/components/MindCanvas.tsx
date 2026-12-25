@@ -5,9 +5,11 @@ import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag, findMagnetTarget, previewDragLayout } from '../utils/dragLayout';
 import { MapArtwork } from './MapArtwork';
+import { MapBackdrop } from './MapBackgrounds';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
 import { resolveCollisions } from '../utils/collisionLayout';
-import type { Collaborator, NodeLock } from '@/collab/protocol';
+import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
+import { usePeerDrags } from '../utils/usePeerDrags';
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -53,6 +55,9 @@ interface MindCanvasProps {
   /** Low-power / touch devices: skip continuous tentacle sway. */
   reduceMotion?: boolean;
 }
+
+/** Сдвиг уходит остальным участникам; частоту ограничивает use-original-sync. */
+const shareDrag = (drag: PeerDrag | null) => window.dispatchEvent(new CustomEvent('tentacles:drag', { detail: drag }));
 
 export function MindCanvas(props: MindCanvasProps) {
   const { map, layout, stats, theme, camera, selectedId, editingId, filterInfo, linkFromId } = props;
@@ -100,11 +105,14 @@ export function MindCanvas(props: MindCanvasProps) {
     return () => cancelAnimationFrame(frame);
   }, [foldAnimation?.token]);
 
+  const peerDrags = usePeerDrags(map, Boolean(props.reduceMotion));
   const liveLayout = useMemo(() => {
     const base = foldAnimation ? buildFoldTransitionLayout(foldAnimation.plan, foldAnimation.progress) : layout;
-    if (!drag || foldAnimation) return base;
-    return resolveCollisions(previewDragLayout(map, base, drag), map, drag.id, drag.motion, base);
-  }, [map, layout, drag, foldAnimation]);
+    if ((!drag && !peerDrags.length) || foldAnimation) return base;
+    // Свой узел последним: его положение главнее чужого.
+    return [...peerDrags.filter((d) => d.id !== drag?.id && base.nodes[d.id]), ...(drag ? [drag] : [])]
+      .reduce((next, d) => resolveCollisions(previewDragLayout(map, next, d), map, d.id, d.motion, next), base);
+  }, [map, layout, drag, foldAnimation, peerDrags]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -297,7 +305,7 @@ export function MindCanvas(props: MindCanvasProps) {
     if (e.pointerType === 'touch') touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const start = world(e.clientX, e.clientY);
     const startClient = { x: e.clientX, y: e.clientY };
-    let dragging = false;
+    let dragging = false, dropped = false;
     let dragLockGranted = false;
     let lockAborted = false;
     let current: LiveDrag | null = null;
@@ -327,7 +335,7 @@ export function MindCanvas(props: MindCanvasProps) {
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
       current = { id: node.id, dx: pos.x - start.x, dy: pos.y - start.y, targetId, motion };
-      if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); });
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); if (current) shareDrag({ id: current.id, dx: current.dx, dy: current.dy, to: current.targetId }); });
     };
     const move = (ev: PointerEvent) => {
       if (ev.pointerId === e.pointerId) {
@@ -346,6 +354,7 @@ export function MindCanvas(props: MindCanvasProps) {
       window.removeEventListener('keydown', key);
       window.removeEventListener('blur', cancel);
       setDrag(null);
+      if (dragging && !dropped) shareDrag(null);
       propsRef.current.onDraggingChange(false);
       if (dragLockGranted) {
         dragLockGranted = false;
@@ -357,6 +366,8 @@ export function MindCanvas(props: MindCanvasProps) {
       if (ev.pointerId !== e.pointerId) return;
       if (dragging && !lockAborted) update(ev);
       const result = lockAborted ? null : current;
+      // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
+      if (result) { dropped = true; shareDrag({ id: result.id, dx: result.dx, dy: result.dy, to: result.targetId, end: true }); }
       release();
       cleanup();
       if (!result) return;
@@ -399,16 +410,7 @@ export function MindCanvas(props: MindCanvasProps) {
   return <div ref={containerRef} data-testid="mind-canvas" className="mind-canvas relative h-full w-full touch-none overflow-hidden select-none" style={{ backgroundColor: gradientCss ? appearance.gradient!.from : theme.canvasBg, backgroundImage: gradientCss ?? theme.canvasGlow, cursor: drag ? 'grabbing' : linkFromId ? 'crosshair' : panning ? 'grabbing' : 'grab' }} onPointerDown={startPan} onDoubleClick={(e) => { if (!(e.target as Element).closest('[data-node-id]')) zoomAtPoint(e.clientX, e.clientY, 1.5); }} onPointerMove={(e) => { const w = world(e.clientX, e.clientY); propsRef.current.onPointerWorld?.(w); if (linkFromId) setLinkCursor(w); }} onContextMenu={(e) => { e.preventDefault(); if ((e.target as Element).closest('[data-node-id]')) return; propsRef.current.onCanvasContextMenu(e.clientX, e.clientY, world(e.clientX, e.clientY)); }}>
     {/* viewBox performs native vector zoom. No transformed bitmap/compositor layer. */}
     <svg data-testid="map-svg" data-renderer="svg-viewbox" data-folding={foldAnimation ? 'true' : 'false'} width="100%" height="100%" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMinYMin meet" shapeRendering="geometricPrecision" textRendering="geometricPrecision" className="absolute inset-0" role="tree" aria-label={map.title}>
-      <defs>
-        <pattern id="map-background" width="28" height="28" patternUnits="userSpaceOnUse">
-          {appearance.background === 'grid' ? <path d="M 28 0 H 0 V 28" fill="none" stroke={canvasTheme.dotColor} strokeWidth="1" /> : <circle cx="1.2" cy="1.2" r="1.15" fill={canvasTheme.dotColor} />}
-        </pattern>
-        <pattern id="blueprint-background" width="100" height="100" patternUnits="userSpaceOnUse">
-          <path d="M20 0V100 M40 0V100 M60 0V100 M80 0V100 M0 20H100 M0 40H100 M0 60H100 M0 80H100" fill="none" stroke={canvasTheme.dotColor} strokeWidth=".5" strokeOpacity=".65" />
-          <path d="M100 0H0V100" fill="none" stroke={canvasTheme.accent} strokeWidth="1" strokeOpacity=".27" />
-        </pattern>
-      </defs>
-      {appearance.background !== 'plain' && <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill={appearance.style === 'blueprint' && appearance.background === 'grid' ? 'url(#blueprint-background)' : 'url(#map-background)'} pointerEvents="none" />}
+      <MapBackdrop background={appearance.background} theme={canvasTheme} id="map-background" x={vb.x} y={vb.y} w={vb.w} h={vb.h} />
       <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1 }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,

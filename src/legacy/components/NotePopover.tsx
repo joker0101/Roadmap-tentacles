@@ -31,6 +31,7 @@ interface NotePopoverProps {
   onUpdate: (patch: Partial<MindNode>) => void;
   onAttach: () => void;
   onAi: () => void;
+  onIcon: () => void;
   /** Ветку сейчас правит другой участник. */
   readOnly?: boolean;
   projectId: string | null;
@@ -47,6 +48,7 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
   onUpdate,
   onAttach,
   onAi,
+  onIcon,
   onRemoveAttachment,
   onClose,
   readOnly = false,
@@ -230,7 +232,10 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
             })}
           </div>
 
-          <button type="button" onClick={onAi} className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-400/15 py-2 text-[12px] font-semibold hover:bg-indigo-400/25" style={{ color: theme.text }}>🧠 Развить с ИИ</button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={onAi} className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-400/45 bg-indigo-400/15 py-2 text-[12px] font-semibold hover:bg-indigo-400/25" style={{ color: theme.text }}>🧠 Развить с ИИ</button>
+            <button type="button" onClick={onIcon} className="flex items-center justify-center gap-1.5 rounded-xl border py-2 text-[12px] font-semibold hover:bg-sky-500/10" style={{ borderColor: theme.border, color: theme.text }}>🎨 Иконка</button>
+          </div>
 
           <NodeTasks node={node} theme={theme} accentColor={accentColor} members={members} onUpdate={onUpdate} />
 

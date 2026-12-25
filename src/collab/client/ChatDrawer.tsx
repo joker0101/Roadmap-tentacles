@@ -36,6 +36,7 @@ import { api, copyText, downloadData, sendJson } from './api';
 import { addChatMember, chatBootstrap, chatMessages, chatPeople, createGroup, openOne, removeChatMember, sendChat, uploadChatFile, type Person } from './chat-client';
 import { attachmentBytes, useAttachmentUrl } from './files';
 import { GROUP_EMOJIS, QUICK_REACTIONS, TelegramEmojiPicker } from './TelegramEmojiPicker';
+import { ForeignText } from '@/legacy/components/AiParts';
 import { AuthPanel } from './AuthPanel';
 import { Avatar } from './Avatar';
 import { openAccount } from './AccountCabinet';
@@ -812,6 +813,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
       {/* Separate Floating Draggable & Resizable Chat Window */}
       {typeof document !== 'undefined' && open && createPortal(
         <aside
+          data-ai-scope="chat"
           ref={chatWindowRef}
           data-testid="chat-drawer"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1241,7 +1243,7 @@ export function ChatDrawer({ theme }: { theme: ThemeLike }) {
 
                               {msg.text && (
                                 <p className="whitespace-pre-wrap break-words leading-relaxed" style={{ color: theme.text }}>
-                                  {msg.text}
+                                  <ForeignText id={`chat:${msg.id}`} text={msg.text} />
                                 </p>
                               )}
 

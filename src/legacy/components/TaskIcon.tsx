@@ -22,9 +22,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+import { MDI_ICONS } from '../data/mdiIcons';
 import { TENTACLE_ICON_LABELS, TentacleArt, type TentacleArtId } from './TentacleIcons';
 
-export interface IconEntry { id: string; label: string; category: string; component?: LucideIcon; emoji?: string; art?: TentacleArtId }
+export interface IconEntry {
+  /** Содержимое svg из набора Iconify. */
+  body?: string;
+  topics?: string[]; id: string; label: string; category: string; component?: LucideIcon; emoji?: string; art?: TentacleArtId }
 const vectors: Array<[string, string, string, LucideIcon]> = [
   ['rocket', 'Ракета полёт', 'Космос', Rocket], ['orbit', 'Орбита', 'Космос', Orbit],
   ['satellite', 'Спутник связь', 'Космос', Satellite], ['planet', 'Планета', 'Космос', Globe],
@@ -114,14 +118,29 @@ const emojiGroups: Array<[string, string]> = [
   ['Планирование', '🎯 ✅ ☑️ ⚠️ ❓ ❗ 🏁 🚩 📌 📍 🗂️ 📦 📅 ⏳ ⏱️ 🕒 🏆 🥇 💯 💬 💡 ❤️ 🟢 🟡 🔴'],
 ];
 
+/** Темы: значок может стоять сразу в нескольких разделах. */
+const TOPICS: Array<[topic: string, ids: string]> = [
+  ['3D-печать', 'v:printer v:box v:layers v:ruler v:cylinder v:thermometer v:snow 🧊 📐 📏 🧱 🧵 🔥'],
+  ['Электроника', 'v:cpu v:circuit v:cable v:plug v:battery v:zap v:radio v:signal v:wifi 🔋 ⚡ 🔌 💡 📡 📱 🔦'],
+  ['Дизайн', 'v:palette v:brush v:paint v:pencil v:shapes v:image v:aperture v:eye 🎨 🖌️ ✏️ 🖼️ 💎'],
+  ['Код', 'v:code v:terminal v:binary v:database v:git v:workflow v:blocks v:file-code v:bot 💻 🖥️ ⌨️ 💾 🤖 🧩'],
+  ['Тесты', 'v:bug v:flask v:beaker v:microscope v:check v:checks v:gauge 🐛 🔍 ✅ ☑️ 🧬'],
+  ['Риски', 'v:warning v:shield v:flame v:lock ⚠️ ❗ ❓ 🔥 🧯 🛡️ 🔴'],
+  ['Сроки', 'v:calendar v:clock v:timer v:alarm v:hourglass v:milestone v:flag 📅 ⏳ ⏱️ 🕒 🏁 🚩'],
+];
+
 const ALL_ICONS: IconEntry[] = [
   ...TENTACLE_ICON_LABELS.map(([art, label]) => ({ id: `t:${art}`, label, category: 'Тентакли', art })),
   ...vectors.map(([id, label, category, component]) => ({ id: `v:${id}`, label, category, component })),
+  ...MDI_ICONS.map(([id, label, category, body]) => ({ id: `m:${id}`, label, category, body })),
   ...emojiGroups.flatMap(([category, emojis]) => emojis.split(' ').map((emoji) => ({ id: emoji, emoji, label: `${category} ${emoji}`, category: 'Эмодзи' }))),
 ];
 export const ICON_CATALOG: IconEntry[] = Array.from(new Map(ALL_ICONS.map((entry) => [entry.id, entry])).values());
 const ICONS = new Map(ICON_CATALOG.map((i) => [i.id, i]));
-export const ICON_CATEGORIES = ['Все', 'Тентакли', 'Космос', 'Инженерия', '3D и арт', 'Мир и жизнь', 'Разработка', 'Звук и сюжет', 'Планирование', 'Эмодзи'];
+for (const [topic, ids] of TOPICS) for (const id of ids.split(' ')) { const entry = ICONS.get(id); if (entry && entry.category !== topic) (entry.topics ??= []).push(topic); }
+/** Из этого списка выбирает ИИ: одни эмодзи. */
+export const EMOJI_LIST = ICON_CATALOG.filter((i) => i.emoji).map((i) => i.id);
+export const ICON_CATEGORIES = ['Все', 'Инженерия', '3D-печать', 'Электроника', 'Космос', 'Дизайн', 'Код', 'Тесты', 'Риски', 'Сроки', 'Тентакли', '3D и арт', 'Мир и жизнь', 'Разработка', 'Звук и сюжет', 'Планирование', 'Эмодзи'];
 
 export function iconLabel(value: string) { return ICONS.get(value)?.label ?? value; }
 
@@ -132,6 +151,7 @@ export function TaskIcon({ value, size = 16, color = 'currentColor', inSvg = fal
     const Icon = entry.component;
     return <Icon width={size} height={size} color={color} strokeWidth={1.8} />;
   }
+  if (entry?.body) return <svg viewBox="0 0 24 24" width={size} height={size} color={color} aria-hidden="true" dangerouslySetInnerHTML={{ __html: entry.body }} />;
   if (inSvg) return <text x={size / 2} y={size / 2} textAnchor="middle" dominantBaseline="central" fontSize={size} fontFamily="Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif">{entry?.emoji ?? value}</text>;
   return <span style={{ fontSize: size, lineHeight: 1 }}>{entry?.emoji ?? value}</span>;
 }

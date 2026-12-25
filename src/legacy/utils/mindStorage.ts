@@ -3,6 +3,7 @@ import { store } from '@/collab/client/store';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { jpegToPdf } from './pdf';
 import { MapArtwork } from '../components/MapArtwork';
+import { MapBackdrop } from '../components/MapBackgrounds';
 import { iconLabel } from '../components/TaskIcon';
 import { getAppearance, getCanvasTheme } from './mapAppearance';
 import {
@@ -307,6 +308,7 @@ export function buildExportSvg(map: MindMapDoc, themeId: ThemeId): {
   const width = Math.ceil(layout.bounds.width + pad * 2);
   const height = Math.ceil(layout.bounds.height + pad * 2);
   const artwork = renderToStaticMarkup(createElement(MapArtwork, { map, layout, stats, theme, appearance }));
+  const backdrop = renderToStaticMarkup(createElement(MapBackdrop, { background: appearance.background, theme, id: 'export-pattern', x, y, w: width, h: height }));
   const gradient = appearance.gradient;
   const radians = (gradient?.angle ?? 0) * Math.PI / 180;
   const dx = Math.sin(radians), dy = -Math.cos(radians);
@@ -314,7 +316,7 @@ export function buildExportSvg(map: MindMapDoc, themeId: ThemeId): {
   const cx = x + width / 2, cy = y + height / 2;
   const fill = gradient ? 'url(#export-background)' : theme.canvasBg;
   const defs = gradient ? `<defs><linearGradient id="export-background" gradientUnits="userSpaceOnUse" x1="${cx - dx * reach}" y1="${cy - dy * reach}" x2="${cx + dx * reach}" y2="${cy + dy * reach}"><stop stop-color="${gradient.from}"/><stop offset="1" stop-color="${gradient.to}"/></linearGradient></defs>` : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">${defs}<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${fill}"/>${artwork}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">${defs}<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${fill}"/>${backdrop}${artwork}</svg>`;
   return { svg, width, height };
 }
 
