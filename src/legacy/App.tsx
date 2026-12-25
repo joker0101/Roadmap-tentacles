@@ -104,6 +104,8 @@ import { AiAssist } from './components/AiAssist';
 import { AiChat } from './components/AiChat';
 import { IconDialog } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
+import { SelectionToolbar, setSelectionHandlers, type SelectionTarget } from './components/SelectionToolbar';
+import { showTranslation, shownText } from '@/collab/client/ai';
 import { setAiScope, type AiScope } from '@/collab/client/ai';
 import { CalendarView } from './components/CalendarView';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
@@ -283,6 +285,8 @@ export function App() {
     id: string;
     x: number;
     y: number;
+    /** 8.08: меню открыто долгим нажатием на касании. */
+    touch?: boolean;
   } | null>(null);
 
   const [topMenu, setTopMenu] = useState<TopMenu>('none');
@@ -1894,6 +1898,43 @@ export function App() {
     return { applied: good.length, skipped: result.nodes.length - good.length };
   };
   const aiTarget = selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId;
+
+  // 8.08: «Заменить» на плашке выделения — узел, задача, комментарий (у себя), поле.
+  const activeMapRef = useRef(activeMap);
+  activeMapRef.current = activeMap;
+  useEffect(() => {
+    const put = (text: string, part: string, next: string) => (text.includes(part) ? text.replace(part, () => next) : null);
+    setSelectionHandlers({
+      notice: (text) => showToast(text, 'info'),
+      replace: (t: Exclude<SelectionTarget, { kind: 'shown' }>, next: string) => {
+        if (t.kind === 'field') return false;
+        const nodes = activeMapRef.current.nodes;
+        if (t.kind === 'node') {
+          const n = nodes[t.nodeId];
+          const text = n ? put(n.text, t.text, next) : null;
+          if (text === null || !text.trim()) return false;
+          patchNode(t.nodeId, { text: text.slice(0, 400) }, true);
+          return true;
+        }
+        if (t.kind === 'task') {
+          const n = Object.values(nodes).find((x) => x.tasks?.some((k) => k.id === t.taskId));
+          const k = n?.tasks?.find((x) => x.id === t.taskId);
+          const text = k ? put(k.text, t.text, next) : null;
+          if (!n || text === null || !text.trim()) return false;
+          patchNode(n.id, { tasks: n.tasks!.map((x) => (x.id === t.taskId ? { ...x, text: text.slice(0, 500) } : x)) }, true);
+          return true;
+        }
+        const key = `comment:${t.commentId}`;
+        const now = shownText(key, t.original) ?? t.original;
+        const text = put(now, t.text, next);
+        if (text === null) return false;
+        showTranslation(key, t.original, text);
+        showToast('Комментарий изменён только на этом устройстве: правка чужих сообщений на сервере не предусмотрена.', 'info');
+        return true;
+      },
+    });
+    return () => setSelectionHandlers(null);
+  }, [patchNode, showToast]);
   const insertAiNode = (answer: string) => {
     const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
     const res = addChildNode(activeMap, aiTarget, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
@@ -2046,6 +2087,7 @@ export function App() {
         onPlaceNode={handlePlaceNode}
         onDraggingChange={setDragging}
         onOpenContextMenu={(id, x, y) => { setSelectedId(id); setContextMenu({ id, x, y }); }}
+        onLongPress={(id, x, y) => { setSelectedId(id); setCanvasMenu(null); setContextMenu({ id, x, y, touch: true }); }}
         onOpenNote={toggleNoteForNode}
         onCompleteLink={handleCompleteLink}
         onHoverLink={setHoveredLinkId}
@@ -2495,8 +2537,9 @@ export function App() {
           <Search className="h-3.5 w-3.5" />
         </button>
 
-        <ServerStatus theme={theme} />
-        <span className="mx-0.5 h-4 w-px" style={{ backgroundColor: theme.border }} />
+        {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
+        <div className="max-[767px]:hidden"><ServerStatus theme={theme} /></div>
+        <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}
         <button
@@ -2553,7 +2596,7 @@ export function App() {
           onClick={toggleFullscreen}
           title={isFullscreen ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран'}
           aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран'}
-          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+          className="flex h-7 w-7 max-[767px]:hidden items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
         >
           {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
         </button>
@@ -2709,6 +2752,7 @@ export function App() {
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}
+      <SelectionToolbar />
 
       {noteNode && (
         <NotePopover
@@ -2772,6 +2816,8 @@ export function App() {
           onIcon={() => setIconNodeId(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
+          touch={contextMenu.touch}
+          onAddTask={() => { toggleNoteForNode(ctxNode.id); window.dispatchEvent(new CustomEvent('tentacles:focus-new-task')); }}
         />
       )}
 

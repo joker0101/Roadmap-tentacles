@@ -1115,7 +1115,7 @@ export function StartScreen({
                   <span className="block text-xs text-slate-400">Нажмите «+», чтобы задать название и начать с чистого холста</span>
                 </button>
               ) : (
-                <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="template-grid grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   {cardRows[0].map((card, idx) => renderTopCard(card, idx))}
                 </div>
               )}
@@ -1125,7 +1125,7 @@ export function StartScreen({
             {cardRows.slice(1).map((row, rowIndex) => (
               <div key={`card-row-${rowIndex + 1}`} className="mt-4 flex items-center gap-4">
                 <div aria-hidden="true" className="h-14 w-14 shrink-0" />
-                <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="template-grid grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   {row.map((card, cardIndex) => renderTopCard(card, 4 * (rowIndex + 1) + cardIndex))}
                 </div>
               </div>
@@ -1143,7 +1143,7 @@ export function StartScreen({
               aria-label={from ? 'Шаблоны производства' : 'Шаблоны разработки и запуска'}
               onMouseEnter={() => setHoveredBranch(from ? 2 : 1)}
               onMouseLeave={() => setHoveredBranch(null)}
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+              className="preset-grid grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
             >
               {TEMPLATE_CARDS.slice(from, from + 4).map((card, i) => (
                 <button

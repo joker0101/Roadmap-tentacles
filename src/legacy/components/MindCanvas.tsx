@@ -10,6 +10,7 @@ import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan
 import { resolveCollisions } from '../utils/collisionLayout';
 import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
 import { usePeerDrags } from '../utils/usePeerDrags';
+import { isCoarsePointer, isSnapEnabled, snapPoint, vibrate } from '../utils/device';
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -54,10 +55,31 @@ interface MindCanvasProps {
   appearanceOverride?: MapAppearance;
   /** Low-power / touch devices: skip continuous tentacle sway. */
   reduceMotion?: boolean;
+  /** 8.08: long press (500 мс) на узле → контекстное меню. */
+  onLongPress?: (id: string, clientX: number, clientY: number) => void;
 }
 
 /** Сдвиг уходит остальным участникам; частоту ограничивает use-original-sync. */
 const shareDrag = (drag: PeerDrag | null) => window.dispatchEvent(new CustomEvent('tentacles:drag', { detail: drag }));
+
+/** 8.08: после long press Chrome присылает синтетический click на месте пальца. Меню открыто под пальцем,
+ *  поэтому этот click попадал бы в первый пункт меню. Гасим ровно один такой click; любое новое нажатие его сбрасывает. */
+let swallowSyntheticClick = false;
+let longPressClickBlockUntil = 0;
+const blockAfterLongPress = (e: Event) => {
+  if (performance.now() >= longPressClickBlockUntil) return;
+  if (!(e.target as Element | null)?.closest?.('[data-node-id]')) return;
+  e.stopPropagation(); e.preventDefault();
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener('click', (e) => {
+    if (!swallowSyntheticClick) return;
+    swallowSyntheticClick = false;
+    e.stopPropagation(); e.preventDefault();
+  }, true);
+  window.addEventListener('pointerdown', () => { swallowSyntheticClick = false; }, true);
+  window.addEventListener('dblclick', blockAfterLongPress, true);
+}
 
 export function MindCanvas(props: MindCanvasProps) {
   const { map, layout, stats, theme, camera, selectedId, editingId, filterInfo, linkFromId } = props;
@@ -78,8 +100,21 @@ export function MindCanvas(props: MindCanvasProps) {
   const [activeLink, setActiveLink] = useState<{ link: MindLink; x: number; y: number } | null>(null);
   const [linkLabel, setLinkLabel] = useState('');
   const previousLayoutRef = useRef<{ map: MindMapDoc; layout: MindLayoutResult } | null>(null);
+  const lastCanvasTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const lastNodeTap = useRef<{ id: string; t: number; x: number; y: number } | null>(null);
+  const [touch, setTouch] = useState(() => isCoarsePointer() || window.innerWidth < 768);
   const [foldAnimation, setFoldAnimation] = useState<{ plan: FoldTransitionPlan; startedAt: number; progress: number; token: number } | null>(null);
   const appearance = props.appearanceOverride ?? getAppearance(map);
+  // 8.08: на сенсорном устройстве масштаб ограничен 0.5×–3×.
+  const zoomBounds = () => (touchRef.current ? { min: 0.5, max: 3 } : { min: 0.05, max: 4 });
+  const touchRef = useRef(touch);
+  touchRef.current = touch;
+  useEffect(() => {
+    const update = () => setTouch(isCoarsePointer() || window.innerWidth < 768);
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => { window.removeEventListener('resize', update); window.removeEventListener('orientationchange', update); };
+  }, []);
   useLayoutEffect(() => {
     const previous = previousLayoutRef.current;
     previousLayoutRef.current = { map, layout };
@@ -139,7 +174,8 @@ export function MindCanvas(props: MindCanvasProps) {
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       propsRef.current.onCameraChange((c) => {
         if (e.shiftKey && !e.ctrlKey) return { ...c, x: c.x - (e.deltaY || e.deltaX) };
-        const zoom = Math.min(4, Math.max(Math.min(.05, c.zoom), c.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? .008 : .0014))));
+        const zb = touchRef.current ? { min: 0.5, max: 3 } : { min: .05, max: 4 };
+        const zoom = Math.min(zb.max, Math.max(Math.min(zb.min, c.zoom), c.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? .008 : .0014))));
         const ratio = zoom / c.zoom;
         return { zoom, x: x - (x - c.x) * ratio, y: y - (y - c.y) * ratio };
       });
@@ -176,6 +212,19 @@ export function MindCanvas(props: MindCanvasProps) {
 
   const startPan = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
+    // 8.08: HTML-подпись узла на касании — нативное выделение, холст не тянется.
+    if ((e.target as Element).closest?.('[data-node-label]')) return;
+    // 8.08: двойной тап по пустому месту → масштаб 1× (на касании, где dblclick ненадёжен).
+    if (e.pointerType === 'touch' && e.button === 0 && !(e.target as Element).closest('[data-node-id]')) {
+      const now = performance.now();
+      if (lastCanvasTap.current && now - lastCanvasTap.current.t < 320 && Math.hypot(e.clientX - lastCanvasTap.current.x, e.clientY - lastCanvasTap.current.y) < 30) {
+        lastCanvasTap.current = null;
+        e.preventDefault();
+        resetZoom(e.clientX, e.clientY);
+        return;
+      }
+      lastCanvasTap.current = { t: now, x: e.clientX, y: e.clientY };
+    }
     if (editingId) finishEdit();
     setActiveLink(null);
     if (e.pointerType === 'touch') {
@@ -250,7 +299,8 @@ export function MindCanvas(props: MindCanvasProps) {
       const dist = Math.max(10, Math.hypot(nowPts[1].x - nowPts[0].x, nowPts[1].y - nowPts[0].y));
       const midX = (nowPts[0].x + nowPts[1].x) / 2 - rectNow.left;
       const midY = (nowPts[0].y + nowPts[1].y) / 2 - rectNow.top;
-      const zoom = Math.min(4, Math.max(0.05, ps.camera.zoom * (dist / ps.dist)));
+      const zb = zoomBounds();
+      const zoom = Math.min(zb.max, Math.max(zb.min, ps.camera.zoom * (dist / ps.dist)));
       const ratio = zoom / ps.camera.zoom;
       propsRef.current.onCameraChange({
         zoom,
@@ -286,6 +336,20 @@ export function MindCanvas(props: MindCanvasProps) {
     if (e.pointerType === 'touch' && touchPointsRef.current.size >= 1) return;
     e.stopPropagation();
     if (e.button !== 0 || editingId === node.id) return;
+    // 8.08: касание подписи узла — нативное выделение текста, узел не тянется.
+    if (e.pointerType === 'touch' && (e.target as Element).closest?.('[data-node-label]')) return;
+    // 8.08: двойной тап по узлу → редактор узла.
+    if (e.pointerType === 'touch') {
+      const now = performance.now(), prev = lastNodeTap.current;
+      if (prev && prev.id === node.id && now - prev.t < 320 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 30) {
+        lastNodeTap.current = null;
+        e.preventDefault();
+        props.onSelect(node.id);
+        props.onStartEdit(node.id);
+        return;
+      }
+      lastNodeTap.current = { id: node.id, t: now, x: e.clientX, y: e.clientY };
+    }
     e.preventDefault();
     if (editingId) finishEdit();
     setActiveLink(null);
@@ -311,10 +375,26 @@ export function MindCanvas(props: MindCanvasProps) {
     let current: LiveDrag | null = null;
     let last = start;
     let queued = 0;
+    // 8.08: long press 500 мс на касании → контекстное меню узла + вибрация.
+    let longPressTimer = 0, longPressed = false;
+    if (e.pointerType === 'touch' && !linkFromId) {
+      const lpX = e.clientX, lpY = e.clientY;
+      longPressTimer = window.setTimeout(() => {
+        longPressed = true;
+        longPressClickBlockUntil = performance.now() + 700; // после отпускания Chrome шлёт dblclick по узлу — не открываем редактор
+        swallowSyntheticClick = true;
+        vibrate(45);
+        cleanup();
+        if (propsRef.current.onLongPress) propsRef.current.onLongPress(node.id, lpX, lpY);
+        else propsRef.current.onOpenContextMenu(node.id, lpX, lpY);
+      }, 500);
+    }
     const update = (ev: PointerEvent) => {
-      if (lockAborted) return;
+      if (lockAborted || longPressed) return;
       const pos = world(ev.clientX, ev.clientY);
-      if (!dragging && Math.hypot(ev.clientX - startClient.x, ev.clientY - startClient.y) < 6) return;
+      const movedPx = Math.hypot(ev.clientX - startClient.x, ev.clientY - startClient.y);
+      if (movedPx > 8 && longPressTimer) { window.clearTimeout(longPressTimer); longPressTimer = 0; }
+      if (!dragging && movedPx < (e.pointerType === 'touch' ? 8 : 6)) return;
       if (!dragging) {
         dragging = true;
         propsRef.current.onDraggingChange(true);
@@ -348,6 +428,7 @@ export function MindCanvas(props: MindCanvasProps) {
     // this drag into a pinch (the transition must see both touch points).
     const cleanup = () => {
       cancelAnimationFrame(queued);
+      if (longPressTimer) { window.clearTimeout(longPressTimer); longPressTimer = 0; }
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', onPointerCancel);
@@ -365,14 +446,16 @@ export function MindCanvas(props: MindCanvasProps) {
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return;
       if (dragging && !lockAborted) update(ev);
-      const result = lockAborted ? null : current;
+      const result = lockAborted || longPressed ? null : current;
       // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
       if (result) { dropped = true; shareDrag({ id: result.id, dx: result.dx, dy: result.dy, to: result.targetId, end: true }); }
       release();
       cleanup();
       if (!result) return;
       const parent = propsRef.current.layout.nodes[result.targetId ?? propsRef.current.map.rootId];
-      const x = node.x + result.dx, y = node.y + result.dy;
+      let x = node.x + result.dx, y = node.y + result.dy;
+      // 8.08: snap-to-grid при отпускании (опционально, настройка «Привязка к сетке»).
+      if (!result.targetId && isSnapEnabled()) ({ x, y } = snapPoint(x, y));
       const side = parent && x + node.width / 2 < parent.x + parent.width / 2 ? 'left' : 'right';
       propsRef.current.onPlaceNode(node.id, { x, y }, result.targetId, side, result.motion ?? { x: result.dx, y: result.dy });
     };
@@ -396,22 +479,30 @@ export function MindCanvas(props: MindCanvasProps) {
   const gradientCss = appearance.gradient
     ? `linear-gradient(${appearance.gradient.angle}deg, ${appearance.gradient.from} 0%, ${appearance.gradient.to} 100%)`
     : null;
+  // 8.08: сброс масштаба к 1× вокруг точки тапа.
+  const resetZoom = (clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const x = clientX - rect.left, y = clientY - rect.top;
+    propsRef.current.onCameraChange((c) => ({ zoom: 1, x: x - (x - c.x) / c.zoom, y: y - (y - c.y) / c.zoom }));
+  };
   const zoomAtPoint = (clientX: number, clientY: number, factor: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = clientX - rect.left, y = clientY - rect.top;
     propsRef.current.onCameraChange((c) => {
-      const zoom = Math.min(4, Math.max(0.05, c.zoom * factor));
+      const zb = zoomBounds();
+      const zoom = Math.min(zb.max, Math.max(zb.min, c.zoom * factor));
       const ratio = zoom / c.zoom;
       return { zoom, x: x - (x - c.x) * ratio, y: y - (y - c.y) * ratio };
     });
   };
 
-  return <div ref={containerRef} data-testid="mind-canvas" className="mind-canvas relative h-full w-full touch-none overflow-hidden select-none" style={{ backgroundColor: gradientCss ? appearance.gradient!.from : theme.canvasBg, backgroundImage: gradientCss ?? theme.canvasGlow, cursor: drag ? 'grabbing' : linkFromId ? 'crosshair' : panning ? 'grabbing' : 'grab' }} onPointerDown={startPan} onDoubleClick={(e) => { if (!(e.target as Element).closest('[data-node-id]')) zoomAtPoint(e.clientX, e.clientY, 1.5); }} onPointerMove={(e) => { const w = world(e.clientX, e.clientY); propsRef.current.onPointerWorld?.(w); if (linkFromId) setLinkCursor(w); }} onContextMenu={(e) => { e.preventDefault(); if ((e.target as Element).closest('[data-node-id]')) return; propsRef.current.onCanvasContextMenu(e.clientX, e.clientY, world(e.clientX, e.clientY)); }}>
+  return <div ref={containerRef} data-testid="mind-canvas" data-touch={touch ? 'true' : 'false'} className="mind-canvas relative h-full w-full touch-none overflow-hidden select-none" style={{ backgroundColor: gradientCss ? appearance.gradient!.from : theme.canvasBg, backgroundImage: gradientCss ?? theme.canvasGlow, cursor: drag ? 'grabbing' : linkFromId ? 'crosshair' : panning ? 'grabbing' : 'grab' }} onPointerDown={startPan} onDoubleClick={(e) => { if (touchRef.current) return; /* 8.08: на касании двойной тап разбирает startPan, а не нативный dblclick (он давал лишний ×1.5) */ if (!(e.target as Element).closest('[data-node-id]')) zoomAtPoint(e.clientX, e.clientY, 1.5); }} onPointerMove={(e) => { const w = world(e.clientX, e.clientY); propsRef.current.onPointerWorld?.(w); if (linkFromId) setLinkCursor(w); }} onContextMenu={(e) => { e.preventDefault(); if ((e.target as Element).closest('[data-node-id]')) return; propsRef.current.onCanvasContextMenu(e.clientX, e.clientY, world(e.clientX, e.clientY)); }}>
     {/* viewBox performs native vector zoom. No transformed bitmap/compositor layer. */}
     <svg data-testid="map-svg" data-renderer="svg-viewbox" data-folding={foldAnimation ? 'true' : 'false'} width="100%" height="100%" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMinYMin meet" shapeRendering="geometricPrecision" textRendering="geometricPrecision" className="absolute inset-0" role="tree" aria-label={map.title}>
       <MapBackdrop background={appearance.background} theme={canvasTheme} id="map-background" x={vb.x} y={vb.y} w={vb.w} h={vb.h} />
-      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1 }} events={foldAnimation ? undefined : {
+      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,
         onContext: props.onOpenContextMenu,

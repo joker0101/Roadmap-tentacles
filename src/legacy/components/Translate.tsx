@@ -44,8 +44,12 @@ function replaceInField(p: Extract<Picked, { field: Field }>, next: string) {
   return true;
 }
 
-/** Выделили текст — рядом появляется 🌐: язык, перевод, замена. */
+/** Выделили текст — рядом появляется 🌐: язык, перевод, замена. На телефоне и планшете её заменяет плашка SelectionToolbar (8.08). */
 export function SelectionTranslator() {
+  const touchUi = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+  return touchUi ? null : <SelectionTranslatorDesktop />;
+}
+function SelectionTranslatorDesktop() {
   const [picked, setPicked] = useState<Picked | null>(null);
   const [stage, setStage] = useState<'icon' | 'langs' | 'busy' | 'done'>('icon');
   const [message, setMessage] = useState('');
