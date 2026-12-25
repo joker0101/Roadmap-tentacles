@@ -5,7 +5,7 @@ import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
 import { EuropaLogo } from './EuropaLogo';
-import { ProgressRing, RING_SIZE } from './ProgressRing';
+import { ProgressRing, RING_SIZE, currentRingScale } from './ProgressRing';
 import { StatusGlyph } from './StatusGlyph';
 import { dueState } from '@/collab/deadlines';
 import { SvgAttachmentImage } from './AttachmentImage';
@@ -40,6 +40,8 @@ export interface ArtworkUI {
   cursorScale?: number;
   nodeLocks?: NodeLock[];
   lockIdentity?: { profileId: string | null; clientId: string } | null;
+  /** 8.08: HTML-слой подписей узлов для выделения текста пальцем. */
+  textLayer?: boolean;
 }
 
 function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0 }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; join?: number }) {
@@ -181,6 +183,12 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const progressW = dueLabel ? dueLabel.length * 6.5 + 12 : 0;
         const noteX = n.x + n.width - 15 - (attachmentCount ? 17 : 0);
         const progressX = n.x + n.width - 6 - (hasNote ? 17 : 0) - (attachmentCount ? 17 : 0) - progressW;
+        // 8.08: кольцо подзадач на мобильных крупнее на 20% (место под него уже учтено в раскладке).
+        const ringSize = Boolean(ui) ? RING_SIZE * currentRingScale() : RING_SIZE;
+        // 8.08: на устройстве с касанием подписи узла дублируются прозрачным HTML,
+        // чтобы работали двойной тап (выделить слово) и удержание (выделить фрагмент).
+        const liveText = Boolean(events && ui?.textLayer) && !editing;
+        const dragged = ui?.drag?.id === n.id;
         const hidden = n.hiddenDescendants > 0;
         const rootStats = stats[n.id];
         const pct = rootStats ? percentOf(rootStats) : 0;
@@ -190,7 +198,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const scale = n.visualScale ?? 1;
         const activeLock = ui?.nodeLocks?.find((l) => l.nodeId === n.id);
         const foreignLock = Boolean(activeLock && (!ui?.lockIdentity?.profileId || activeLock.profileId !== ui.lockIdentity.profileId || (ui.lockIdentity.clientId && activeLock.clientId && activeLock.clientId !== ui.lockIdentity.clientId)));
-        return <g key={n.id} data-node-id={n.id} data-node-text={n.node.text} data-locked-by={foreignLock && activeLock ? activeLock.name : undefined} data-attachment-count={attachmentCount || undefined} data-selected={selected ? 'true' : 'false'} data-magnet-target={magnet ? 'true' : undefined} data-side={n.side} data-label-opacity={labelOpacity} role="treeitem" aria-label={foreignLock && activeLock ? `${n.node.text} (редактирует ${activeLock.name})` : n.node.text} aria-selected={selected} aria-expanded={n.node.children.length ? !hidden : undefined} opacity={opacity(n.id)} transform={scale === 1 ? undefined : `translate(${n.x + n.width / 2} ${n.y + n.height / 2}) scale(${scale}) translate(${-n.x - n.width / 2} ${-n.y - n.height / 2})`} onPointerDown={events ? (e) => events.onNodeDown(e, n) : undefined} onDoubleClick={events ? (e) => { e.stopPropagation(); events.onEdit(n.id); } : undefined} onContextMenu={events ? (e) => { e.preventDefault(); e.stopPropagation(); events.onContext(n.id, e.clientX, e.clientY); } : undefined} onMouseEnter={events ? () => events.onHover(n.id) : undefined} onMouseLeave={events ? () => events.onHover(null) : undefined} style={{ cursor: events ? foreignLock ? 'not-allowed' : ui?.drag ? 'grabbing' : ui?.linkFromId ? 'crosshair' : 'pointer' : undefined }}>
+        return <g key={n.id} data-node-id={n.id} data-dragging={dragged ? 'true' : undefined} data-node-text={n.node.text} data-locked-by={foreignLock && activeLock ? activeLock.name : undefined} data-attachment-count={attachmentCount || undefined} data-selected={selected ? 'true' : 'false'} data-magnet-target={magnet ? 'true' : undefined} data-side={n.side} data-label-opacity={labelOpacity} data-node-x={n.x} data-node-y={n.y} data-node-w={n.width} data-node-h={n.height} role="treeitem" aria-label={foreignLock && activeLock ? `${n.node.text} (редактирует ${activeLock.name})` : n.node.text} aria-selected={selected} aria-expanded={n.node.children.length ? !hidden : undefined} opacity={opacity(n.id)} transform={scale === 1 ? undefined : `translate(${n.x + n.width / 2} ${n.y + n.height / 2}) scale(${scale}) translate(${-n.x - n.width / 2} ${-n.y - n.height / 2})`} onPointerDown={events ? (e) => events.onNodeDown(e, n) : undefined} onDoubleClick={events ? (e) => { e.stopPropagation(); events.onEdit(n.id); } : undefined} onContextMenu={events ? (e) => { e.preventDefault(); e.stopPropagation(); events.onContext(n.id, e.clientX, e.clientY); } : undefined} onMouseEnter={events ? () => events.onHover(n.id) : undefined} onMouseLeave={events ? () => events.onHover(null) : undefined} style={{ cursor: events ? foreignLock ? 'not-allowed' : ui?.drag ? 'grabbing' : ui?.linkFromId ? 'crosshair' : 'pointer' : undefined }}>
           <title>{n.node.text}</title>
           {root ? <>
             {selected && <rect x={n.x - 3} y={n.y - 3} width={n.width + 6} height={n.height + 6} rx={rootPaint.radius + 3} fill="none" stroke={theme.accent} strokeOpacity=".23" strokeWidth="3" pointerEvents="none" />}
@@ -202,7 +210,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
                 <g transform="translate(2 2)"><TaskIcon value={n.node.icon} inSvg size={28} color={theme.accent} /></g>
               ) : <EuropaLogo size={34} className="map-root-logo" interactive={Boolean(ui && !ui.folding)} />}
             </g>
-            {!editing && <g pointerEvents="none"><text fontWeight="700" fontSize={n.fontSize} fill={rootPaint.text} letterSpacing="-.4">{n.lines.map((line, i) => <tspan key={i} x={n.x + 58} y={n.y + 21 + i * n.lineHeight}>{line}</tspan>)}</text>
+            {!editing && <g pointerEvents="none"><text fontWeight="700" fontSize={n.fontSize} fill={liveText ? 'transparent' : rootPaint.text} letterSpacing="-.4">{n.lines.map((line, i) => <tspan key={i} x={n.x + 58} y={n.y + 21 + i * n.lineHeight}>{line}</tspan>)}</text>
               {n.node.meta && <text x={n.x + 58} y={n.y + 20 + n.lines.length * n.lineHeight} fill={rootPaint.sub} fontSize="9.5">{n.node.meta}</text>}
               {rootStats?.total > 0 && <g><rect x={n.x + 58} y={n.y + n.height - 14} width={n.width - 96} height="3.5" rx="1.75" fill={theme.isDark ? '#00000035' : '#00000015'} /><rect x={n.x + 58} y={n.y + n.height - 14} width={Math.max(0, n.width - 96) * pct / 100} height="3.5" rx="1.75" fill="#34c99b" /><text x={n.x + n.width - 13} y={n.y + n.height - 10} textAnchor="end" fill={rootPaint.sub} fontSize="9" fontWeight="600">{pct}%</text></g>}
             </g>}
@@ -256,12 +264,17 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
               </g>}
               {n.node.customIcon && <g data-testid="custom-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 9}) scale(.18)`} pointerEvents="none">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>}
               {!n.node.customIcon && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
-              <text fill={appearance.style === 'minimal' ? theme.text : textColor} fontSize={n.fontSize} fontWeight={n.fontWeight} opacity={n.node.status === 'done' ? .58 : 1} textDecoration={n.node.status === 'done' ? 'line-through' : undefined} pointerEvents="none" xmlSpace="preserve">{n.lines.map((line, i) => <tspan key={i} x={textX} y={textTop + n.fontSize * .84 + i * n.lineHeight}>{line}</tspan>)}</text>
-              {ring && <ProgressRing cx={progressX - (dueLabel ? 4 : 0) - RING_SIZE / 2 + (dueLabel ? 0 : progressW)} cy={textCy} done={ring.done} total={ring.total} color={color} text={textColor} live={Boolean(ui)} />}
+              <text fill={liveText ? 'transparent' : appearance.style === 'minimal' ? theme.text : textColor} fontSize={n.fontSize} fontWeight={n.fontWeight} opacity={n.node.status === 'done' ? .58 : 1} textDecoration={n.node.status === 'done' ? 'line-through' : undefined} pointerEvents="none" xmlSpace="preserve">{n.lines.map((line, i) => <tspan key={i} x={textX} y={textTop + n.fontSize * .84 + i * n.lineHeight}>{line}</tspan>)}</text>
+              {ring && <ProgressRing cx={progressX - (dueLabel ? 4 : 0) - ringSize / 2 + (dueLabel ? 0 : progressW)} cy={textCy} done={ring.done} total={ring.total} color={color} text={textColor} live={Boolean(ui)} />}
               {dueLabel && <g pointerEvents="none" data-due={due ?? undefined}><rect x={progressX} y={textCy - 7.5} width={progressW} height="15" rx="7.5" fill={dueColor ? `${dueColor}2e` : soft} /><text x={progressX + progressW / 2} y={textCy + 3} textAnchor="middle" fill={dueColor ?? color} fontSize="9" fontWeight="500" fontFamily={MONO_MAP_FONT}>{dueLabel}</text></g>}
               {attachmentCount > 0 && <g role="button" aria-label={`Вложения: ${n.node.text}`} transform={`translate(${n.x + n.width - 15} ${textCy - 5.5})`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={events ? (e) => { e.stopPropagation(); events.onNote(n.id); } : undefined} color={color} opacity=".7"><rect x="-2" y="-3" width="16" height="18" fill="transparent" /><Paperclip size={11} /><title>{`Вложений: ${attachmentCount}`}</title></g>}
               {hasNote && <g role="button" aria-label={`Заметка: ${n.node.text}`} transform={`translate(${noteX} ${textCy - 5.5})`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={events ? (e) => { e.stopPropagation(); events.onNote(n.id); } : undefined} color={color} opacity=".5"><rect x="-2" y="-3" width="16" height="18" fill="transparent" /><FileText size={11} /></g>}
             </g>}
+            {liveText && <foreignObject x={root ? n.x + 58 : textX - 2} y={root ? n.y + 18 : textTop - 2} width={Math.max(20, (root ? n.width - 66 : n.x + n.width - textX - 4) + 4)} height={n.lines.length * n.lineHeight + 8} className="node-text-fo">
+              <div data-tr-key={`node:${n.id}`} data-tr-original={n.node.text} data-node-label={n.id} style={{ fontFamily: appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT, fontSize: n.fontSize, fontWeight: root ? 700 : n.fontWeight, lineHeight: `${n.lineHeight}px`, letterSpacing: root ? '-.4px' : undefined, color: appearance.style === 'minimal' ? theme.text : root ? rootPaint.text : textColor, opacity: n.node.status === 'done' ? .58 : 1, whiteSpace: 'nowrap', userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text' }}>
+                {n.lines.map((line, i) => <div key={i}>{line}</div>)}
+              </div>
+            </foreignObject>}
             {events && (hidden || controls) && n.node.children.length > 0 && <SvgControl x={n.outX + (n.side === 'left' ? -11 : 11)} y={controlY} r={10} label={hidden ? `Развернуть: ${n.node.text}` : `Свернуть: ${n.node.text}`} onClick={() => events.onCollapse(n.id)} color={color} fill={hidden ? color : theme.canvasBg}>
               {hidden ? <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="600" fill={theme.isDark ? '#0b1420' : '#ffffff'} stroke="none">{n.hiddenDescendants}</text> : <g transform="translate(-5 -5)"><Minus size={10} /></g>}
             </SvgControl>}

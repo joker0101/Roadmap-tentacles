@@ -101,9 +101,13 @@ import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
+import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
+import { addLinks, attachGraph, attachList, mapFromGraph } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
 import { IconDialog } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
+import { SelectionToolbar, setSelectionHandlers, type SelectionTarget } from './components/SelectionToolbar';
+import { showTranslation, shownText } from '@/collab/client/ai';
 import { setAiScope, type AiScope } from '@/collab/client/ai';
 import { CalendarView } from './components/CalendarView';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
@@ -283,6 +287,8 @@ export function App() {
     id: string;
     x: number;
     y: number;
+    /** 8.08: меню открыто долгим нажатием на касании. */
+    touch?: boolean;
   } | null>(null);
 
   const [topMenu, setTopMenu] = useState<TopMenu>('none');
@@ -311,6 +317,8 @@ export function App() {
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
+  /** 8.08: общее окно «ИИ предлагает — человек применяет». nodeId — куда вставить, без него — новая карта. */
+  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string } | null>(null);
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [iconNodeId, setIconNodeId] = useState<string | null>(null);
   const [translating, setTranslating] = useState<TranslateTarget | null>(null);
@@ -1894,6 +1902,43 @@ export function App() {
     return { applied: good.length, skipped: result.nodes.length - good.length };
   };
   const aiTarget = selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId;
+
+  // 8.08: «Заменить» на плашке выделения — узел, задача, комментарий (у себя), поле.
+  const activeMapRef = useRef(activeMap);
+  activeMapRef.current = activeMap;
+  useEffect(() => {
+    const put = (text: string, part: string, next: string) => (text.includes(part) ? text.replace(part, () => next) : null);
+    setSelectionHandlers({
+      notice: (text) => showToast(text, 'info'),
+      replace: (t: Exclude<SelectionTarget, { kind: 'shown' }>, next: string) => {
+        if (t.kind === 'field') return false;
+        const nodes = activeMapRef.current.nodes;
+        if (t.kind === 'node') {
+          const n = nodes[t.nodeId];
+          const text = n ? put(n.text, t.text, next) : null;
+          if (text === null || !text.trim()) return false;
+          patchNode(t.nodeId, { text: text.slice(0, 400) }, true);
+          return true;
+        }
+        if (t.kind === 'task') {
+          const n = Object.values(nodes).find((x) => x.tasks?.some((k) => k.id === t.taskId));
+          const k = n?.tasks?.find((x) => x.id === t.taskId);
+          const text = k ? put(k.text, t.text, next) : null;
+          if (!n || text === null || !text.trim()) return false;
+          patchNode(n.id, { tasks: n.tasks!.map((x) => (x.id === t.taskId ? { ...x, text: text.slice(0, 500) } : x)) }, true);
+          return true;
+        }
+        const key = `comment:${t.commentId}`;
+        const now = shownText(key, t.original) ?? t.original;
+        const text = put(now, t.text, next);
+        if (text === null) return false;
+        showTranslation(key, t.original, text);
+        showToast('Комментарий изменён только на этом устройстве: правка чужих сообщений на сервере не предусмотрена.', 'info');
+        return true;
+      },
+    });
+    return () => setSelectionHandlers(null);
+  }, [patchNode, showToast]);
   const insertAiNode = (answer: string) => {
     const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
     const res = addChildNode(activeMap, aiTarget, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
@@ -1909,6 +1954,31 @@ export function App() {
     showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
   };
 
+  const applyBuild = (result: BuildResult) => {
+    if (result.kind === 'names') {
+      const id = buildAi?.nodeId;
+      if (result.picked && id) {
+        if (ensureUnlocked(id) && activeMap.nodes[id]) { patchNode(id, { text: result.picked }); showToast('Название узла применено', 'success'); }
+      } else if (result.picked) { updateActiveMap((m) => renameMap(m, result.picked!)); showToast('Название карты применено', 'success'); }
+      setBuildAi(null); return;
+    }
+    const target = buildAi?.nodeId;
+    if (result.graph && !target) {
+      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph, result.center);
+      showMap(created); playSound('preset'); setBuildAi(null);
+      showToast(`Карта создана: ${created.title}`, 'success'); return;
+    }
+    if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
+    if (result.graph) updateActiveMap((m) => attachGraph(m, target, result.graph!));
+    if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
+    else if (result.texts) {
+      // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
+      const n = activeMap.nodes[target], list = result.texts.slice(0, Math.max(0, 200 - (n.tasks?.length ?? 0)));
+      patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
+    }
+    playSound('add'); pinNode(target); setBuildAi(null);
+    showToast('Добавлено из ИИ', 'success');
+  };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
     const command = (id: string, title: string, I: typeof Search, run: () => void, keys?: string, words?: string) => out.push({ id, group: 'Команды', title, icon: icon(I), run, keys, words });
@@ -1926,7 +1996,16 @@ export function App() {
       command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
-      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId }), undefined, 'дерево подзадачи декомпозиция задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-describe', 'Описание и задачи с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'описание узла задачи из текста');
+      command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
+      command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
+      command('ai-protocol', 'Протокол встречи с ИИ', Brain, () => setBuildAi({ kind: 'protocol' }), undefined, 'встреча решения задачи');
+      command('ai-names', 'Подобрать название карты с ИИ', Brain, () => setBuildAi({ kind: 'names' }), undefined, 'имя заголовок');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-names-node', 'Подобрать название узла с ИИ', Brain, () => setBuildAi({ kind: 'names', nodeId: selectedId }), undefined, 'имя узел текст');
+      if (selectedId && activeMap.nodes[selectedId]) {
+        command('ai-brainstorm', 'Мозговой штурм с ИИ', Brain, () => setBuildAi({ kind: 'brainstorm', nodeId: selectedId }), undefined, 'идеи');
+      }
       if (liveProjectId) command('history', 'История версий', History, () => setHistoryOpen(true));
       for (const [id, label] of [['png', 'PNG'], ['svg', 'SVG'], ['pdf', 'PDF'], ['md', 'Markdown'], ['json', 'JSON']] as Array<[ExportFormat, string]>) command(`export-${id}`, `Экспорт в ${label}`, FileDown, () => { void handleExport(id); }, undefined, 'скачать сохранить');
       command('home', 'Начальный экран', FolderOpen, () => setStartScreenOpen(true), undefined, 'все карты');
@@ -2046,6 +2125,7 @@ export function App() {
         onPlaceNode={handlePlaceNode}
         onDraggingChange={setDragging}
         onOpenContextMenu={(id, x, y) => { setSelectedId(id); setContextMenu({ id, x, y }); }}
+        onLongPress={(id, x, y) => { setSelectedId(id); setCanvasMenu(null); setContextMenu({ id, x, y, touch: true }); }}
         onOpenNote={toggleNoteForNode}
         onCompleteLink={handleCompleteLink}
         onHoverLink={setHoveredLinkId}
@@ -2069,6 +2149,10 @@ export function App() {
           <button type="button" onClick={() => { const w = canvasMenu.world; setCanvasMenu(null); void createCenterAtPoint(w); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">
             <Plus className="h-3.5 w-3.5" style={{ color: theme.accent }} />
             <span>Добавить центр</span>
+          </button>
+          <button type="button" data-testid="canvas-menu-ai-project" onClick={() => { setCanvasMenu(null); setBuildAi({ kind: 'project' }); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-sky-500/15">
+            <Brain className="h-3.5 w-3.5" style={{ color: theme.accent }} />
+            <span>Создать проект с ИИ</span>
           </button>
           <button type="button" onClick={async () => {
             const w = canvasMenu.world; setCanvasMenu(null);
@@ -2495,8 +2579,9 @@ export function App() {
           <Search className="h-3.5 w-3.5" />
         </button>
 
-        <ServerStatus theme={theme} />
-        <span className="mx-0.5 h-4 w-px" style={{ backgroundColor: theme.border }} />
+        {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
+        <div className="max-[767px]:hidden"><ServerStatus theme={theme} /></div>
+        <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}
         <button
@@ -2553,7 +2638,7 @@ export function App() {
           onClick={toggleFullscreen}
           title={isFullscreen ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран'}
           aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран'}
-          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+          className="flex h-7 w-7 max-[767px]:hidden items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
         >
           {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
         </button>
@@ -2704,11 +2789,13 @@ export function App() {
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
       {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}
+      <SelectionToolbar />
 
       {noteNode && (
         <NotePopover
@@ -2726,7 +2813,7 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
-          onAi={() => setAiNodeId(noteNode.id)}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id })}
           onIcon={() => setIconNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
@@ -2768,10 +2855,14 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
-          onAi={() => setAiNodeId(ctxNode.id)}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id })}
+          onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
+          onDescribe={() => setAiNodeId(ctxNode.id)}
           onIcon={() => setIconNodeId(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
+          touch={contextMenu.touch}
+          onAddTask={() => { toggleNoteForNode(ctxNode.id); window.dispatchEvent(new CustomEvent('tentacles:focus-new-task')); }}
         />
       )}
 

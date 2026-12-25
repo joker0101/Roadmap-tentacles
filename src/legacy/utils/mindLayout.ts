@@ -9,8 +9,18 @@ import {
   NodeSide,
 } from '../types/mindmap';
 import { getAppearance, getLayoutMode, MAP_FONT, MONO_MAP_FONT } from './mapAppearance';
-import { RING_SIZE } from '../components/ProgressRing';
+import { getRingSize } from '../components/ProgressRing';
 import type { BranchRoute } from './branchGeometry';
+
+/** 8.08: размеры узлов зависят от устройства (мобильный/планшет/десктоп). */
+export type LayoutDevice = 'mobile' | 'tablet' | 'desktop';
+export function getLayoutDevice(): LayoutDevice {
+  if (typeof window === 'undefined') return 'desktop';
+  const w = window.innerWidth;
+  if (w < 768) return 'mobile';
+  if (w <= 1024) return 'tablet';
+  return 'desktop';
+}
 
 export { buildSmoothBranchLine, buildTaperedBranchPath } from './branchGeometry';
 
@@ -296,7 +306,20 @@ export function imageAttachments(node: MindNode) {
   return [...images, ...videos].slice(0, THUMB_MAX);
 }
 
-function getTypography(depth: number) {
+function getTypography(depth: number, device: LayoutDevice = 'desktop') {
+  // Мобильный (<768px): текст 16px+, узлы крупные. Планшет (768–1024px): крупнее десктопа.
+  if (device === 'mobile') {
+    if (depth === 0) return { fontSize: 18, fontWeight: 700, lineHeight: 23, maxWidth: 195, underlineWidth: 0 };
+    if (depth === 1) return { fontSize: 16, fontWeight: 600, lineHeight: 20.5, maxWidth: 190, underlineWidth: 3.2 };
+    if (depth === 2) return { fontSize: 16, fontWeight: 500, lineHeight: 20.5, maxWidth: 220, underlineWidth: 2.2 };
+    return { fontSize: 16, fontWeight: 400, lineHeight: 20.5, maxWidth: 235, underlineWidth: 1.5 };
+  }
+  if (device === 'tablet') {
+    if (depth === 0) return { fontSize: 17.5, fontWeight: 700, lineHeight: 22, maxWidth: 195, underlineWidth: 0 };
+    if (depth === 1) return { fontSize: 15, fontWeight: 600, lineHeight: 19, maxWidth: 190, underlineWidth: 3.2 };
+    if (depth === 2) return { fontSize: 14.5, fontWeight: 500, lineHeight: 18.5, maxWidth: 220, underlineWidth: 2.2 };
+    return { fontSize: 14, fontWeight: 400, lineHeight: 18, maxWidth: 235, underlineWidth: 1.5 };
+  }
   if (depth === 0) {
     return { fontSize: 16.5, fontWeight: 700, lineHeight: 21, maxWidth: 195, underlineWidth: 0 };
   }
@@ -313,9 +336,11 @@ function computeMetrics(
   node: MindNode,
   depth: number,
   stats: Record<string, TaskRollup>,
-  appearance: MapAppearance
+  appearance: MapAppearance,
+  device: LayoutDevice = getLayoutDevice()
 ): NodeMetrics {
-  const base = getTypography(depth);
+  const base = getTypography(depth, device);
+  const ringSize = getRingSize(device);
   const typo = { ...base, fontSize: base.fontSize * appearance.fontScale, lineHeight: base.lineHeight * appearance.fontScale };
   const fontFamily = appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT;
 
@@ -336,7 +361,7 @@ function computeMetrics(
   if (node.icon || node.customIcon) adornWidth += 20;
   if ((node.attachments?.length ?? 0) + (node.videos?.length ?? 0) > 0) adornWidth += 17;
   const ring = stats[node.id]?.ring, due = getDueLabel(node);
-  if (ring) adornWidth += RING_SIZE + 6;
+  if (ring) adornWidth += ringSize + 6;
   if (due) adornWidth += due.length * 6.5 + 16;
   if (node.note && node.note.trim().length > 0) adornWidth += 16;
 
@@ -344,10 +369,14 @@ function computeMetrics(
   const thumbs = appearance.thumbnails ? imageAttachments(node) : [];
   const thumbHeight = thumbs.length ? THUMB_SIZE + THUMB_GAP + 2 : 0;
   const thumbsWidth = thumbs.length ? thumbs.length * THUMB_SIZE + (thumbs.length - 1) * THUMB_GAP + 8 : 0;
-  const width = Math.max(58, Math.ceil(measured.maxLineWidth) + adornWidth, thumbsWidth);
+  // Мобильный: узлы мин. 60×60. Планшет: крупнее десктопа.
+  const minW = device === 'mobile' ? 60 : device === 'tablet' ? 56 : 58;
+  const minH = device === 'mobile' ? 60 : device === 'tablet' ? 48 : 26;
+  const width = Math.max(minW, Math.ceil(measured.maxLineWidth) + adornWidth, thumbsWidth);
   const padTop = depth === 1 ? 6 : 4;
   const padBottom = depth === 1 ? 8 : 6;
-  const height = Math.max(ring ? RING_SIZE + 8 : 26, measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight;
+  // 8.08: на телефоне и планшете узел всегда не ниже минимума (60 / 48), даже с кольцом.
+  const height = Math.max(device === 'desktop' ? (ring ? ringSize + 8 : minH) : Math.max(minH, ring ? ringSize + 8 : 0), measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight;
 
   return { ...typo, lines: measured.lines, width, height, thumbHeight };
 }

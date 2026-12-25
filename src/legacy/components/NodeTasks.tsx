@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CalendarClock, CheckSquare, Plus, Trash2 } from 'lucide-react';
 import type { Member } from '@/collab/protocol';
 import { dueState, dueText, ownTasks } from '@/collab/deadlines';
@@ -10,6 +10,13 @@ export const DUE_COLOR = { overdue: '#fb7185', soon: '#fbbf24', later: '#7dd3fc'
 
 export function NodeTasks({ node, theme, accentColor, members, onUpdate }: { node: MindNode; theme: ThemeDef; accentColor: string; members: Member[]; onUpdate: (patch: Partial<MindNode>) => void }) {
   const [draft, setDraft] = useState('');
+  const draftRef = useRef<HTMLInputElement>(null);
+  // 8.08: «Добавить задачу» из контекстного меню ставит фокус в поле новой задачи.
+  useEffect(() => {
+    const focus = () => window.setTimeout(() => draftRef.current?.focus(), 120);
+    window.addEventListener('tentacles:focus-new-task', focus);
+    return () => window.removeEventListener('tentacles:focus-new-task', focus);
+  }, []);
   const tasks = node.tasks ?? [];
   const { done, total } = ownTasks(node);
   const state = dueState(node);
@@ -44,7 +51,7 @@ export function NodeTasks({ node, theme, accentColor, members, onUpdate }: { nod
     {tasks.length > 0 && <ul className="thin-scroll max-h-52 space-y-1 overflow-y-auto">
       {tasks.map((t) => <li key={t.id} className="flex items-start gap-1.5 text-[11.5px]" data-testid="task-item">
         <input type="checkbox" aria-label={`Готово: ${t.text}`} checked={t.done} onChange={() => set(tasks.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))} className="mt-1 shrink-0" style={{ accentColor: '#34c99b' }} />
-        <textarea rows={1} aria-label="Текст задачи" maxLength={500} value={t.text} onChange={(e) => set(tasks.map((x) => (x.id === t.id ? { ...x, text: e.target.value.replace(/\n/g, ' ') } : x)))}
+        <textarea rows={1} data-tr-key={`task:${t.id}`} data-tr-original={t.text} aria-label="Текст задачи" maxLength={500} value={t.text} onChange={(e) => set(tasks.map((x) => (x.id === t.id ? { ...x, text: e.target.value.replace(/\n/g, ' ') } : x)))}
           className={`field-sizing-content min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 focus:outline-none ${t.done ? 'line-through opacity-60' : ''}`} style={{ color: theme.text }} />
         {t.dueAt && <span className="mt-1 shrink-0 text-[10px] tabular-nums" style={{ color: DUE_COLOR[t.done ? 'done' : dueState({ status: 'none', dueAt: t.dueAt })!] }}>{dueText(t.dueAt)}</span>}
         <DatePicker compact label={`Срок задачи: ${t.text}`} value={t.dueAt} onChange={(dueAt) => set(tasks.map((x) => (x.id === t.id ? { ...x, dueAt } : x)))} />
@@ -52,7 +59,7 @@ export function NodeTasks({ node, theme, accentColor, members, onUpdate }: { nod
       </li>)}
     </ul>}
     <form onSubmit={add} className="flex gap-1.5">
-      <input value={draft} maxLength={500} onChange={(e) => setDraft(e.target.value)} placeholder="Новая задача" aria-label="Новая задача" className={control} style={box} />
+      <input ref={draftRef} data-tr-key={`task-new:${node.id}`} value={draft} maxLength={500} onChange={(e) => setDraft(e.target.value)} placeholder="Новая задача" aria-label="Новая задача" className={control} style={box} />
       <button aria-label="Добавить задачу" className="rounded-lg border px-2" style={{ borderColor: theme.border, color: accentColor }}><Plus size={13} /></button>
     </form>
   </div>;

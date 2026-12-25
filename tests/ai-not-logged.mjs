@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { device, finish, pause } from './lib-browser.mjs';
 const secret = 'Квантовыйбарсук', reply = 'печать-без-ёлок';
 const u = await user(await owner(), 'ailog'), d = await device(); await d.login(u); await d.create('Журнал ИИ'); await d.editNode('Этап 1', secret); await pause(2500);
-await menu(d, secret, '🧠 Развить с ИИ'); await d.tap('ai-allow'); await d.type('[data-testid="ai-dialog"] textarea', reply); await d.wait(() => !document.querySelector('[data-testid="ai-generate"]').disabled); await d.tap('ai-generate'); await d.tid('ai-result'); await d.press('Закрыть', '[data-testid="ai-dialog"]');
+await menu(d, secret, '🧠 Развить с ИИ'); await d.tap('ai-allow'); await d.type('[data-testid="ai-build-dialog"] textarea', reply); await d.wait(() => !document.querySelector('[data-testid="ai-build-run"]').disabled); await d.tap('ai-build-run'); await d.tid('ai-build-preview'); await d.press('Закрыть', '[data-testid="ai-build-dialog"]');
 assert(JSON.stringify(await calls()).includes(secret), 'в Ollama текст пришёл');
-const audit = await rows("select * from board_audit_log where profile_id=$1 and type='ai_content'", [u.id]); assert.equal(audit.length, 1); assert.match(audit[0].detail, /^развитие узла · карта [0-9a-f-]{36}$/); assert(audit[0].at && audit[0].device);
+const audit = await rows("select * from board_audit_log where profile_id=$1 and type='ai_content'", [u.id]); assert.equal(audit.length, 1); assert.match(audit[0].detail, /^развитие узла( \(дерево\))? · карта [0-9a-f-]{36}$/); assert(audit[0].at && audit[0].device);
 const words = [secret, reply, 'Собрать стенд', 'Перегрев корпуса'], tables = await rows("select table_name t from information_schema.tables where table_schema='public'");
 for (const { t } of tables) for (const w of words) { const [r] = await rows(`select count(*)::int n from "${t}" x where x::text like $1`, [`%${w}%`]); assert.equal(r.n, 0, `${t}: ${w}`); }
 const scan = (dir) => { for (const f of existsSync(dir) ? readdirSync(dir) : []) { const p = join(dir, f), s = statSync(p); if (s.isDirectory()) scan(p); else if (s.size < 20e6) { const text = readFileSync(p, 'utf8'); for (const w of words) assert(!text.includes(w), `${p}: ${w}`); } } };

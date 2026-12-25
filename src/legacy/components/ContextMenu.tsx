@@ -12,6 +12,7 @@ import {
   Link2,
   Palette,
   Paperclip,
+  CheckSquare,
   Pencil,
   Trash2,
   UnfoldHorizontal,
@@ -49,9 +50,17 @@ interface ContextMenuProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onAi: () => void;
+  /** 8.08: мозговой штурм — общее окно с превью. */
+  onAiBuild?: (kind: 'brainstorm') => void;
+  /** Описание узла и задачи из текста — прежняя модалка. */
+  onDescribe?: () => void;
   onIcon: () => void;
   onTranslate: (kind: 'node' | 'tasks' | 'map') => void;
   isCenter: boolean;
+  /** 8.08: «Добавить задачу» — открыть заметку узла с фокусом в поле задачи. */
+  onAddTask?: () => void;
+  /** 8.08: меню открыто долгим нажатием на касании. */
+  touch?: boolean;
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
@@ -78,9 +87,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onDuplicate,
   onDelete,
   onAi,
+  onAiBuild,
+  onDescribe,
   onIcon,
   onTranslate,
   isCenter,
+  onAddTask,
+  touch,
 }) => {
   useEffect(() => {
     const close = () => onClose();
@@ -136,6 +149,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
   return (
     <div
+      data-testid="context-menu"
+      data-touch={touch ? 'true' : 'false'}
       className="animate-pop-in thin-scroll fixed z-50 max-h-[calc(100vh-16px)] w-[224px] overflow-y-auto rounded-xl border p-1.5 backdrop-blur-md select-none"
       style={{
         left,
@@ -147,7 +162,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {item('Изменить текст', <Pencil className="h-3.5 w-3.5" />, onEdit, 'Пробел')}
+      {item(touch ? 'Редактировать' : 'Изменить текст', <Pencil className="h-3.5 w-3.5" />, onEdit, touch ? undefined : 'Пробел')}
+      {onAddTask && item('Добавить задачу', <CheckSquare className="h-3.5 w-3.5" />, onAddTask)}
       {item('Добавить ветку', <GitBranchPlus className="h-3.5 w-3.5" />, onAddChild, 'Tab')}
       {!isRoot && <>
         {item('Добавить сверху', <ArrowUp className="h-3.5 w-3.5" />, onAddSiblingBefore, 'Shift+Enter')}
@@ -224,6 +240,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {sep}
       {item('🧠 Развить с ИИ', <Brain className="h-3.5 w-3.5" />, onAi)}
+      {onAiBuild && item('Мозговой штурм', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('brainstorm'))}
+      {onDescribe && item('Описание и задачи с ИИ', <Brain className="h-3.5 w-3.5" />, onDescribe)}
       {item('🎨 Иконка', <Palette className="h-3.5 w-3.5" />, onIcon)}
       {item('Перевести узел', <Globe className="h-3.5 w-3.5" />, () => onTranslate('node'))}
       {item('Перевести с подзадачами', <Globe className="h-3.5 w-3.5" />, () => onTranslate('tasks'))}

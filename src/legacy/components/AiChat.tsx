@@ -45,7 +45,16 @@ export function AiChat({ map, scope, target, onNode, onTasks, onClose }: { map: 
     finally { setLive(null); }
   };
   const mini = 'flex items-center gap-1 rounded-md border border-white/15 px-1.5 py-1 text-[10.5px] text-slate-300 hover:bg-white/10';
-  return <aside aria-label="ИИ-ассистент" data-testid="ai-chat" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
+  // 8.08: на телефоне с открытой клавиатурой видимая высота меньше экрана — панель и поле ввода держим в ней.
+  const [viewH, setViewH] = useState<number | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const fit = () => setViewH(Math.round(vv.height));
+    fit(); vv.addEventListener('resize', fit);
+    return () => vv.removeEventListener('resize', fit);
+  }, []);
+  return <aside aria-label="ИИ-ассистент" data-testid="ai-chat" data-view-h={viewH ?? undefined} style={viewH ? { height: viewH } : undefined} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
     className="fixed bottom-0 right-0 top-0 z-[45] flex w-full max-w-[380px] flex-col border-l border-indigo-400/40 bg-[#0d162a] text-slate-100 shadow-2xl">
     <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3"><Brain size={17} className="text-cyan-300" /><div className="min-w-0 flex-1"><h2 className="text-[14px] font-bold">ИИ-ассистент</h2><p className="truncate text-[10.5px] text-slate-400">{status?.ready ? `${status.model}, работает на вашем сервере` : 'Ollama на вашем сервере'}</p></div>
       <button type="button" data-testid="ai-new" onClick={() => { stop.current?.abort(); setTurns([]); setError(''); }} className={mini}><Plus size={11} />Новый диалог</button><button type="button" aria-label="Закрыть ассистента" onClick={onClose} className="p-1 text-slate-400 hover:text-white"><X size={16} /></button></header>
@@ -63,7 +72,7 @@ export function AiChat({ map, scope, target, onNode, onTasks, onClose }: { map: 
     </div>
     <form onSubmit={(e) => { e.preventDefault(); void send(draft); }} className="border-t border-white/10 p-3">
       <p className="mb-1.5 truncate text-[10.5px] text-slate-500">Вставка пойдёт в узел «{target}»</p>
-      <div className="flex items-end gap-2"><textarea rows={2} aria-label="Вопрос ассистенту" value={draft} maxLength={8000} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }} placeholder="Вопрос. Enter — отправить" className="min-w-0 flex-1 resize-none rounded-xl border border-indigo-400/30 bg-slate-950/50 p-2 text-[12.5px] outline-none focus:border-cyan-300" />
+      <div className="flex items-end gap-2"><textarea rows={2} aria-label="Вопрос ассистенту" onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })} value={draft} maxLength={8000} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }} placeholder="Вопрос. Enter — отправить" className="min-w-0 flex-1 resize-none rounded-xl border border-indigo-400/30 bg-slate-950/50 p-2 text-[12.5px] outline-none focus:border-cyan-300" />
         {live !== null ? <button type="button" aria-label="Остановить ответ" onClick={() => stop.current?.abort()} className="rounded-xl border border-white/20 p-2.5"><Square size={14} /></button> : <button aria-label="Спросить" disabled={!draft.trim() || !status?.ready} className="rounded-xl bg-indigo-400 p-2.5 text-slate-950 disabled:opacity-40"><CornerDownLeft size={14} /></button>}</div>
     </form>
   </aside>;

@@ -16,6 +16,35 @@ function answer(path, b) {
   if (/Извлеки из текста/.test(b.system ?? '')) return '{"tasks":["Купить датчик","Проверить плату"]}';
   if (/описание узла/.test(b.system ?? '')) return 'Блок собирает показания датчиков.';
   if (state.mode === 'bad') return 'Извините, не могу.';
+  // 8.08: ответы для новых функций. Формат как у настоящей модели: JSON в обёртке.
+  const sys = b.system ?? '';
+  // 8.08: «Развить с ИИ» — дерево: дети ссылаются по id, у каждого узла 1-3 задачи с днями.
+  if (/Разбей задачу \"/.test(sys)) return JSON.stringify({ nodes: [
+    { id: 'r1', text: 'Дизайн', icon: '🎨', children: ['r1a', 'r1b'], tasks: [{ text: 'Согласовать палитру', days: 2 }] },
+    { id: 'r1a', text: 'Макеты экранов', icon: '🖼️', children: [], tasks: [{ text: 'Нарисовать главную', days: 3 }, { text: 'Нарисовать каталог', days: 4 }] },
+    { id: 'r1b', text: 'Иконки', icon: '✏️', children: [], tasks: [{ text: 'Нарисовать 10 иконок', days: 2 }] },
+    { id: 'r2', text: 'Разработка', icon: '💻', children: ['r2a'], tasks: [{ text: 'Выбрать стек', days: 1 }] },
+    { id: 'r2a', text: 'Вёрстка', icon: '🧱', children: [], tasks: [{ text: 'Сверстать шапку', days: 2 }] },
+    { id: 'r3', text: 'Запуск', icon: '🚀', children: [], tasks: [{ text: 'Опубликовать сайт', days: 1 }] }],
+    links: [{ from: 'r1', to: 'r2' }, { from: 'r2', to: 'r3' }] });
+  if (/помощник по планированию проектов/.test(sys)) return JSON.stringify({ nodes: [
+    { id: 'c', text: 'Космические пираты', children: ['a', 'b', 'd', 'e', 'f', 'g'] },
+    { id: 'a', text: 'Концепт', icon: 'compass', children: [], tasks: [{ text: 'Питч на одну страницу', days: 3 }, { text: 'Игровой цикл', days: 2 }] },
+    { id: 'b', text: 'Прототип', icon: 'code', children: [], tasks: [{ text: 'Управление кораблём', days: 7 }] },
+    { id: 'd', text: 'Арт', icon: 'image', children: [], tasks: [{ text: 'Стиль кораблей', days: 5 }, { text: 'Фон космоса', days: 4 }] },
+    { id: 'e', text: 'Звук', icon: 'music', children: [], tasks: [{ text: 'Музыка', days: 6 }] },
+    { id: 'f', text: 'Плейтест', icon: 'users', children: [], tasks: [{ text: 'Собрать игроков', days: 3 }] },
+    { id: 'g', text: 'Релиз', icon: 'rocket', children: [], tasks: [{ text: 'Опубликовать сборку', days: 2 }] }],
+    links: [{ from: 'a', to: 'b' }, { from: 'b', to: 'f' }, { from: 'd', to: 'e' }, { from: 'f', to: 'g' }] });
+  if (/составь GDD/.test(sys)) return JSON.stringify({ sections: [
+    { title: 'Жанр', tasks: ['Определить поджанр'] }, { title: 'Сеттинг', tasks: ['Описать вселенную', 'Карта галактики'] },
+    { title: 'Механики', tasks: ['Бой в космосе', 'Торговля'] }, { title: 'Персонажи', tasks: ['Капитан', 'Команда'] },
+    { title: 'Уровни', tasks: ['Первые 5 секторов'] }, { title: 'Монетизация', tasks: ['Косметика кораблей'] },
+    { title: 'Технический стек', tasks: ['Движок', 'Сервер'] }] });
+  if (/Сгенерируй 10-15 идей/.test(sys)) return JSON.stringify({ ideas: ['Приз за первый отзыв', 'Письмо с кейсом', 'Подкаст с клиентом', 'Видео-обзор за минуту', 'Скидка для друзей', 'Партнёрский блог', 'Конкурс рисунков', 'Бесплатный пробный период', 'Розыгрыш в соцсетях', 'Вебинар по теме', 'Гостевой пост', 'Мини-игра на сайте'] });
+  if (/Из текста встречи/.test(sys)) return JSON.stringify({ participants: ['Анна', 'Игорь', 'Мария'], decisions: ['Печатать корпус из PETG', 'Релиз в марте'], tasks: [
+    { text: 'Заказать филамент', assignee: 'Игорь', days: 3 }, { text: 'Проверить допуски', assignee: 'Анна', days: 5 }, { text: 'Подготовить релиз', assignee: 'Мария', days: 10 }] });
+  if (/Предложи 10 вариантов названия/.test(sys)) return JSON.stringify({ names: ['Звёздный кодекс', 'Орбита пиратов', 'Чёрный трюм', 'Туманность', 'Капитан и карта', 'Дрейф', 'Маяк на краю', 'Ледяной ветер', 'Курс на закат', 'Тихий рейд'] });
   return '<think>думаю {"tasks":[]}</think>Вот ответ:\n```json\n{"tasks":["Собрать стенд","Проверить питание","Написать прошивку",],"risks":["Перегрев корпуса","Долгая доставка"],"days":"4,5"}\n```\nГотово!';
 }
 createServer(async (req, res) => {

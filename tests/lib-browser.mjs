@@ -13,9 +13,10 @@ export const errors = [];
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Отдельное устройство: свои cookie, кэш карт и ключи. */
-export async function device({ phone = false } = {}) {
+export async function device({ phone = false, viewport = null, userAgent = null } = {}) {
   const ctx = await chrome.createBrowserContext(), page = await ctx.newPage();
-  await page.setViewport(phone ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1400, height: 900 });
+  if (userAgent) await page.setUserAgent(userAgent);
+  await page.setViewport(viewport ?? (phone ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1400, height: 900 }));
   page.on('pageerror', (e) => { errors.push(e.message); console.log('ОШИБКА СТРАНИЦЫ:', e.message); });
   page.setDefaultTimeout(20_000);
   await page.goto(site);
@@ -83,6 +84,25 @@ export async function device({ phone = false } = {}) {
       return at;
     },
   };
+  const cdp = await page.createCDPSession();
+  /** 8.08: касания, как их шлёт телефон (через CDP). points = [{x, y, id?}]. */
+  d.touch = async (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, i) => ({ x: Math.round(p.x), y: Math.round(p.y), id: p.id ?? i + 1, radiusX: 4, radiusY: 4, force: 1 })) });
+  d.tapAt = async (x, y, hold = 30) => { await d.touch('touchStart', [{ x, y }]); await pause(hold); await d.touch('touchEnd', []); await pause(120); };
+  /** Долгое нажатие: hold мс на точке. */
+  d.longPress = async (x, y, hold = 650) => { await d.touch('touchStart', [{ x, y }]); await pause(hold); await d.touch('touchEnd', []); await pause(250); };
+  d.dragTouch = async (x0, y0, x1, y1, steps = 12, stepMs = 16) => {
+    await d.touch('touchStart', [{ x: x0, y: y0 }]);
+    for (let i = 1; i <= steps; i++) { await d.touch('touchMove', [{ x: x0 + (x1 - x0) * i / steps, y: y0 + (y1 - y0) * i / steps }]); await pause(stepMs); }
+  };
+  /** Центр узла на экране. */
+  d.nodeAt = async (text) => {
+    const at = await page.evaluate((t) => { const el = [...document.querySelectorAll('[data-node-id]')].find((g) => g.dataset.nodeText.replace(/\s/g, '') === t.replace(/\s/g, '')); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, left: r.left, top: r.top }; }, text);
+    assert.ok(at, `на карте нет узла «${text}»`);
+    return at;
+  };
+  /** Масштаб камеры в долях единицы: та же цифра, что на кнопке «NN%». */
+  d.zoom = () => page.evaluate(() => { const b = document.querySelector('button[title="Сбросить масштаб до 100%"]'); const n = parseFloat(b?.innerText ?? ''); return Number.isFinite(n) ? n / 100 : null; });
+  d.size = (sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { w: r.width, h: r.height, left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }, sel);
   return d;
 }
 export async function finish(text, done) {

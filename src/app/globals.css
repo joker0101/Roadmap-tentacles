@@ -175,3 +175,138 @@ body {
 .ring-pulse { animation: ring-pulse 1s ease-out; filter: drop-shadow(0 0 5px currentColor); }
 @keyframes ring-pulse { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
 @media (prefers-reduced-motion: reduce) { .ring-fill { transition: none; } .ring-pulse { animation: none; } }
+
+/* ===== 8.08: мобильный (<768px) и планшетный (768–1024px) вид ===== */
+/* Крупные кнопки по Apple HIG (мин. 44×44) на мобильных. */
+@media (max-width: 767px) {
+  button, [role="button"], [role="tab"], [role="menuitem"] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  button.h-7, button.w-7, .mind-canvas button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  input, textarea, select {
+    min-height: 44px;
+    font-size: 16px !important;
+  }
+  /* Стартовый экран: карточки в одну колонку. */
+  [data-testid="start-screen"] .preset-grid,
+  [data-testid="start-screen"] .template-grid {
+    grid-template-columns: 1fr !important;
+  }
+  /* Стартовый экран: меньше отступ под щупальца слева. */
+  [data-testid="start-screen"] .md\:pl-\[320px\] {
+    padding-left: 0 !important;
+  }
+  /* Верхняя панель редактора: фильтры свайпом влево/вправо. */
+  [data-testid="filter-pill"] {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  /* Кабинет: вкладки в одну колонку, крупные поля. */
+  [data-testid="cabinet-tabs"] {
+    flex-direction: column;
+    overflow-x: visible;
+    align-items: stretch;
+  }
+  [data-testid="cabinet-tabs"] button {
+    justify-content: flex-start;
+    min-height: 44px;
+  }
+  /* Чат: полноэкранный, клавиатура не перекрывает сообщения. */
+  [data-testid="chat-drawer"] {
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+  }
+  [data-testid="chat-drawer"] textarea,
+  [data-testid="chat-drawer"] input {
+    font-size: 16px;
+  }
+  [data-testid="chat-resize-handle"], [data-testid="chat-drag-handle"] {
+    display: none;
+  }
+  /* Плавающая нижняя панель узла: кнопки по 44px. */
+  .node-toolbar-bottom button {
+    min-height: 44px !important;
+    min-width: 44px !important;
+  }
+}
+/* Планшет 768–1024px: карточки в 2 колонки, панели уже. */
+@media (min-width: 768px) and (max-width: 1024px) {
+  [data-testid="start-screen"] .preset-grid,
+  [data-testid="start-screen"] .template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  [data-testid="style-panel"] {
+    width: 260px !important;
+  }
+}
+/* Горизонтальная ориентация планшета — как десктоп, но компактно. */
+@media (min-width: 768px) and (max-width: 1024px) and (orientation: landscape) {
+  [data-testid="filter-pill"] {
+    max-width: calc(100vw - 320px);
+  }
+}
+/* Вертикальная ориентация планшета — как мобильный, но с двумя колонками где возможно. */
+@media (min-width: 768px) and (max-width: 1024px) and (orientation: portrait) {
+  .node-toolbar-bottom button {
+    min-height: 44px !important;
+    min-width: 44px !important;
+  }
+}
+
+/* 8.08: сенсорное управление. */
+/* Зона захвата — весь узел (прямоугольник узла ловит касание). */
+.mind-canvas[data-touch="true"] [data-node-id] > rect:first-of-type,
+.mind-canvas[data-touch="true"] [data-node-id] > rect {
+  pointer-events: all;
+}
+/* При нажатии узел увеличивается на 5%, тень усиливается; при перетаскивании — тень. */
+.mind-canvas[data-touch="true"] [data-node-id] {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform .12s ease-out;
+}
+.mind-canvas[data-touch="true"] [data-node-id]:active {
+  transform: scale(1.05);
+}
+.mind-canvas[data-touch="true"] [data-node-id]:active > rect,
+.mind-canvas[data-touch="true"] [data-node-id][data-dragging="true"] > rect {
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .45));
+}
+.mind-canvas[data-touch="true"] [data-node-id] > rect {
+  transition: filter .12s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mind-canvas[data-touch="true"] [data-node-id] { transition: none; }
+}
+/* HTML-подпись узла: нативное выделение текста на касании. */
+.node-text-fo { overflow: visible; pointer-events: auto; }
+.node-text-fo [data-node-label] { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; touch-action: none; }
+.node-text-fo [data-node-label]::selection, .node-text-fo [data-node-label] *::selection { background: rgba(56, 189, 248, .45); }
+
+/* Плавающая нижняя панель узла. */
+.node-toolbar-bottom { touch-action: none; }
+.node-toolbar-bottom .node-toolbar-row { scrollbar-width: none; touch-action: pan-x; }
+.node-toolbar-bottom .node-toolbar-grip { width: 28px; height: 44px; }
+.node-toolbar-bottom .node-toolbar-grid { overflow-x: visible; row-gap: 4px; }
+.node-toolbar-bottom .node-toolbar-grid > span { display: none; }
+
+/* 8.08: плашка «Копировать / Перевести / Заменить». */
+[data-testid="selection-toolbar"] {
+  padding-bottom: 4px;
+}
+@media (max-width: 767px) {
+  [data-testid="selection-toolbar"] button { min-height: 44px; min-width: auto; padding-left: 12px; padding-right: 12px; }
+  [data-testid="selection-popup"] { width: calc(100vw - 16px) !important; left: 8px !important; }
+  [data-testid="context-menu"] button, [data-testid="context-menu"] [role="menuitem"] { min-height: 44px; }
+}
