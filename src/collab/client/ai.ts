@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, translatePrompt, type AiPurpose, type AiStatus, type Lang } from '../ai-text';
+import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, translatePrompt, type AiPurpose, type AiStatus, type Lang, hasCjk } from '../ai-text';
 import { newId } from '../protocol';
 import { rawApi, rawFetch, RequestFailure, sendJson } from './raw-api';
 import { storeOwner } from './store';
@@ -52,7 +52,7 @@ export interface Ask {
   onText?: (all: string) => void; signal?: AbortSignal;
 }
 /** Единственный выход к ИИ. Текст расшифрован на этом устройстве и идёт только на свой сервер, оттуда в локальный Ollama. */
-export async function askAi({ kind = 'generate', scope, onText, signal, batch = newId(), ...rest }: Ask): Promise<string> {
+async function askAiOnce({ kind = 'generate', scope, onText, signal, batch = newId(), ...rest }: Ask): Promise<string> {
   if (rest.content && !hasConsent(scope)) throw new AiError(scope.chat ? 'Сначала разрешите ИИ читать переписку.' : 'Сначала разрешите ИИ читать содержимое этой карты.');
   let res: Response;
   try { res = await rawFetch('ai/run', { ...sendJson('POST', { ...rest, kind, batch, stream: Boolean(onText), scope: scope.chat ? 'chat' : scope.projectId ?? 'local' }), signal }); }
@@ -78,6 +78,18 @@ export async function askAi({ kind = 'generate', scope, onText, signal, batch = 
   if (signal?.aborted) throw new DOMException('stop', 'AbortError');
   if (!finished) throw new AiError('Ответ ИИ оборвался. Повторите запрос.');
   return all;
+}
+
+/**
+ * Единственный выход к ИИ. Для всего, кроме явного перевода, ответ с иероглифами (китайскими, японскими, корейскими)
+ * не принимается: один повтор, затем понятная ошибка. Такой текст в карту не попадает.
+ */
+export async function askAi(args: Ask): Promise<string> {
+  const first = await askAiOnce(args);
+  if (args.purpose === 'translate' || !hasCjk(first)) return first;
+  const second = await askAiOnce({ ...args, batch: undefined });
+  if (!hasCjk(second)) return second;
+  throw new AiError('ИИ ответил иероглифами, а не по-русски. Результат не сохранён.', 'Повторите запрос. Если ошибка повторяется, попробуйте другую модель.');
 }
 
 /* ---------- перевод и иконка ---------- */

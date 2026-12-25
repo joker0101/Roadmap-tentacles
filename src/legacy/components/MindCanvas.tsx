@@ -10,7 +10,8 @@ import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan
 import { resolveCollisions } from '../utils/collisionLayout';
 import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
 import { usePeerDrags } from '../utils/usePeerDrags';
-import { isCoarsePointer, isSnapEnabled, snapPoint, vibrate } from '../utils/device';
+import { isCoarsePointer, isSnapEnabled, SNAP_GRID, snapPoint, vibrate } from '../utils/device';
+import { useSnapGrid } from '../utils/snapGrid';
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -106,7 +107,7 @@ export function MindCanvas(props: MindCanvasProps) {
   const [foldAnimation, setFoldAnimation] = useState<{ plan: FoldTransitionPlan; startedAt: number; progress: number; token: number } | null>(null);
   const appearance = props.appearanceOverride ?? getAppearance(map);
   // 8.08: на сенсорном устройстве масштаб ограничен 0.5×–3×.
-  const zoomBounds = () => (touchRef.current ? { min: 0.5, max: 3 } : { min: 0.05, max: 4 });
+  const zoomBounds = () => (touchRef.current ? { min: 0.25, max: 3 } : { min: 0.05, max: 4 });
   const touchRef = useRef(touch);
   touchRef.current = touch;
   useEffect(() => {
@@ -174,7 +175,7 @@ export function MindCanvas(props: MindCanvasProps) {
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       propsRef.current.onCameraChange((c) => {
         if (e.shiftKey && !e.ctrlKey) return { ...c, x: c.x - (e.deltaY || e.deltaX) };
-        const zb = touchRef.current ? { min: 0.5, max: 3 } : { min: .05, max: 4 };
+        const zb = touchRef.current ? { min: 0.25, max: 3 } : { min: .05, max: 4 };
         const zoom = Math.min(zb.max, Math.max(Math.min(zb.min, c.zoom), c.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? .008 : .0014))));
         const ratio = zoom / c.zoom;
         return { zoom, x: x - (x - c.x) * ratio, y: y - (y - c.y) * ratio };
@@ -473,6 +474,7 @@ export function MindCanvas(props: MindCanvasProps) {
     cleanupRef.current = cleanup;
   };
 
+  const [snapOn] = useSnapGrid();
   const vb = { x: -camera.x / camera.zoom, y: -camera.y / camera.zoom, w: size.width / camera.zoom, h: size.height / camera.zoom };
   const editNode = editingId ? liveLayout.nodes[editingId] : null;
   const pad = editNode?.depth === 0 ? 58 : 6 + (editNode?.node.status !== 'none' ? 20 : 0) + (editNode?.node.icon || editNode?.node.customIcon ? 20 : 0);
@@ -505,6 +507,14 @@ export function MindCanvas(props: MindCanvasProps) {
     {/* viewBox performs native vector zoom. No transformed bitmap/compositor layer. */}
     <svg data-testid="map-svg" data-renderer="svg-viewbox" data-folding={foldAnimation ? 'true' : 'false'} width="100%" height="100%" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMinYMin meet" shapeRendering="geometricPrecision" textRendering="geometricPrecision" className="absolute inset-0" role="tree" aria-label={map.title}>
       <MapBackdrop background={appearance.background} theme={canvasTheme} id="map-background" x={vb.x} y={vb.y} w={vb.w} h={vb.h} />
+      {snapOn && <g data-testid="snap-grid" pointerEvents="none">
+        <defs>
+          <pattern id="snap-grid-dots" width={SNAP_GRID} height={SNAP_GRID} patternUnits="userSpaceOnUse">
+            <circle cx={0} cy={0} r={1.1 / camera.zoom} fill={canvasTheme.isDark ? '#7dd3fc' : '#0369a1'} fillOpacity={0.35} />
+          </pattern>
+        </defs>
+        <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#snap-grid-dots)" />
+      </g>}
       <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,

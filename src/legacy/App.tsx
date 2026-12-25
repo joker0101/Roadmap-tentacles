@@ -40,6 +40,7 @@ import {
   Brain,
   Globe,
   Settings2,
+  Grid3x3,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
@@ -96,6 +97,7 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { StylePanel } from './components/StylePanel';
 import { getAppearance, getLayoutMode, MAP_LAYOUTS } from './utils/mapAppearance';
 import { placeDraggedNode } from './utils/dragLayout';
+import { useSnapGrid } from './utils/snapGrid';
 import { fileToAttachment, MAX_RAW_FILE, pickFiles } from './utils/attachments';
 import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
@@ -786,6 +788,7 @@ export function App() {
     []
   );
 
+  const [snapOn, setSnapOn] = useSnapGrid();
   const handleUndo = useCallback(() => {
     setEditingId(null);
     setStore((s) => {
@@ -2456,6 +2459,17 @@ export function App() {
             className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 disabled:opacity-30"
           >
             <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSnapOn(!snapOn)}
+            aria-pressed={snapOn}
+            aria-label="Привязка к сетке"
+            title={snapOn ? 'Привязка к сетке: включена' : 'Привязка к сетке: выключена'}
+            data-testid="snap-toggle"
+            className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 ${snapOn ? 'bg-sky-500/25 text-sky-300' : ''}`}
+          >
+            <Grid3x3 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
