@@ -123,6 +123,7 @@ import { StartScreen } from './components/StartScreen';
 import { BoardSyncButton } from '@/collab/client/BoardSyncButton';
 import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
+import { SyncBanner } from '@/collab/client/SyncBanner';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
 import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
@@ -2581,6 +2582,7 @@ export function App() {
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
         <div className="max-[767px]:hidden"><ServerStatus theme={theme} /></div>
+        <SyncBanner />
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}

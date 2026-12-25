@@ -410,7 +410,10 @@ export function MindCanvas(props: MindCanvasProps) {
         }
       }
       const p = propsRef.current;
-      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, pos, p.camera.zoom, current?.targetId ?? null) : null;
+      // 8.08: магнит смотрит на геометрию перетаскиваемого узла (его центр), а не на курсор: при захвате за край цель не «уезжает».
+      const grabbed = { x: pos.x - start.x, y: pos.y - start.y };
+      const dragCenter = { x: node.x + grabbed.x + node.width / 2, y: node.y + grabbed.y + node.height / 2 };
+      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, dragCenter, p.camera.zoom, current?.targetId ?? null) : null;
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;

@@ -65,6 +65,9 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
+    // Индикатор — только про /system. Один сбой опроса (туннель, перезапуск прокси) не считается потерей связи:
+    // «Нет связи» показываем после двух ошибок подряд.
+    let failures = 0;
     const poll = async () => {
       const started = performance.now();
       try {
@@ -72,11 +75,13 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
         if (!reply.ok) throw new Error(String(reply.status));
         const data = (await reply.json()) as Snapshot;
         if (!alive) return;
+        failures = 0;
         setPing(Math.round(performance.now() - started));
         setSnap(data); setOnline(true);
         history.current = [...history.current.slice(-29), data.cpu.percent];
       } catch {
-        if (alive) setOnline(false);
+        failures += 1;
+        if (alive && failures >= 2) setOnline(false);
       } finally {
         if (alive) timer = setTimeout(poll, document.hidden ? 8000 : 2500);
       }

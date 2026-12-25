@@ -216,6 +216,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     let revision = 0;
     let base = getBase(projectId);
     let pendingOperation = '';
+    // Пауза: конфликт или отказ сервера. Синхронизация стоит до действия пользователя (баннер), а не навсегда.
     let conflict = false;
     let lastRaw = '';
     let lastLocal: MindMapDoc | null = null;
@@ -294,18 +295,26 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           window.dispatchEvent(new CustomEvent('tentacles:notice', { detail: { message: error.message, tone: 'info' } }));
           statusRef.current(error.message);
         } else if (error instanceof MergeConflict || (error instanceof RequestFailure && error.status === 409)) {
+          // Конфликт слияния: пауза и баннер. Локальная копия остаётся на устройстве до решения пользователя.
           conflict = true;
           const serverProject = error instanceof RequestFailure ? error.details.project as Project | undefined : undefined;
           if (serverProject) { revision = serverProject.revision; base = serverProject.document; setBase(base); }
-          statusRef.current('Конфликт: друг изменил то же поле. Сохраните локальную копию, затем повторите правку.');
+          pauseSync('conflict', 'Конфликт: кто-то изменил ту же часть карты. Ваши правки сохранены на этом устройстве.');
         } else if (error instanceof RequestFailure && error.status === 428) {
-          statusRef.current(error.message);
+          pauseSync('paused', error.message);
         } else if (error instanceof RequestFailure && [401, 403, 404].includes(error.status)) {
           store.removeItem(ACTIVE_KEY);
           statusRef.current('Доступ к общей карте недоступен. Обновите список общих карт.');
+        } else if (error instanceof RequestFailure && error.status === 413) {
+          // Постоянная ошибка: повторять автоматически бессмысленно, ждём действия пользователя.
+          pauseSync('paused', 'Сервер отклонил правку: она слишком большая (413). Разбейте изменения и нажмите «Повторить».');
         } else {
-          // Offline: keep an explicit local draft (survives reloads), it is cleared once changes reach the server.
-          statusRef.current('Нет связи с сервером. Черновик сохранён на этом устройстве и отправится, когда связь вернётся.');
+          // Временные сбои: нет сети, таймаут, 5xx. Черновик сохраняем, синхронизация повторится сама.
+          const status = error instanceof RequestFailure ? error.status : 0;
+          const text = status === 0 ? 'Нет связи с сервером.'
+            : status === 408 ? 'Сервер не ответил вовремя.'
+            : `Сервер ответил ошибкой ${status}.`;
+          statusRef.current(`${text} Правки сохранены на этом устройстве и отправятся, когда сервер ответит.`);
           const local = mapFromBrowser(projectId);
           if (local) {
             try { store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local })); }
@@ -314,10 +323,50 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         }
       } finally { busy = false; }
     };
+
+    /** Ставит синхронизацию на паузу и показывает баннер с действиями (SyncBanner). */
+    const pauseSync = (kind: 'conflict' | 'paused', message: string) => {
+      conflict = true;
+      statusRef.current(message);
+      window.dispatchEvent(new CustomEvent('tentacles:sync-paused', { detail: { projectId, kind, message } }));
+    };
+    const resume = () => {
+      conflict = false;
+      window.dispatchEvent(new CustomEvent('tentacles:sync-resumed', { detail: { projectId } }));
+    };
+    // Баннер: «Повторить» — снять паузу и отправить снова.
+    const onRetry = (event: Event) => { if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return; resume(); void sync(); };
+    // Баннер: «Сохранить локальную копию» — копия уже в черновике; теперь сервер перечитывается.
+    // «Перечитать сервер» — берём версию сервера целиком, локальные несохранённые правки заменяются.
+    const onReload = async (event: Event) => {
+      if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
+      try {
+        const fresh = await api<Project>(`projects/${projectId}`);
+        if (!alive || !fresh) return;
+        replaceBrowserMap(fresh.document); base = fresh.document; setBase(base); revision = fresh.revision;
+        lastRaw = ''; lastDiffRaw = ''; store.removeItem(offlineKey(projectId));
+        resume(); statusRef.current('Карта перечитана с сервера.');
+      } catch (error) {
+        pauseSync('paused', error instanceof RequestFailure ? `Не удалось перечитать карту: ${error.message}` : 'Не удалось перечитать карту.');
+      }
+    };
+    const onSaveCopy = (event: Event) => {
+      if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
+      const local = mapFromBrowser(projectId);
+      if (local) store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local }));
+      statusRef.current('Локальная копия сохранена на этом устройстве.');
+    };
+    window.addEventListener('tentacles:sync-retry', onRetry);
+    window.addEventListener('tentacles:sync-reload', onReload);
+    window.addEventListener('tentacles:sync-save-copy', onSaveCopy);
     const onRevision = (event: Event) => { if ((event as CustomEvent<{projectId:string}>).detail?.projectId === projectId) void sync(); };
     const onFocus = () => { void sync(); };
     window.addEventListener('tentacles:shared-revision', onRevision); window.addEventListener('focus', onFocus); window.addEventListener('online', onFocus);
     void sync(); timer = setInterval(() => { void sync(); }, COARSE ? 2600 : 1800);
-    return () => { alive = false; clearInterval(timer); window.removeEventListener('tentacles:shared-revision', onRevision); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus); };
+    return () => {
+      alive = false; clearInterval(timer);
+      window.removeEventListener('tentacles:shared-revision', onRevision); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus);
+      window.removeEventListener('tentacles:sync-retry', onRetry); window.removeEventListener('tentacles:sync-reload', onReload); window.removeEventListener('tentacles:sync-save-copy', onSaveCopy);
+    };
   }, [projectId, profile]);
 }
