@@ -18,7 +18,7 @@ interface Props {
 
 export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, onLayout, onResetPositions, onClose }: Props) {
   return (
-    <aside data-testid="style-panel" className="animate-pop-in thin-scroll fixed bottom-16 right-4 top-[104px] z-40 w-[292px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border p-4 shadow-2xl" style={{ background: theme.isDark ? theme.canvasBg : '#ffffff', borderColor: theme.borderStrong, color: theme.text }} onPointerDown={(e) => e.stopPropagation()}>
+    <aside data-testid="style-panel" className="animate-pop-in thin-scroll fixed bottom-16 right-4 top-[104px] z-40 w-[292px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border p-4 shadow-2xl max-[767px]:inset-x-2 max-[767px]:bottom-2 max-[767px]:top-auto max-[767px]:w-auto max-[767px]:max-h-[60vh] max-[767px]:max-w-none" style={{ background: theme.isDark ? theme.canvasBg : '#ffffff', borderColor: theme.borderStrong, color: theme.text }} onPointerDown={(e) => e.stopPropagation()}>
       <header className="mb-5 flex items-start justify-between">
         <div><h2 className="text-sm font-semibold">Оформление</h2><p className="mt-1 text-[11px]" style={{ color: theme.textMuted }}>Стиль — только у вас. Расположение и фон — общие.</p></div>
         <button title="Закрыть оформление" onClick={onClose} className="rounded-lg p-1 hover:bg-sky-500/15"><X size={15} /></button>
