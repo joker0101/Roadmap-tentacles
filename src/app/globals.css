@@ -334,7 +334,7 @@ body {
     scrollbar-width: thin;
     padding: 0 2px 8px 0;
   }
-  .top-panel.tp-collapsed { width: auto; overflow: visible; }
+  .top-panel.tp-collapsed { width: auto; bottom: auto; overflow: visible; }
   .top-panel.tp-collapsed > div.fixed { display: none !important; }
 
   /* Кнопка свернуть/развернуть всей колонки (44×44). */
@@ -393,5 +393,28 @@ body {
     max-height: calc(100dvh - 72px);
     overflow-y: auto;
     z-index: 60;
+  }
+}
+
+/* ===== 8.08 · п.8: тач-цели ≥44×44 в оверлеях (сроки, заметка, стиль, чат) на сенсорных экранах ===== */
+@media (pointer: coarse) {
+  [data-testid="deadline-panel"] button,
+  [data-testid="note-popover"] button,
+  [data-testid="style-panel"] button,
+  [data-testid="chat-drawer"] button,
+  [data-testid="deadline-panel"] [role="button"],
+  [data-testid="note-popover"] [role="button"],
+  [data-testid="style-panel"] [role="button"],
+  [data-testid="chat-drawer"] [role="button"] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  [data-testid="note-popover"] select,
+  [data-testid="deadline-panel"] select,
+  [data-testid="note-popover"] input,
+  [data-testid="note-popover"] textarea,
+  [data-testid="chat-drawer"] input,
+  [data-testid="chat-drawer"] textarea {
+    min-height: 44px;
   }
 }

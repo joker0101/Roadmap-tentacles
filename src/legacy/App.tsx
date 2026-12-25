@@ -791,6 +791,17 @@ export function App() {
   const [snapOn, setSnapOn] = useSnapGrid();
   /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
   const [topCollapsed, setTopCollapsed] = useState(false);
+  // 8.08 · п.8: оверлеи не перекрывают друг друга.
+  // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
+  useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (noteOpenId && topMenu === 'theme') setTopMenu('none'); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Телефон в портрете: сроки (слева, на всю ширину) не вместе с заметкой и стилем; колонка инструментов сворачивается.
+  const phonePortrait = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
+  useEffect(() => {
+    if (!deadlinesOpen || !phonePortrait()) return;
+    setNoteOpenId(null); setTopMenu('none'); setTopCollapsed(true);
+  }, [deadlinesOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
     setEditingId(null);
     setStore((s) => {
