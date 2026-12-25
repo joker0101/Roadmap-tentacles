@@ -405,7 +405,10 @@ body {
   [data-testid="deadline-panel"] [role="button"],
   [data-testid="note-popover"] [role="button"],
   [data-testid="style-panel"] [role="button"],
-  [data-testid="chat-drawer"] [role="button"] {
+  [data-testid="chat-drawer"] [role="button"],
+  [data-testid="context-menu"] button,
+  [data-testid="context-menu"] [role="menuitem"],
+  [data-testid="selection-toolbar"] button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -417,4 +420,10 @@ body {
   [data-testid="chat-drawer"] textarea {
     min-height: 44px;
   }
+}
+
+/* ===== 8.09 · П2: невидимая зона захвата узла на сенсорных экранах ===== */
+.node-halo { fill: transparent; stroke: none; pointer-events: none; }
+@media (pointer: coarse) {
+  .node-halo { pointer-events: all; }
 }

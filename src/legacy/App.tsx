@@ -2627,7 +2627,7 @@ export function App() {
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="max-[767px]:hidden tp-show"><ServerStatus theme={theme} /></div>
+        <div className="tp-show"><ServerStatus theme={theme} /></div>
         <SyncBanner />
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 

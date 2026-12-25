@@ -111,9 +111,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const menuW = 224;
-  const menuH = Math.min(600, vh - 20);
+  // 8.09 · П1: высота меню ограничена экраном (и в стиле, и в расчёте позиции) — низ не уходит за viewport.
+  const menuH = Math.min(600, vh - 16);
   const left = Math.min(x, vw - menuW - 10);
-  const top = Math.max(8, Math.min(y, vh - menuH - 10));
+  const top = Math.max(8, Math.min(y, vh - menuH - 8));
 
   const item = (
     label: string,
@@ -151,10 +152,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     <div
       data-testid="context-menu"
       data-touch={touch ? 'true' : 'false'}
-      className="animate-pop-in thin-scroll fixed z-50 max-h-[calc(100vh-16px)] w-[224px] overflow-y-auto rounded-xl border p-1.5 backdrop-blur-md select-none"
+      className="animate-pop-in thin-scroll fixed z-50 w-[224px] overflow-y-auto rounded-xl border p-1.5 backdrop-blur-md select-none"
       style={{
         left,
         top,
+        maxHeight: `${menuH}px`,
         backgroundColor: theme.surface,
         borderColor: theme.borderStrong,
         boxShadow: theme.shadow,

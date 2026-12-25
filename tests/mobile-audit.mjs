@@ -88,6 +88,13 @@ for (const s of SIZES) {
   const rootOf = { deadlines: '[data-testid="deadline-panel"]', note: '[data-testid="note-popover"]', style: '[data-testid="style-panel"]', chat: '[data-testid="chat-drawer"]', column: '[data-testid="top-panel"]' };
   const overlapOf = (a, b) => a && b && a.x < b.r - 1 && b.x < a.r - 1 && a.y < b.b - 1 && b.y < a.b - 1;
 
+  // 8.09 · П1: индикатор сервера виден внутри колонки инструментов (на телефоне тоже).
+  {
+    const ss = await p.evaluate(() => { const b = document.querySelector('[aria-label^="Сервер:"]'); if (!b) return null; const r = b.getBoundingClientRect(); const cs = getComputedStyle(b.parentElement); return { w: r.width, h: r.height, inCol: !!b.closest('[data-testid="top-panel"]'), shown: cs.display !== 'none' && r.width > 0 }; });
+    if (!ss || !ss.shown || !ss.inCol) problems.push(`${s.name} · индикатор сервера не виден в колонке: ${JSON.stringify(ss)}`);
+    else report.push({ size: s.name, serverStatus: `${Math.round(ss.w)}×${Math.round(ss.h)}` });
+  }
+
   // Колонка инструментов (только телефон-портрет; на других размерах она display: contents).
   const colBox = await p.evaluate((sel) => { const e = document.querySelector(sel); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width }; }, rootOf.column);
   report.push({ size: s.name, column: colBox.w > 0 ? `${Math.round(colBox.w)}px` : '—' });
@@ -136,6 +143,53 @@ for (const s of SIZES) {
     await closeAll();
   }
 
+  // 8.09 · П1: контекстное меню узла (долгое нажатие) и панель выделения (редактор узла, Ctrl+A).
+  {
+    // Узел на холсте, не под колонкой инструментов: берём первый крупный узел, видимый и не закрытый UI.
+    const at = await p.evaluate(() => {
+      const ui = 'button, [data-testid="top-panel"], [data-testid="node-toolbar"]';
+      for (const g of document.querySelectorAll('[data-node-id]')) {
+        const r = (g.querySelector('rect:not(.node-halo)') ?? g).getBoundingClientRect();
+        if (r.width < 40 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) continue;
+        // Точка у левого края узла: центр занят подписью (касание подписи приложение не трогает).
+        const x = r.left + 6, y = r.top + r.height / 2;
+        const e = document.elementFromPoint(x, y);
+        if (e && !e.closest(ui) && !e.closest('[data-node-label], foreignObject')) return { x, y };
+      }
+      return null;
+    });
+    if (!at) { problems.push(`${s.name} · нет узла на холсте для долгого нажатия`); }
+    else await d.longPress(at.x, at.y); await pause(300);
+    if (await p.$('[data-testid="context-menu"]')) {
+      const r = await check('context-menu', '[data-testid="context-menu"]');
+      problems.push(...r.issues.map((x) => `${s.name} · context-menu: ${x}`));
+    } else problems.push(`${s.name} · context-menu не открылся по долгому нажатию`);
+    await closeAll();
+  }
+  {
+    const at = await p.evaluate(() => {
+      const ui = 'button, [data-testid="top-panel"], [data-testid="node-toolbar"]';
+      for (const g of document.querySelectorAll('[data-node-id]')) {
+        const r = (g.querySelector('rect:not(.node-halo)') ?? g).getBoundingClientRect();
+        if (r.width < 40 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) continue;
+        // Точка у левого края узла: центр занят подписью (касание подписи приложение не трогает).
+        const x = r.left + 6, y = r.top + r.height / 2;
+        const e = document.elementFromPoint(x, y);
+        if (e && !e.closest(ui) && !e.closest('[data-node-label], foreignObject')) return { x, y };
+      }
+      return null;
+    });
+    if (!at) problems.push(`${s.name} · нет узла на холсте для редактора`);
+    if (at) await p.mouse.click(at.x, at.y, { count: 2 }); await pause(350);
+    if (await p.$('[data-testid="node-editor"]')) {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyA'); await p.keyboard.up('Control'); await pause(350);
+      if (await p.$('[data-testid="selection-toolbar"]')) {
+        const r = await check('selection-toolbar', '[data-testid="selection-toolbar"]');
+        problems.push(...r.issues.map((x) => `${s.name} · selection-toolbar: ${x}`));
+      } else problems.push(`${s.name} · панель выделения не появилась`);
+    } else problems.push(`${s.name} · редактор узла не открылся двойным нажатием`);
+    await closeAll();
+  }
   // Колонка инструментов против сроков (телефон).
   await open.deadlines();
   const colNow = await p.evaluate((C, D) => { const c = document.querySelector(C); const dd = document.querySelector(D); if (!c || !dd || getComputedStyle(c).position !== 'fixed') return null; const a = c.getBoundingClientRect(), b = dd.getBoundingClientRect(); return { a: { x: a.x, y: a.y, r: a.right, b: a.bottom }, b: { x: b.x, y: b.y, r: b.right, b: b.bottom } }; }, rootOf.column, rootOf.deadlines);

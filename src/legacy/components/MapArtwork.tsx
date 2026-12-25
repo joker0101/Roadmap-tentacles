@@ -27,6 +27,8 @@ export interface ArtworkEvents {
 }
 
 export interface ArtworkUI {
+  /** 8.09 · П2: текущий зум — зона захвата считается в экранных пикселях. */
+  zoom?: number;
   selectedId: string | null;
   hoveredId: string | null;
   editingId: string | null;
@@ -198,8 +200,11 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const scale = n.visualScale ?? 1;
         const activeLock = ui?.nodeLocks?.find((l) => l.nodeId === n.id);
         const foreignLock = Boolean(activeLock && (!ui?.lockIdentity?.profileId || activeLock.profileId !== ui.lockIdentity.profileId || (ui.lockIdentity.clientId && activeLock.clientId && activeLock.clientId !== ui.lockIdentity.clientId)));
+        const haloPad = Math.max(14, 24 / (ui?.zoom ?? 1));
         return <g key={n.id} data-node-id={n.id} data-dragging={dragged ? 'true' : undefined} data-node-text={n.node.text} data-locked-by={foreignLock && activeLock ? activeLock.name : undefined} data-attachment-count={attachmentCount || undefined} data-selected={selected ? 'true' : 'false'} data-magnet-target={magnet ? 'true' : undefined} data-side={n.side} data-label-opacity={labelOpacity} data-node-x={n.x} data-node-y={n.y} data-node-w={n.width} data-node-h={n.height} role="treeitem" aria-label={foreignLock && activeLock ? `${n.node.text} (редактирует ${activeLock.name})` : n.node.text} aria-selected={selected} aria-expanded={n.node.children.length ? !hidden : undefined} opacity={opacity(n.id)} transform={scale === 1 ? undefined : `translate(${n.x + n.width / 2} ${n.y + n.height / 2}) scale(${scale}) translate(${-n.x - n.width / 2} ${-n.y - n.height / 2})`} onPointerDown={events ? (e) => events.onNodeDown(e, n) : undefined} onDoubleClick={events ? (e) => { e.stopPropagation(); events.onEdit(n.id); } : undefined} onContextMenu={events ? (e) => { e.preventDefault(); e.stopPropagation(); events.onContext(n.id, e.clientX, e.clientY); } : undefined} onMouseEnter={events ? () => events.onHover(n.id) : undefined} onMouseLeave={events ? () => events.onHover(null) : undefined} style={{ cursor: events ? foreignLock ? 'not-allowed' : ui?.drag ? 'grabbing' : ui?.linkFromId ? 'crosshair' : 'pointer' : undefined }}>
           <title>{n.node.text}</title>
+          {/* 8.09 · П2: невидимая зона захвата ≥44px вокруг узла — включается только на сенсорных экранах (CSS .node-halo). */}
+          <rect className="node-halo" x={n.x - haloPad} y={n.y - haloPad} width={n.width + 2 * haloPad} height={n.height + 2 * haloPad} rx={haloPad + 4} />
           {root ? <>
             {selected && <rect x={n.x - 3} y={n.y - 3} width={n.width + 6} height={n.height + 6} rx={rootPaint.radius + 3} fill="none" stroke={theme.accent} strokeOpacity=".23" strokeWidth="3" pointerEvents="none" />}
             <rect x={n.x} y={n.y} width={n.width} height={n.height} rx={rootPaint.radius} fill={rootPaint.fill} stroke={magnet ? theme.accent : rootPaint.stroke} strokeWidth={appearance.style === 'neon' ? 2.2 : 1.6} />
