@@ -1,8 +1,8 @@
 import { Check, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
-import { LayoutMode, MapAppearance, ThemeDef, ThemeId, THEMES, THEME_ORDER } from '../types/mindmap';
+import { LayoutMode, MapAppearance, MapBackground, ThemeDef, ThemeId, THEMES, THEME_ORDER } from '../types/mindmap';
 import { DEFAULT_APPEARANCE, MAP_LAYOUTS, MAP_PALETTES, MAP_STYLES } from '../utils/mapAppearance';
 import { BackgroundPicker } from './BackgroundPicker';
-import { BackgroundGallery } from './MapBackgrounds';
+import { MAP_BACKGROUNDS, BackgroundGallery } from './MapBackgrounds';
 import { StylePreview } from './StylePreview';
 
 interface Props {
@@ -11,12 +11,16 @@ interface Props {
   layoutMode: LayoutMode;
   onTheme: (id: ThemeId) => void;
   onChange: (value: Partial<MapAppearance>) => void;
+  personalBackground?: MapBackground | null;
+  /** Общий фон документа: галерея показывает его, даже когда у владельца включён личный фон. */
+  sharedBackground?: MapBackground;
+  onPersonalBackground?: (background: MapBackground | null) => void;
   onLayout: (mode: LayoutMode) => void;
   onResetPositions: () => void;
   onClose: () => void;
 }
 
-export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, onLayout, onResetPositions, onClose }: Props) {
+export function StylePanel({ theme, appearance, personalBackground = null, sharedBackground, onPersonalBackground, layoutMode, onTheme, onChange, onLayout, onResetPositions, onClose }: Props) {
   return (
     <aside data-testid="style-panel" className="animate-pop-in thin-scroll fixed bottom-16 right-4 top-[104px] z-40 w-[292px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border p-4 shadow-2xl max-[767px]:inset-x-2 max-[767px]:bottom-2 max-[767px]:top-auto max-[767px]:w-auto max-[767px]:max-h-[60vh] max-[767px]:max-w-none" style={{ background: theme.isDark ? theme.canvasBg : '#ffffff', borderColor: theme.borderStrong, color: theme.text }} onPointerDown={(e) => e.stopPropagation()}>
       <header className="mb-5 flex items-start justify-between">
@@ -37,7 +41,17 @@ export function StylePanel({ theme, appearance, layoutMode, onTheme, onChange, o
       <p className="mb-5 text-[10px] leading-snug" style={{ color: theme.textMuted }}>Меняется у всех участников сразу.</p>
 
       <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[.14em]" style={{ color: theme.textMuted }}>Фон карты · общий</h3>
-      <div className="mb-5"><BackgroundGallery value={appearance.background} theme={theme} onPick={(background) => onChange({ background })} /></div>
+      <div className="mb-5"><BackgroundGallery value={sharedBackground ?? appearance.background} theme={theme} onPick={(background) => onChange({ background })} /></div>
+      {onPersonalBackground && (
+        <div className="mb-5" data-testid="personal-background">
+          <p className="mb-1.5 text-[11px] font-semibold" style={{ color: theme.text }}>Личный фон <span className="font-normal" style={{ color: theme.textMuted }}>· только у вас</span></p>
+          <select aria-label="Личный фон" data-testid="personal-background-select" value={personalBackground ?? ''} onChange={(e) => onPersonalBackground((e.target.value || null) as MapBackground | null)} className="w-full rounded-lg border px-2 py-1.5 text-[12px]" style={{ background: theme.canvasBg, color: theme.text, borderColor: theme.border }}>
+            <option value="">Как у карты</option>
+            {MAP_BACKGROUNDS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+          </select>
+          <p className="mt-1 text-[10.5px]" style={{ color: theme.textMuted }}>Общий фон карты видят все; личный меняете только вы.</p>
+        </div>
+      )}
 
       <h3 className="mb-2.5 text-[10px] font-semibold uppercase tracking-[.14em]" style={{ color: theme.textMuted }}>Цвет пространства · лично</h3>
       <div className="mb-5 flex justify-between gap-1">

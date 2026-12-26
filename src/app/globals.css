@@ -291,6 +291,10 @@ body {
 }
 /* HTML-подпись узла: нативное выделение текста на касании. */
 .node-text-fo { overflow: visible; pointer-events: auto; }
+/* 8.09 · П2: на касании подпись не перехватывает drag узла (касание идёт узлу). */
+@media (pointer: coarse) {
+  .node-text-fo { pointer-events: none; }
+}
 .node-text-fo [data-node-label] { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; touch-action: none; }
 .node-text-fo [data-node-label]::selection, .node-text-fo [data-node-label] *::selection { background: rgba(56, 189, 248, .45); }
 
@@ -335,6 +339,9 @@ body {
     padding: 0 2px 8px 0;
   }
   .top-panel.tp-collapsed { width: auto; bottom: auto; overflow: visible; }
+  /* 8.09 · П2: прямоугольник колонки не перехватывает касания холста — интерактивны только её панели и кнопки. */
+  .top-panel { pointer-events: none; }
+  .top-panel > * { pointer-events: auto; }
   .top-panel.tp-collapsed > div.fixed { display: none !important; }
 
   /* Кнопка свернуть/развернуть всей колонки (44×44). */
@@ -405,7 +412,10 @@ body {
   [data-testid="deadline-panel"] [role="button"],
   [data-testid="note-popover"] [role="button"],
   [data-testid="style-panel"] [role="button"],
-  [data-testid="chat-drawer"] [role="button"] {
+  [data-testid="chat-drawer"] [role="button"],
+  [data-testid="context-menu"] button,
+  [data-testid="context-menu"] [role="menuitem"],
+  [data-testid="selection-toolbar"] button {
     min-height: 44px;
     min-width: 44px;
   }
@@ -418,3 +428,14 @@ body {
     min-height: 44px;
   }
 }
+
+/* ===== 8.09 · П2: невидимая зона захвата узла на сенсорных экранах ===== */
+.node-halo { fill: transparent; stroke: none; pointer-events: none; }
+@media (pointer: coarse) {
+  .node-halo { pointer-events: all; }
+}
+
+/* 8.09 П6: чертёж — бегущий сигнал вдоль выбранной ветки. При prefers-reduced-motion импульса нет. */
+@keyframes bp-signal { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -410; } }
+.bp-signal { animation: bp-signal 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .bp-signal { animation: none; display: none; } }

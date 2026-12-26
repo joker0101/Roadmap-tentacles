@@ -282,6 +282,8 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         if (!alive) return;
         if (error instanceof RequestFailure && error.status === 423) {
           pendingOperation = '';
+          // 8.09: правка не принята (карта занята) — сбрасываем кэш diff, чтобы следующий проход отправил её повторно.
+          lastDiffRaw = '';
           const locks = Array.isArray(error.details.locks) ? (error.details.locks as NodeLock[]) : null;
           if (locks) applyLockList(projectId, locks);
           const doc = error.details.projectDocument as MindMapDoc | undefined;
@@ -309,16 +311,26 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           // Постоянная ошибка: повторять автоматически бессмысленно, ждём действия пользователя.
           pauseSync('paused', 'Сервер отклонил правку: она слишком большая (413). Разбейте изменения и нажмите «Повторить».');
         } else {
-          // Временные сбои: нет сети, таймаут, 5xx. Черновик сохраняем, синхронизация повторится сама.
           const status = error instanceof RequestFailure ? error.status : 0;
-          const text = status === 0 ? 'Нет связи с сервером.'
-            : status === 408 ? 'Сервер не ответил вовремя.'
-            : `Сервер ответил ошибкой ${status}.`;
-          statusRef.current(`${text} Правки сохранены на этом устройстве и отправятся, когда сервер ответит.`);
-          const local = mapFromBrowser(projectId);
-          if (local) {
+          // Черновик сохраняем при любой ошибке: правка не теряется, пока её не примет сервер или пользователь не решит иначе.
+          const saveDraft = () => {
+            const local = mapFromBrowser(projectId);
+            if (!local) return;
             try { store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local })); }
             catch { /* browser storage full: the main workspace copy still holds the edits */ }
+          };
+          // 8.09 · хвост 8.08: постоянная ошибка клиента (400, 405, 410, 422…) повторами не лечится — ждём решения пользователя.
+          // Временные (0 нет сети, 408 таймаут, 429 лимит, 5xx) — повторяем сами: черновик остаётся в очереди.
+          const permanent = status >= 400 && status < 500 && ![408, 429].includes(status);
+          if (permanent) {
+            saveDraft();
+            pauseSync('paused', `Сервер отклонил правку (ошибка ${status}). Правки сохранены на этом устройстве — «Повторить», «Перечитать» или «Сохранить локальную копию».`);
+          } else {
+            const text = status === 0 ? 'Нет связи с сервером.'
+              : status === 408 ? 'Сервер не ответил вовремя.'
+              : `Сервер ответил ошибкой ${status}.`;
+            statusRef.current(`${text} Правки сохранены на этом устройстве и отправятся, когда сервер ответит.`);
+            saveDraft();
           }
         }
       } finally { busy = false; }

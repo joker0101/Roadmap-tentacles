@@ -13,5 +13,9 @@ const direct = await d.page.evaluate(async () => { const r = await fetch('/api/b
 assert.equal(direct.status, 503); assert.equal(direct.body.code, 'ai_offline'); assert.match(direct.body.error, /ИИ недоступен: запустите Ollama/); assert.equal((await calls()).length, 0);
 await d.press('Закрыть', '[data-testid="ai-build-dialog"]'); await d.tap('ai-chat-open'); await d.tid('ai-offline'); await d.press('Закрыть ассистента');
 await d.editNode('Этап 1', 'Правка без ИИ'); await d.onMap('Правка без ИИ');
-await ollama({ down: false }); await pause(4200); await d.tap('ai-chat-open'); await d.wait(() => !document.querySelector('[data-testid="ai-offline"]')); await d.has('работает на вашем сервере'); await forget();
+await ollama({ down: false }); await pause(4200); await d.tap('ai-chat-open'); await d.wait(() => !document.querySelector('[data-testid="ai-offline"]')); // После запуска ИИ оживает: вопрос в чате уходит в Ollama и получает ответ (фразы «работает на вашем сервере» в приложении нет).
+await d.type('[data-testid="ai-chat"] form textarea', 'Проверка связи'); await d.page.keyboard.press('Enter');
+for (let i = 0; i < 60 && !(await calls()).some((c) => c.path === '/api/chat'); i += 1) await pause(300);
+assert((await calls()).some((c) => c.path === '/api/chat'), 'после запуска Ollama вопрос в чате не ушёл в модель');
+await forget();
 await finish('без Ollama видно сообщение и подсказку, карта работает, после запуска ИИ доступен', done);

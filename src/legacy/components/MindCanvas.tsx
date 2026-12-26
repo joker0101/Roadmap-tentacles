@@ -414,7 +414,7 @@ export function MindCanvas(props: MindCanvasProps) {
       // 8.08: магнит смотрит на геометрию перетаскиваемого узла (его центр), а не на курсор: при захвате за край цель не «уезжает».
       const grabbed = { x: pos.x - start.x, y: pos.y - start.y };
       const dragCenter = { x: node.x + grabbed.x + node.width / 2, y: node.y + grabbed.y + node.height / 2 };
-      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, dragCenter, p.camera.zoom, current?.targetId ?? null) : null;
+      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, dragCenter, p.camera.zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
@@ -515,7 +515,7 @@ export function MindCanvas(props: MindCanvasProps) {
         </defs>
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#snap-grid-dots)" />
       </g>}
-      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
+      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ zoom: props.camera.zoom, commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,
         onContext: props.onOpenContextMenu,

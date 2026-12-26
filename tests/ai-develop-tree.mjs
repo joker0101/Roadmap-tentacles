@@ -31,7 +31,9 @@ assert.equal(await d.page.$eval('[data-testid="ai-build-run"]', (b) => b.disable
 await d.tap('ai-allow'); await d.type('[data-testid="ai-build-input"]', 'упор на бюджет'); await d.tap('ai-build-run');
 await d.tid('ai-build-preview');
 const [c] = await calls();
-assert.equal(c.body.system, treePrompt('Сделать сайт'), 'промпт дерева с текстом узла');
+// 8.09 П3: промпт дерева несёт текст узла и его контекст (родитель и т.д.).
+assert.match(c.body.system, /Разбей задачу "Сделать сайт" на дерево подзадач/, 'промпт дерева с текстом узла');
+assert.match(c.body.system, /Контекст узла[\s\S]*Родитель: Игра/, 'в промпте есть контекст узла');
 assert.match(c.body.prompt, /упор на бюджет/);
 assert.equal(await items(), 6, 'в превью все 6 узлов дерева');
 assert.equal(await d.page.$$eval('[data-testid="ai-build-item"] [data-testid="ai-build-item"]', (a) => a.length), 3, 'вложенность видна: 3 узла на втором уровне');

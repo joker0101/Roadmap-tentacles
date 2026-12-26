@@ -1,15 +1,23 @@
 // Заглушка Ollama для тестов: те же маршруты и формат ответа, но без модели. Настоящий Ollama и сеть не нужны.
 //   node tests/ollama-mock.mjs 11435   →  OLLAMA_URL=http://127.0.0.1:11435 OLLAMA_MODEL=qwen3.8:27b
-// GET /__calls — что пришло. POST /__set {down,mode,delay} — поведение.
+// GET /__warm — сколько было прогревов (пустой запрос с keep_alive; в журнал /__calls не попадает). GET /__calls — что пришло. POST /__set {down,mode,delay} — поведение.
 import { createServer } from 'node:http';
 const port = Number(process.argv[2] || 11435);
-let calls = [], state = { down: false, mode: 'normal', delay: 0 };
+let calls = [], warms = [], state = { down: false, mode: 'normal', delay: 0, vram: 19_800_000_000 };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const translated = (text, to) => {
   if (/белорусский/.test(to)) return state.mode === 'bad-be' ? `Плохой перевод и ещё щепотка: ${text}` : `Пераклад: ў ${text.length}`;
   return /английский/.test(to) ? `EN(${text})` : /китайский/.test(to) ? `中文(${text.length})` : `RU(${text})`;
 };
 function answer(path, b) {
+  // 8.09 П4: агентный цикл и «О выбранном». Предложение — три пункта; «недоволен» — три других; о выбранном — называет узел из контекста.
+  if (path === '/api/chat') {
+    const lastUser = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const sysText = b.messages.find((m) => m.role === 'system')?.content ?? '';
+    if (/Пользователь недоволен/.test(lastUser)) return '- Заказать датчик\n- Согласовать бюджет\n- Провести испытания';
+    if (/Предложи 3 задачи/.test(lastUser)) return '- Собрать стенд\n- Проверить питание\n- Написать прошивку';
+    if (/Вопрос о выбранном узле/.test(sysText)) return `Про узел «${sysText.match(/Узел: ([^[\n]+?) \[/)?.[1] ?? '?'}»: что делать дальше — разбить на задачи и назначить срок.`;
+  }
   if (path === '/api/chat') { const turns = b.messages.filter((m) => m.role === 'user'); return `Ответ ${turns.length}. Помню: ${turns.map((m) => m.content).join(' | ')}\n- Первый шаг\n- Второй шаг`; }
   if (/^Переведи на/.test(b.system ?? '')) return translated(b.prompt, b.system);
   if (/Подбери один эмодзи/.test(b.prompt)) return state.mode === 'bad' ? 'не знаю' : 'Подойдёт 🚀.';
@@ -21,6 +29,16 @@ function answer(path, b) {
   // 8.08: ответы для новых функций. Формат как у настоящей модели: JSON в обёртке.
   const sys = b.system ?? '';
   // 8.08: «Развить с ИИ» — дерево: дети ссылаются по id, у каждого узла 1-3 задачи с днями.
+  // 8.09 П3: если в промпте есть контекст узла, дерево строится из его детей и задач (мок не выдумывает тему).
+  if (/Разбей задачу \"/.test(sys) && /Контекст узла/.test(sys) && /Дети \(\d+\)|Задачи: /.test(sys.split('Контекст узла')[1] ?? '')) {
+    const topic = sys.match(/Разбей задачу \"([^\"]+)\"/)?.[1] ?? 'Задача';
+    const ctx = sys.split('Контекст узла')[1] ?? '';
+    const kids = (ctx.match(/Дети \(\d+\): ([^\n]+)/)?.[1] ?? '').split('; ').map((x) => x.replace(/; …$/, '').trim()).filter((x) => x && x !== '…').slice(0, 3);
+    const tasks = (ctx.match(/Задачи: ([^\n]+)/)?.[1] ?? '').split('; ').map((x) => x.replace(/^\[сделано\] /, '').trim()).filter(Boolean).slice(0, 3);
+    const nodes = [{ id: 'k0', text: topic, icon: '🧭', children: kids.map((_, i) => `k${i + 1}`), tasks: [] }];
+    kids.forEach((k, i) => nodes.push({ id: `k${i + 1}`, text: k, icon: '⚙️', children: [], tasks: [{ text: tasks[i] ?? `Уточнить ${k}`, days: 2 }] }));
+    return JSON.stringify({ nodes, links: [] });
+  }
   if (/Разбей задачу \"/.test(sys)) return JSON.stringify({ nodes: [
     { id: 'r1', text: 'Дизайн', icon: '🎨', children: ['r1a', 'r1b'], tasks: [{ text: 'Согласовать палитру', days: 2 }] },
     { id: 'r1a', text: 'Макеты экранов', icon: '🖼️', children: [], tasks: [{ text: 'Нарисовать главную', days: 3 }, { text: 'Нарисовать каталог', days: 4 }] },
@@ -54,8 +72,13 @@ createServer(async (req, res) => {
   const body = raw ? JSON.parse(raw) : null, json = (v, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
   if (req.url === '/__calls') { const out = calls; if (req.method === 'DELETE') calls = []; return json(out); }
   if (req.url === '/__set') { state = { ...state, ...body }; return json(state); }
+  if (req.url === '/__warm') { const out = warms; if (req.method === 'DELETE') warms = []; return json(out); }
   if (state.down) return req.socket.destroy();
   if (req.url === '/api/tags') return json({ models: [{ name: 'qwen3.8:27b' }] });
+  // 8.09 П7: загруженные модели и занятая видеопамять (state.vram: байты или null — модель выгружена).
+  if (req.url === '/api/ps') return json({ models: state.vram ? [{ name: 'qwen3.8:27b', size_vram: state.vram }] : [] });
+  // Прогрев модели (8.09 П4): пустой промпт и keep_alive. Считаем отдельно, чтобы не сдвигать журнал вызовов тестов чата.
+  if (body && body.keep_alive !== undefined && body.prompt === '') { warms.push({ path: req.url, body }); await pause(state.delay); return json({ model: body.model, response: '', done: true }); }
   calls.push({ path: req.url, body });
   const text = answer(req.url, body), wrap = (t, done) => (req.url === '/api/chat' ? { message: { role: 'assistant', content: t }, done } : { response: t, done });
   await pause(state.delay);

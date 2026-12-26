@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { rawApi } from './raw-api';
+import type { AiStatus } from '../ai-text';
 import { Activity, Cpu, Database, Globe, MemoryStick, Monitor, Network, Radio, Server, Users, Wifi, X } from 'lucide-react';
 
 interface ThemeLike { surface: string; border: string; shadow: string; text: string; textMuted: string; accent: string; isDark: boolean }
@@ -61,6 +63,15 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
   const [gpu] = useState(() => (typeof window === 'undefined' ? '' : browserGpu()));
   const history = useRef<number[]>([]);
   const root = useRef<HTMLDivElement>(null);
+  // 8.09 П7: видеопамять, которую занимает модель ИИ. Нет данных или модель не загружена — строки нет.
+  const [vram, setVram] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => rawApi<AiStatus>('ai/status').then((st) => { if (alive) setVram(typeof st.vramUsed === 'number' && st.vramUsed > 0 ? st.vramUsed : null); }, () => { if (alive) setVram(null); });
+    poll();
+    const timer = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -122,6 +133,7 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
         <strong className="flex items-center gap-1.5 text-[12px]"><Activity size={14} style={{ color }} />Состояние сервера ТЕНТАКЛИ</strong>
         <button className="rounded p-1 hover:bg-white/10" aria-label="Закрыть" onClick={() => setOpen(false)}><X size={13} /></button>
       </div>
+      {vram !== null && <p data-testid="server-vram" className="mb-2 font-mono text-[11px]" style={{ color: theme.textMuted }}>VRAM: {(vram / 1024 ** 3).toFixed(1)} ГБ</p>}
       {online === false && <p className="rounded-lg bg-rose-500/15 p-2 text-rose-300">Сервер не отвечает. Проверьте, что Docker Desktop запущен и start.bat выполнен.</p>}
       {snap && <div className="space-y-2" style={{ color: theme.text }}>
         <Row theme={theme} icon={<Wifi size={13} />} title="Связь" value={`${ping} мс`}>

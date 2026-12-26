@@ -26,14 +26,17 @@ export function findMagnetTarget(
   dragId: string,
   pointer: { x: number; y: number },
   zoom: number,
-  previous: string | null
+  previous: string | null,
+  touch = false
 ): string | null {
+  // 8.09 · П2: на касании палец шире курсора — порог захвата и радиус удержания больше (мышь без изменений).
+  const enterRadius = touch ? 48 : 30, releaseRadius = touch ? 72 : 52;
   let best: string | null = null;
   let bestScore = Infinity;
   for (const n of layout.list) {
     if (isDescendant(map.nodes, dragId, n.id)) continue;
     const distance = distanceToNode(pointer.x, pointer.y, n) * zoom;
-    if (distance > 30) continue;
+    if (distance > enterRadius) continue;
     const centerDistance = Math.hypot(pointer.x - n.x - n.width / 2, pointer.y - n.y - n.height / 2) * zoom;
     const score = distance + centerDistance * .035;
     if (score < bestScore) {
@@ -45,7 +48,7 @@ export function findMagnetTarget(
   const prev = previous ? layout.nodes[previous] : null;
   if (prev && !isDescendant(map.nodes, dragId, prev.id)) {
     const previousDistance = distanceToNode(pointer.x, pointer.y, prev) * zoom;
-    if (previousDistance < 52 && (best === null || previousDistance < bestScore + 12)) return prev.id;
+    if (previousDistance < releaseRadius && (best === null || previousDistance < bestScore + 12)) return prev.id;
   }
   return best;
 }

@@ -1,3 +1,4 @@
+import { useUserPrefs } from '@/collab/client/use-user-prefs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -369,7 +370,9 @@ export function App() {
       return next;
     });
   }, [activeMap.id]);
-  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle]);
+  // 8.09 П5: личный фон (только у вас) перекрывает фон карты; общий фон документа не меняется.
+  const personal = useUserPrefs();
+  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: personal.background ?? getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle, personal.background]);
   const layoutMode = getLayoutMode(activeMap);
   const previousMode = useRef(layoutMode);
   // Restrict low-power mode to touch/mobile devices so 4-core desktops keep live tentacles & animated center octopus.
@@ -2627,7 +2630,7 @@ export function App() {
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="max-[767px]:hidden tp-show"><ServerStatus theme={theme} /></div>
+        <div className="tp-show"><ServerStatus theme={theme} /></div>
         <SyncBanner />
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
@@ -2706,6 +2709,9 @@ export function App() {
         <StylePanel
           theme={theme}
           appearance={appearance}
+          personalBackground={personal.background}
+          sharedBackground={getAppearance(activeMap).background}
+          onPersonalBackground={personal.save}
           layoutMode={layoutMode}
           onLayout={setLayout}
           onTheme={(id) => { if (id !== theme.id) { playSound('toggle'); setWorkspace((ws) => ({ ...ws, theme: id }), false, true); } }}
@@ -2837,9 +2843,9 @@ export function App() {
       {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
-      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
-      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
-      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
+      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
