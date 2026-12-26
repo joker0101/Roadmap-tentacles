@@ -1,5 +1,6 @@
 'use client';
 
+import { CHANGELOG_RELEASE } from '@/collab/changelog';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize, Minimize,   ArrowRight,
   CalendarDays,
@@ -1209,7 +1210,7 @@ export function StartScreen({
           <p className="mt-1.5 text-[12px] font-medium tracking-[0.08em] text-slate-400 sm:text-[13px]">
             Красноярск 2026
           </p>
-          <button type="button" onClick={() => setWhatsNew(true)} aria-label="Что нового в версии 8.08"
+          <button type="button" onClick={() => setWhatsNew(true)} aria-label={`Что нового в версии ${CHANGELOG_RELEASE}`}
             className="mt-6 rounded px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.34em] text-slate-500 underline-offset-4 hover:text-slate-300 hover:underline sm:text-[11px]">
             v. {APP_VERSION}
           </button>
