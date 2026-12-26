@@ -1,9 +1,9 @@
 // Заглушка Ollama для тестов: те же маршруты и формат ответа, но без модели. Настоящий Ollama и сеть не нужны.
 //   node tests/ollama-mock.mjs 11435   →  OLLAMA_URL=http://127.0.0.1:11435 OLLAMA_MODEL=qwen3.8:27b
-// GET /__calls — что пришло. POST /__set {down,mode,delay} — поведение.
+// GET /__warm — сколько было прогревов (пустой запрос с keep_alive; в журнал /__calls не попадает). GET /__calls — что пришло. POST /__set {down,mode,delay} — поведение.
 import { createServer } from 'node:http';
 const port = Number(process.argv[2] || 11435);
-let calls = [], state = { down: false, mode: 'normal', delay: 0 };
+let calls = [], warms = [], state = { down: false, mode: 'normal', delay: 0 };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const translated = (text, to) => {
   if (/белорусский/.test(to)) return state.mode === 'bad-be' ? `Плохой перевод и ещё щепотка: ${text}` : `Пераклад: ў ${text.length}`;
@@ -72,8 +72,11 @@ createServer(async (req, res) => {
   const body = raw ? JSON.parse(raw) : null, json = (v, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
   if (req.url === '/__calls') { const out = calls; if (req.method === 'DELETE') calls = []; return json(out); }
   if (req.url === '/__set') { state = { ...state, ...body }; return json(state); }
+  if (req.url === '/__warm') { const out = warms; if (req.method === 'DELETE') warms = []; return json(out); }
   if (state.down) return req.socket.destroy();
   if (req.url === '/api/tags') return json({ models: [{ name: 'qwen3.8:27b' }] });
+  // Прогрев модели (8.09 П4): пустой промпт и keep_alive. Считаем отдельно, чтобы не сдвигать журнал вызовов тестов чата.
+  if (body && body.keep_alive !== undefined && body.prompt === '') { warms.push({ path: req.url, body }); await pause(state.delay); return json({ model: body.model, response: '', done: true }); }
   calls.push({ path: req.url, body });
   const text = answer(req.url, body), wrap = (t, done) => (req.url === '/api/chat' ? { message: { role: 'assistant', content: t }, done } : { response: t, done });
   await pause(state.delay);

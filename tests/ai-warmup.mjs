@@ -1,5 +1,5 @@
 // 8.09 П4. Прогрев модели: при открытии чата уходит пустой /api/generate с keep_alive; «загружаю модель…» виден и не блокирует UI.
-import { assert, calls, done, forget, ollama, owner, user } from './lib-ai.mjs';
+import { assert, calls, done, forget, ollama, owner, user, warms } from './lib-ai.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 
 const u = await user(await owner(), 'warmup'), d = await device();
@@ -17,7 +17,7 @@ assert.ok(await d.page.$('[data-testid="ai-greeting"]'), 'приветствие
 await d.page.waitForFunction(() => !document.querySelector('[data-testid="ai-warming"]'), { polling: 200, timeout: 15000 });
 
 // Запрос ушёл в Ollama: /api/generate, пустой промпт, keep_alive.
-const warm = (await calls()).find((c) => c.path === '/api/generate');
+const warm = (await warms())[0];
 assert.ok(warm, 'прогрева нет: запроса на /api/generate не было');
 assert.equal(warm.body.prompt, '', 'прогрев должен идти с пустым промптом');
 assert.equal(warm.body.keep_alive, '30m', 'нет keep_alive');
@@ -27,6 +27,6 @@ assert.equal(warm.body.stream, false);
 await ollama({ delay: 0 });
 await forget();
 await d.press('Закрыть ассистента'); await d.tap('ai-chat-open'); await pause(800);
-assert.equal((await calls()).filter((c) => c.path === '/api/generate').length, 1, 'прогрев при повторном открытии');
+assert.equal((await warms()).length, 1, 'прогрев при повторном открытии');
 
 await finish('при открытии чата уходит прогрев с keep_alive; индикатор виден и не блокирует ввод', done);

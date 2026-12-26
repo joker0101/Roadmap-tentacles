@@ -2,7 +2,8 @@
 export * from './lib-807.mjs';
 const mock = process.env.OLLAMA_MOCK || 'http://127.0.0.1:11435';
 export const calls = () => fetch(`${mock}/__calls`).then((r) => r.json());
-export const forget = () => fetch(`${mock}/__calls`, { method: 'DELETE' });
+export const forget = () => Promise.all([fetch(`${mock}/__calls`, { method: 'DELETE' }), fetch(`${mock}/__warm`, { method: 'DELETE' })]);
+export const warms = () => fetch(`${mock}/__warm`).then((r) => r.json());
 export const ollama = (state) => fetch(`${mock}/__set`, { method: 'POST', body: JSON.stringify(state) });
 await ollama({ down: false, mode: 'normal', delay: 0 }).catch(() => { console.log('ПРОПУЩЕНО: запустите node tests/ollama-mock.mjs 11435 и сервер с OLLAMA_URL=http://127.0.0.1:11435.'); process.exit(0); });
 await forget();
