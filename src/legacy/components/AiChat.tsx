@@ -41,7 +41,7 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
   const [name, setName] = useState<string | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(loadPos);
   // 8.09 П4: прогрев модели при открытии чата; индикатор «загружаю модель…» не блокирует ввод.
-  const [warming, setWarming] = useState(false);
+  const [warming, setWarming] = useState(true); // прогрев стартует при монтировании панели
   const stop = useRef<AbortController | null>(null), end = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement | null>(null);
   const selectedValid = Boolean(selectedId && map.nodes[selectedId]);
   const about = aboutSelected && selectedValid;
@@ -51,7 +51,6 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [turns, live]);
   useEffect(() => {
     let alive = true;
-    setWarming(true);
     rawApi<{ ready: boolean; warmed: boolean }>('ai/warm', { method: 'POST' }).catch(() => null).finally(() => { if (alive) setWarming(false); });
     return () => { alive = false; };
   }, []);
