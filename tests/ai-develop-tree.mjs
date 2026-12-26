@@ -48,6 +48,14 @@ await d.page.evaluate(() => document.querySelector('[data-testid="task-item"] in
 await pause(300);
 assert.equal(await ring('Сделать сайт'), '1/3', 'прогресс родителя обновлён после закрытия подзадачи');
 
+// 8.10: после ИИ-развития — тост «ИИ добавил ветки» с «Отменить»: отмена возвращает карту к прежнему виду.
+const beforeUndo = await nodes(d);
+await menu(d, 'Сделать сайт', '🧠 Развить с ИИ');
+await d.has('ИИ добавил ветки');
+await d.press('Отменить');
+await pause(300);
+assert.deepEqual(await nodes(d), beforeUndo, 'отмена возвращает карту к состоянию до развития');
+
 // Негодный ответ: понятная ошибка в карточке, ничего не создаётся.
 await ollama({ mode: 'bad' });
 await menu(d, 'Сделать сайт', '🧠 Развить с ИИ'); await d.tid('ai-auto-card');

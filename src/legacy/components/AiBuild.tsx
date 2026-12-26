@@ -31,6 +31,11 @@ interface Cfg {
   parse: (raw: string, input: string) => Parsed | null;
 }
 
+const PLACEMENT_KEY = 'tentacles-ai-develop-placement';
+function readPlacement(): Placement {
+  try { return localStorage.getItem(PLACEMENT_KEY) === 'beside' ? 'beside' : 'inside'; } catch { return 'inside'; }
+}
+
 const ruDate = (day: string) => day.split('-').reverse().join('.');
 /** Протокол: три ветки — участники, решения, задачи с ответственными и сроками. */
 function protocolGraph(p: Protocol): Graph {
@@ -124,8 +129,9 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
   const [picked, setPicked] = useState<Set<number>>(new Set());
   /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
   const [asNodes, setAsNodes] = useState(false);
-  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки. */
-  const [placement, setPlacement] = useState<Placement>('inside');
+  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки; выбор запоминается. */
+  const [placement, setPlacementState] = useState<Placement>(readPlacement);
+  const setPlacement = (p: Placement) => { setPlacementState(p); try { localStorage.setItem(PLACEMENT_KEY, p); } catch { /* места нет: выбор на сессию */ } };
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -184,12 +190,21 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
             <div className="min-w-0 flex-1"><h2 className="text-[14px] font-bold">Развить с ИИ{node ? `: ${node.text}` : ''}</h2></div>
           </div>
           {!consent && <>
-            <p className="text-[12.5px] leading-snug text-slate-300">Разрешить ИИ прочитать содержимое этой карты? Без этого он не сможет предложить ветки для узла.</p>
+            <p className="text-[12px] leading-snug text-slate-300" data-testid="ai-auto-consent-text">ИИ получит тексты узлов этой карты: названия, заметки, задачи, сроки, а также родительский и дочерние узлы выбранного узла и связи между ними. Тексты уйдут на ИИ, который работает на сервере ТЕНТАКЛИ (Ollama), и не сохраняются. В журнал пишется только факт обращения. Разрешение относится только к этой карте и хранится в этом браузере.</p>
             <div className="flex gap-2">
               <button type="button" data-testid="ai-auto-allow" onClick={() => setConsent(fnScope, true)} className="flex-1 rounded-xl bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300">Разрешить и развить</button>
               <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Отмена</button>
             </div>
           </>}
+          <div className="flex items-center gap-2 text-[11.5px] text-slate-300" role="radiogroup" aria-label="Куда добавить результат" data-testid="ai-auto-placement">
+            <span>Куда:</span>
+            {(['inside', 'beside'] as Placement[]).map((p) => (
+              <button key={p} type="button" role="radio" aria-checked={placement === p} data-testid={`ai-auto-placement-${p}`} onClick={() => setPlacement(p)}
+                className={`rounded-full border px-2 py-0.5 ${placement === p ? 'border-cyan-300 bg-cyan-300/15 text-cyan-100' : 'border-white/20 text-slate-300'}`}>
+                {p === 'inside' ? 'внутрь узла' : 'рядом с узлом'}
+              </button>
+            ))}
+          </div>
           {consent && !status && <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />Проверяем ИИ…</p>}
           {consent && status && !status.ready && <>
             <AiState status={status} onCheck={() => { void check(); }} />

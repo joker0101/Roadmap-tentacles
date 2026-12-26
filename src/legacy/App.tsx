@@ -803,9 +803,6 @@ export function App() {
   /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
   // 8.10: на телефоне в портрете панель свёрнута в одну кнопку; на остальных экранах — развёрнута, как раньше.
   const [topCollapsed, setTopCollapsed] = useState(false);
-  useEffect(() => {
-    if (window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches) setTopCollapsed(true);
-  }, []);
   // 8.08 · п.8: оверлеи не перекрывают друг друга.
   // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
   useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2035,7 +2032,8 @@ export function App() {
       patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
     }
     playSound('add'); pinNode(target); setBuildAi(null);
-    showToast('Добавлено из ИИ', 'success');
+    // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
+    showToast(result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ', 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
