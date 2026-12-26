@@ -21,6 +21,16 @@ function answer(path, b) {
   // 8.08: ответы для новых функций. Формат как у настоящей модели: JSON в обёртке.
   const sys = b.system ?? '';
   // 8.08: «Развить с ИИ» — дерево: дети ссылаются по id, у каждого узла 1-3 задачи с днями.
+  // 8.09 П3: если в промпте есть контекст узла, дерево строится из его детей и задач (мок не выдумывает тему).
+  if (/Разбей задачу \"/.test(sys) && /Контекст узла/.test(sys) && /Дети \(\d+\)|Задачи: /.test(sys.split('Контекст узла')[1] ?? '')) {
+    const topic = sys.match(/Разбей задачу \"([^\"]+)\"/)?.[1] ?? 'Задача';
+    const ctx = sys.split('Контекст узла')[1] ?? '';
+    const kids = (ctx.match(/Дети \(\d+\): ([^\n]+)/)?.[1] ?? '').split('; ').map((x) => x.replace(/; …$/, '').trim()).filter((x) => x && x !== '…').slice(0, 3);
+    const tasks = (ctx.match(/Задачи: ([^\n]+)/)?.[1] ?? '').split('; ').map((x) => x.replace(/^\[сделано\] /, '').trim()).filter(Boolean).slice(0, 3);
+    const nodes = [{ id: 'k0', text: topic, icon: '🧭', children: kids.map((_, i) => `k${i + 1}`), tasks: [] }];
+    kids.forEach((k, i) => nodes.push({ id: `k${i + 1}`, text: k, icon: '⚙️', children: [], tasks: [{ text: tasks[i] ?? `Уточнить ${k}`, days: 2 }] }));
+    return JSON.stringify({ nodes, links: [] });
+  }
   if (/Разбей задачу \"/.test(sys)) return JSON.stringify({ nodes: [
     { id: 'r1', text: 'Дизайн', icon: '🎨', children: ['r1a', 'r1b'], tasks: [{ text: 'Согласовать палитру', days: 2 }] },
     { id: 'r1a', text: 'Макеты экранов', icon: '🖼️', children: [], tasks: [{ text: 'Нарисовать главную', days: 3 }, { text: 'Нарисовать каталог', days: 4 }] },

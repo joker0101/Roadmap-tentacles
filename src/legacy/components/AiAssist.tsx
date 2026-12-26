@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, LoaderCircle, X } from 'lucide-react';
-import { DESCRIBE_PROMPT, parseTasks, TASKS_PROMPT } from '@/collab/ai-text';
+import { DESCRIBE_PROMPT, nodeContext, type NodeCtxSource, parseTasks, TASKS_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { type MindNode, uid } from '../types/mindmap';
 import { AiState, ConsentSwitch } from './AiParts';
@@ -12,7 +12,7 @@ type Mode = (typeof MODES)[number][0];
 type Result = { mode: 'tasks'; tasks: string[] } | { mode: 'describe'; text: string };
 
 /** Описание и задачи: предложения для узла. Ничего не меняется, пока человек не нажмёт кнопку. */
-export function AiAssist({ node, scope, onUpdate, onClose }: { node: MindNode; scope: AiScope; onUpdate: (patch: Partial<MindNode>) => boolean; onClose: () => void }) {
+export function AiAssist({ node, map, scope, onUpdate, onClose }: { node: MindNode; map?: NodeCtxSource; scope: AiScope; onUpdate: (patch: Partial<MindNode>) => boolean; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [mode, setMode] = useState<Mode>('describe');
@@ -30,8 +30,15 @@ export function AiAssist({ node, scope, onUpdate, onClose }: { node: MindNode; s
   const content = mode === 'describe', can = Boolean(status?.ready) && !busy && (!content || consent) && (mode !== 'tasks' || prompt.trim().length > 0);
   const run = async () => {
     const ctl = new AbortController(); stop.current = ctl; drop(); setBusy(true);
-    const about = `Название: ${node.text}\nОписание: ${node.note?.trim() || 'нет'}${prompt.trim() ? `\nНаправление: ${prompt.trim()}` : ''}`;
-    const ask = () => askAi({ scope, signal: ctl.signal, content, purpose: mode, system: mode === 'describe' ? DESCRIBE_PROMPT : TASKS_PROMPT, prompt: mode === 'tasks' ? prompt.trim() : about, json: mode !== 'describe' });
+    // 8.09 П3: полный контекст узла (текст, описание, задачи, дети, родитель, связи). Без согласия тексты скрыты.
+    const ctx = map ? nodeContext(map, node.id, consent) : '';
+    const about = ctx || `Название: ${node.text}\nОписание: ${node.note?.trim() || 'нет'}`;
+    const direction = prompt.trim() ? `\nНаправление: ${prompt.trim()}` : '';
+    const ask = () => askAi({
+      scope, signal: ctl.signal, content, purpose: mode,
+      system: mode === 'describe' ? DESCRIBE_PROMPT : TASKS_PROMPT + (ctx ? `\n\nКонтекст узла (ориентир для формулировок; задачи берите только из текста):\n${ctx}` : ''),
+      prompt: mode === 'tasks' ? prompt.trim() : `${about}${direction}`, json: mode !== 'describe',
+    });
     try {
       if (mode === 'describe') { const text = (await ask()).trim(); if (!text) throw new Error('ИИ вернул пустой ответ. Повторите запрос.'); setResult({ mode, text }); return; }
       const data = parseTasks(await ask()) ?? parseTasks(await ask());

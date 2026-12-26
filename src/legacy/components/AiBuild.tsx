@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, LoaderCircle, X } from 'lucide-react';
 import {
-  BRAINSTORM_PROMPT, GDD_PROMPT, NAMES_PROMPT, PROJECT_PROMPT, PROTOCOL_PROMPT, treePrompt,
+  BRAINSTORM_PROMPT, GDD_PROMPT, NAMES_PROMPT, PROJECT_PROMPT, PROTOCOL_PROMPT, nodeContext, treePrompt,
   parseGdd, parseIdeas, parseNames, parseProject, parseProtocol, parseTree,
-  type AiPurpose, type Graph, type Item, type Protocol,
+  type AiPurpose, type Graph, type Item, type NodeCtxSource, type Protocol,
 } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { today } from '@/collab/deadlines';
@@ -26,7 +26,7 @@ interface Cfg {
   consent: string;
   purpose: AiPurpose; fn: string; system?: string;
   /** Системный промпт, зависящий от узла (дерево вшивает текст узла). */
-  systemFor?: (node?: MindNode) => string;
+  systemFor?: (node: MindNode | undefined, ctx: string, allowed: boolean) => string;
   build: (input: string, node?: MindNode) => string;
   parse: (raw: string, input: string) => Parsed | null;
 }
@@ -49,7 +49,7 @@ const CFG: Record<BuildKind, Cfg> = {
     title: 'Развить с ИИ', hint: 'Дерево подзадач на 2–3 уровня: ветки, задачи, сроки и связи между ними. Ничего не меняется до «Применить».',
     label: 'Направление (необязательно)', placeholder: 'Например: упор на бюджет и сроки', cta: 'Сгенерировать', required: false,
     consent: 'Разрешить ИИ читать содержимое этой карты',
-    purpose: 'develop', fn: 'develop', systemFor: (node) => treePrompt(node?.text ?? ''),
+    purpose: 'develop', fn: 'develop', systemFor: (node, ctx, allowed) => treePrompt(allowed ? (node?.text ?? '') : 'Узел карты', ctx),
     build: (input) => `Направление: ${input.trim() || 'не задано'}`,
     parse: (raw) => { const g = parseTree(raw); return g && { type: 'graph', graph: g }; },
   },
@@ -106,8 +106,8 @@ function flat(items: Item[], out: Item[] = []) { for (const i of items) { out.pu
  * Общее окно «ИИ предлагает — человек правит и подтверждает». Ничего не меняет в карте,
  * пока не нажата кнопка применения. Согласие — своё у каждой функции.
  */
-export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
-  kind: BuildKind; node?: MindNode; initial?: string; scope: AiScope;
+export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose }: {
+  kind: BuildKind; node?: MindNode; map?: NodeCtxSource; initial?: string; scope: AiScope;
   onApply: (result: BuildResult) => void; onClose: () => void;
 }) {
   const cfg = CFG[kind];
@@ -138,7 +138,7 @@ export function AiBuild({ kind, node, initial = '', scope, onApply, onClose }: {
   const run = async () => {
     const ctl = new AbortController(); stop.current = ctl;
     setBusy(true); setError(''); setParsed(null); setRemoved(new Set()); setEdit({}); setOff(new Set()); setPicked(new Set());
-    const ask = () => askAi({ scope: fnScope, signal: ctl.signal, purpose: cfg.purpose, content: true, system: cfg.systemFor ? cfg.systemFor(node) : (cfg.system ?? ''), prompt: cfg.build(input, node), json: true });
+    const ask = () => askAi({ scope: fnScope, signal: ctl.signal, purpose: cfg.purpose, content: true, system: cfg.systemFor ? cfg.systemFor(node, node && map ? nodeContext(map, node.id, consent) : '', consent) : (cfg.system ?? ''), prompt: cfg.build(input, node), json: true });
     try {
       const first = cfg.parse(await ask(), input) ?? cfg.parse(await ask(), input);
       if (!first) throw new Error('ИИ ответил не по форме. Повторите запрос или измените текст.');

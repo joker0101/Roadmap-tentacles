@@ -26,7 +26,7 @@ export const isCloudModel = (model: string) => /[:-]cloud$/i.test(model);
 /* ---------- промпты ---------- */
 
 /** 8.08: «Развить с ИИ» — дерево подзадач. Текст узла вшит прямо в промпт. */
-export const treePrompt = (task: string) => `Разбей задачу "${task.replace(/["\n]/g, ' ').trim().slice(0, 300)}" на дерево подзадач глубиной 2-3 уровня с зависимостями между узлами. Для каждого узла дай 1-3 задачи и эмодзи-иконку. Верни СТРОГО JSON без пояснений: {"nodes":[{"id":"...","text":"...","icon":"...","children":["..."],"tasks":[{"text":"...","days":N}]}],"links":[{"from":"...","to":"..."}]}${NO_CJK}`;
+export const treePrompt = (task: string, context = '') => `Разбей задачу "${task.replace(/["\n]/g, ' ').trim().slice(0, 300)}" на дерево подзадач глубиной 2-3 уровня с зависимостями между узлами. Для каждого узла дай 1-3 задачи и эмодзи-иконку. Верни СТРОГО JSON без пояснений: {"nodes":[{"id":"...","text":"...","icon":"...","children":["..."],"tasks":[{"text":"...","days":N}]}],"links":[{"from":"...","to":"..."}]}${NO_CJK}${context ? `\n\nКонтекст узла (подзадачи должны быть про эту тему, не копируй его дословно):\n${context}` : ''}`;
 export const CHAT_PROMPT = 'Помогаешь планировать проекты в ТЕНТАКЛИ. Отвечай на русском кратко и по делу. Не выдумывай данные пользователя, которых нет в контексте.' + NO_CJK;
 export const SUMMARY_PROMPT = 'Ты помогаешь вести проект. По данным карты напиши на русском краткое резюме: о чём проект, что сделано, что мешает, что делать дальше. До 8 коротких пунктов. Не выдумывай того, чего нет в данных.' + NO_CJK;
 export const TASKS_PROMPT = 'Извлеки из текста конкретные задачи. Верни СТРОГО JSON без пояснений: {"tasks":["...","..."]}. Каждая задача короткая и начинается с глагола. Не добавляй задач, которых нет в тексте.' + NO_CJK;
@@ -121,6 +121,49 @@ export function mapContext(map: CtxMap, allowed: boolean, today: string, limit =
   if (text.length > limit) text = `${text.slice(0, limit)}\n… карта показана не полностью`;
   const head = `Сегодня ${today}. Узлов в карте: ${n}.`;
   return allowed ? `${head}\nКарта «${map.title}»:\n${text}` : `${head}\nНазвания и тексты скрыты: пользователь не разрешил их читать. Доступны только структура, статусы и сроки:\n${text}`;
+}
+
+/* ---------- 8.09 П3: контекст одного узла для промптов ---------- */
+
+/** Минимум полей узла и связи, которые нужны промптам. Совместим с MindNode/MindLink. */
+export interface NodeCtxSource {
+  nodes: Record<string, { id: string; text: string; parentId: string | null; children: string[]; status?: string; note?: string; dueAt?: string; tasks?: Array<{ text: string; done: boolean; dueAt?: string }> }>;
+  links?: Array<{ fromId: string; toId: string; label?: string }>;
+}
+
+/**
+ * Компактный контекст одного узла: текст, описание, задачи, до 8 детей, родитель, связи.
+ * allowed = есть согласие на чтение карты. Без него тексты скрыты: остаются структура, статусы и сроки.
+ */
+export function nodeContext(map: NodeCtxSource, nodeId: string, allowed: boolean, limit = 3000): string {
+  const node = map.nodes[nodeId];
+  if (!node) return '';
+  const clip = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
+  const label = (id: string) => (allowed ? clip(map.nodes[id]?.text ?? '', 120) : 'скрыт');
+  const parent = node.parentId ? map.nodes[node.parentId] : undefined;
+  const kids = node.children.map((id) => map.nodes[id]).filter(Boolean);
+  const tasks = node.tasks ?? [];
+  const links = (map.links ?? []).filter((l) => l.fromId === nodeId || l.toId === nodeId);
+  const status = STATUS[node.status ?? 'none'] ?? node.status ?? 'без статуса';
+  const out: string[] = [];
+  out.push(`Узел: ${allowed ? clip(node.text, 200) : 'скрыт (нет согласия на чтение)'} [${status}${node.dueAt ? `, срок ${node.dueAt}` : ''}]`);
+  if (parent) out.push(`Родитель: ${label(parent.id)}`);
+  if (allowed && node.note?.trim()) out.push(`Описание: ${clip(node.note, 600)}`);
+  if (allowed) {
+    if (tasks.length) out.push(`Задачи: ${tasks.slice(0, 12).map((t) => `${t.done ? '[сделано] ' : ''}${clip(t.text, 160)}`).join('; ')}`);
+    if (kids.length) out.push(`Дети (${kids.length}): ${kids.slice(0, 8).map((k) => clip(k.text, 120)).join('; ')}${kids.length > 8 ? '; …' : ''}`);
+    const others = links.map((l) => {
+      const other = l.fromId === nodeId ? l.toId : l.fromId;
+      return `${l.label ? `${clip(l.label, 60)}: ` : ''}${clip(map.nodes[other]?.text ?? '', 120)}`;
+    });
+    if (others.length) out.push(`Связи: ${others.slice(0, 6).join('; ')}`);
+  } else {
+    const done = tasks.filter((t) => t.done).length;
+    if (tasks.length) out.push(`Задач: ${tasks.length}, сделано ${done}`);
+    if (kids.length) out.push(`Дочерних узлов: ${kids.length}, статусы: ${kids.slice(0, 8).map((k) => STATUS[k.status ?? 'none'] ?? 'без статуса').join(', ')}`);
+    if (links.length) out.push(`Связей: ${links.length}`);
+  }
+  return out.join('\n').slice(0, limit);
 }
 
 /* ---------- 8.08: узлы, дерево, GDD, протокол, штурм и названия ---------- */
