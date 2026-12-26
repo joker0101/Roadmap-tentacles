@@ -802,7 +802,8 @@ export function App() {
   const [snapOn, setSnapOn] = useSnapGrid();
   /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
   // 8.10: на телефоне в портрете панель свёрнута в одну кнопку; на остальных экранах — развёрнута, как раньше.
-  const [topCollapsed, setTopCollapsed] = useState(false);
+  // 8.10: на телефоне в портрете колонка инструментов стартует свёрнутой (кнопка 44×44).
+  const [topCollapsed, setTopCollapsed] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches);
   // 8.08 · п.8: оверлеи не перекрывают друг друга.
   // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
   useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
