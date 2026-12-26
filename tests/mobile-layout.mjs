@@ -11,6 +11,10 @@ const viewport = (page, v) => page.setViewport(v);
 // --- Телефон 390×844 ---
 const m = await device({ phone: true }); await m.login(u);
 await m.create('Телефон'); await pause(600);
+// 8.10: в портрете колонка инструментов стартует свёрнутой: видна только кнопка 44×44 (дефолт покрыт здесь, а не в тесте драга).
+assert.equal(await m.page.$eval('[data-testid="top-panel-toggle"]', (b) => b.getAttribute('aria-expanded')), 'false', 'панель стартует свёрнутой');
+const tog = await m.size('[data-testid="top-panel-toggle"]');
+assert(tog.w >= 43.5 && tog.h >= 43.5 && tog.w <= 45 && tog.h <= 45, `кнопка панели 44×44: ${JSON.stringify(tog)}`);
 assert.equal(await m.page.evaluate(() => document.querySelector('[data-testid="mind-canvas"]').dataset.touch), 'true', 'холст знает, что это касание');
 // Верхняя плавающая панель узла — снизу, кнопки ≥44×44.
 const at = await m.nodeAt('Этап 1'); await m.tapAt(at.x, at.y);
