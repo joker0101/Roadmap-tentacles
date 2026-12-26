@@ -434,3 +434,8 @@ body {
 @media (pointer: coarse) {
   .node-halo { pointer-events: all; }
 }
+
+/* 8.09 П6: чертёж — бегущий сигнал вдоль выбранной ветки. При prefers-reduced-motion импульса нет. */
+@keyframes bp-signal { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -410; } }
+.bp-signal { animation: bp-signal 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .bp-signal { animation: none; display: none; } }

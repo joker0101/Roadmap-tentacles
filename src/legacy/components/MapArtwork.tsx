@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
 import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
+import { buildOrthogonalBranch } from '../utils/blueprintRoute';
 import { EuropaLogo } from './EuropaLogo';
 import { ProgressRing, RING_SIZE, currentRingScale } from './ProgressRing';
 import { StatusGlyph } from './StatusGlyph';
@@ -46,15 +47,15 @@ export interface ArtworkUI {
   textLayer?: boolean;
 }
 
-function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0 }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; join?: number }) {
+function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0, orthogonal = false, signal = false }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; orthogonal?: boolean; signal?: boolean; join?: number }) {
   const ref = useRef<SVGPathElement>(null);
   const reveal = Math.max(0, Math.min(1, edge.reveal ?? 1));
   const w = width * (edge.visualWidth ?? 1);
-  const make = (sway = 0) => thin
+  const make = (sway = 0) => orthogonal ? buildOrthogonalBranch(edge.x0, edge.y0, edge.x1, edge.y1, edge.route, reveal) : thin
     ? buildSmoothBranchLine(edge.x0, edge.y0, edge.x1, edge.y1, sway, reveal, amplitudeOverride, edge.route)
     : buildTaperedBranchPath(edge.x0, edge.y0, edge.x1, edge.y1, edge.r0 * w, edge.r1 * w, sway, reveal, amplitudeOverride, edge.route, join * w);
   const { x0, y0, x1, y1, r0, r1, route, phase } = edge;
-  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, reveal, w, amplitudeOverride, join]);
+  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, amplitudeOverride, join]);
   const latest = useRef({ make, path, phaseOffset });
   latest.current = { make, path, phaseOffset };
   useEffect(() => {
@@ -80,13 +81,29 @@ function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0,
     media.addEventListener('change', sync);
     return () => { cancelAnimationFrame(frame); media.removeEventListener('change', sync); };
   }, [animate]);
-  return <path ref={ref} data-edge-child={edge.childId} data-edge-parent={edge.parentId} data-animated={animate ? 'true' : 'false'} data-reveal={reveal} data-route={edge.route ?? 'horizontal'} d={path} fill={thin ? 'none' : color} stroke={thin ? color : 'none'} strokeWidth={thin ? Math.max(.8, edge.r1 * 1.22 * w) : undefined} strokeLinecap="round" strokeLinejoin="round" opacity={opacity} />;
+  const main = <path ref={ref} data-edge-child={edge.childId} data-edge-parent={edge.parentId} data-animated={animate ? 'true' : 'false'} data-reveal={reveal} data-route={edge.route ?? 'horizontal'} d={path} fill={thin ? 'none' : color} stroke={thin ? color : 'none'} strokeWidth={thin ? Math.max(.8, edge.r1 * 1.22 * w) : undefined} strokeLinecap="round" strokeLinejoin="round" opacity={opacity} />;
+  // 8.09 П6: бегущий сигнал вдоль выбранной ветки (чертёж). CSS отключает его при prefers-reduced-motion.
+  if (!signal) return main;
+  return <>{main}<path data-blueprint-signal="true" className="bp-signal" d={path} fill="none" stroke={color} strokeWidth={Math.max(1.6, edge.r1 * 2.4 * w)} strokeDasharray="10 400" strokeLinecap="round" pointerEvents="none" opacity={opacity} /></>;
 }
 
 function SvgControl({ x, y, label, onClick, color, fill, children, r = 9, testId }: { x: number; y: number; label: string; onClick: () => void; color: string; fill: string; children: ReactNode; r?: number; testId?: string }) {
   return <g role="button" aria-label={label} data-testid={testId} transform={`translate(${x} ${y})`} className="svg-control" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onClick(); }} style={{ cursor: 'pointer', color }}>
     <title>{label}</title><circle r={r + 9} fill="transparent" /><circle r={r} fill={fill} stroke={color} strokeWidth="1" />{children}
   </g>;
+}
+
+/** 8.09 П6: реактивный prefers-reduced-motion (импульсы чертежа выключаются сразу). */
+function usePrefersReducedMotion(): boolean {
+  const [reduce, setReduce] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReduce(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  return reduce;
 }
 
 export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }: {
@@ -99,6 +116,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
   events?: ArtworkEvents;
 }) {
   const preset = MAP_STYLES.find((s) => s.id === appearance.style) ?? MAP_STYLES[0];
+  const reduceMotion = usePrefersReducedMotion();
   const layoutMode = getLayoutMode(map);
   const font = appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT;
   const rootPaint = getRootPaint(theme, appearance.style);
@@ -152,7 +170,10 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const selected = Boolean(ui?.selectedId && (edge.childId === ui.selectedId || edge.parentId === ui.selectedId));
         // Widen the first few pixels of the ribbon itself, without an extra shape over the join.
         const join = 0; // No shoulder at forks: overlapping shoulders formed visible knots.
-        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin'} animate={Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding)} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
+        // 8.09 П6: чертёж — ортогональные ветки без качания; сигнал бежит по выбранной ветке.
+        const blueprint = appearance.style === 'blueprint';
+        const live = Boolean(ui && appearance.animate && !ui.editingId && !ui.folding);
+        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} animate={!blueprint && Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding)} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
       })}
     </g>
     <g data-layer="nodes">
