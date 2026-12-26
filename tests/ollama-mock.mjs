@@ -10,6 +10,14 @@ const translated = (text, to) => {
   return /английский/.test(to) ? `EN(${text})` : /китайский/.test(to) ? `中文(${text.length})` : `RU(${text})`;
 };
 function answer(path, b) {
+  // 8.09 П4: агентный цикл и «О выбранном». Предложение — три пункта; «недоволен» — три других; о выбранном — называет узел из контекста.
+  if (path === '/api/chat') {
+    const lastUser = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const sysText = b.messages.find((m) => m.role === 'system')?.content ?? '';
+    if (/Пользователь недоволен/.test(lastUser)) return '- Заказать датчик\n- Согласовать бюджет\n- Провести испытания';
+    if (/Предложи 3 задачи/.test(lastUser)) return '- Собрать стенд\n- Проверить питание\n- Написать прошивку';
+    if (/Вопрос о выбранном узле/.test(sysText)) return `Про узел «${sysText.match(/Узел: ([^[\n]+?) \[/)?.[1] ?? '?'}»: что делать дальше — разбить на задачи и назначить срок.`;
+  }
   if (path === '/api/chat') { const turns = b.messages.filter((m) => m.role === 'user'); return `Ответ ${turns.length}. Помню: ${turns.map((m) => m.content).join(' | ')}\n- Первый шаг\n- Второй шаг`; }
   if (/^Переведи на/.test(b.system ?? '')) return translated(b.prompt, b.system);
   if (/Подбери один эмодзи/.test(b.prompt)) return state.mode === 'bad' ? 'не знаю' : 'Подойдёт 🚀.';

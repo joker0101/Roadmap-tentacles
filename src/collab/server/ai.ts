@@ -47,6 +47,22 @@ function call(path: string, body: unknown, signal: AbortSignal, timeout: number)
   });
 }
 
+/**
+ * 8.09 П4: прогрев модели. Пустой запрос к /api/generate с keep_alive: Ollama загружает модель в видеопамять
+ * и держит её заданное время. Ответ не читаем; ошибки не пробрасываем — прогрев необязательный.
+ */
+export async function warmAi(): Promise<{ ready: boolean; warmed: boolean }> {
+  const config = checked();
+  const status = await aiStatus();
+  if (!status.ready) return { ready: false, warmed: false };
+  try {
+    const res = await call('/api/generate', { model: config.model, prompt: '', stream: false, keep_alive: '30m' }, AbortSignal.timeout(120_000), 120_000);
+    const ok = res.statusCode === 200;
+    res.resume();
+    return { ready: true, warmed: ok };
+  } catch { return { ready: true, warmed: false }; }
+}
+
 let cached: { at: number; value: AiStatus } | null = null;
 export async function aiStatus(): Promise<AiStatus> {
   const { model } = aiConfig();

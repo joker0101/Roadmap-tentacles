@@ -23,7 +23,7 @@ import { acceptInvite, bootstrap, calendar, createInvite, createProject, deleteP
 import { createPairCode, createRecoveryKey, listDevices, recoverWithKey, redeemPairCode, revokeDevice, revokeOtherDevices } from './devices';
 import { changeRole, dropDraft, publication, publishProject, readDraft, readPublished, restoreProject, saveDraft, servePublishedFile, trashList, unpublishProject } from './sharing';
 import { AI_PURPOSES, type AiPurpose } from '../ai-text';
-import { aiStatus, MAX_AI_BYTES, runAi } from './ai';
+import { aiStatus, MAX_AI_BYTES, runAi, warmAi } from './ai';
 import { listBackups, maintenance, restoreBackup, snapshotProject } from './backups';
 import { listBackups as listBackupFiles, runBackupJob } from './ops';
 import { readAudit, readSecurityEvents } from './security';
@@ -63,6 +63,7 @@ async function dispatch(req: Request, { params }: Context) {
   if (route === 'ai') {
     const actor = await requireProfile(req);
     if (id === 'status' && method === 'GET') return reply(await aiStatus());
+    if (id === 'warm' && method === 'POST') return reply(await warmAi());
     if (id === 'run' && method === 'POST') {
       const text = z.string().max(200_000);
       const body = input(z.object({
