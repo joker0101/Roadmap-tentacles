@@ -278,6 +278,8 @@ export function App() {
 
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 8.10: Ctrl-выделение нескольких узлов (основной узел — selectedId).
+  const [multiIds, setMultiIds] = useState<string[]>([]);
   const [customIconNodeId, setCustomIconNodeId] = useState<string | null>(null);
   const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number; world: { x: number; y: number } } | null>(null);
   const pointerWorldRef = useRef<{ x: number; y: number } | null>(null);
@@ -322,7 +324,7 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
   /** 8.08: общее окно «ИИ предлагает — человек применяет». nodeId — куда вставить, без него — новая карта. */
-  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string } | null>(null);
+  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string; auto?: boolean } | null>(null);
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [iconNodeId, setIconNodeId] = useState<string | null>(null);
   const [translating, setTranslating] = useState<TranslateTarget | null>(null);
@@ -372,6 +374,12 @@ export function App() {
   }, [activeMap.id]);
   // 8.09 П5: личный фон (только у вас) перекрывает фон карты; общий фон документа не меняется.
   const personal = useUserPrefs();
+  // 8.10: «Выровнять задачи автоматически» — одно действие для панели стиля и верхней панели.
+  const alignTasksAuto = () => {
+    pendingFitRef.current = true;
+    updateActiveMap((m) => ({ ...m, nodes: Object.fromEntries(Object.entries(m.nodes).map(([id, n]) => [id, { ...n, offset: undefined, layoutOffsets: undefined }])) }), true);
+    showToast('Задачи выровнены. Ctrl+Z отменяет изменение.', 'success');
+  };
   const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: personal.background ?? getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle, personal.background]);
   const layoutMode = getLayoutMode(activeMap);
   const previousMode = useRef(layoutMode);
@@ -793,7 +801,9 @@ export function App() {
 
   const [snapOn, setSnapOn] = useSnapGrid();
   /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
-  const [topCollapsed, setTopCollapsed] = useState(false);
+  // 8.10: на телефоне в портрете панель свёрнута в одну кнопку; на остальных экранах — развёрнута, как раньше.
+  // 8.10: на телефоне в портрете колонка инструментов стартует свёрнутой (кнопка 44×44).
+  const [topCollapsed, setTopCollapsed] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches);
   // 8.08 · п.8: оверлеи не перекрывают друг друга.
   // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
   useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1795,6 +1805,26 @@ export function App() {
       } else if (e.key === ' ' || e.key === 'F2') {
         e.preventDefault();
         startLockedEdit(selectedId);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && multiIds.length > 1) {
+        // 8.10: удаление всего Ctrl-набора одним действием (отмена — Ctrl+Z).
+        e.preventDefault();
+        let m = activeMap;
+        let removed = 0;
+        for (const id of multiIds) {
+          if (id === activeMap.rootId || !m.nodes[id] || getForeignLockInSubtree(m, id)) continue;
+          const res = deleteNodeSubtree(m, id);
+          if (res.removedCount) { m = res.map; removed += res.removedCount; }
+        }
+        if (removed) {
+          playSound('delete');
+          updateActiveMap(() => m, true);
+          setSelectedId(activeMap.rootId);
+          setEditingId(null);
+          showToast(`Удалено узлов: ${multiIds.length}. Ctrl+Z отменяет.`, 'info');
+        }
+        setMultiIds([]);
+      } else if (e.key === 'Escape' && multiIds.length) {
+        setMultiIds([]);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedId !== activeMap.rootId) {
           e.preventDefault();
@@ -1823,6 +1853,7 @@ export function App() {
     activeMap.rootId,
     activeMap.layout,
     editingId,
+    multiIds,
     fitToScreen,
     handleAddChild,
     handleAddSibling,
@@ -2002,7 +2033,8 @@ export function App() {
       patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
     }
     playSound('add'); pinNode(target); setBuildAi(null);
-    showToast('Добавлено из ИИ', 'success');
+    // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
+    showToast(result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ', 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
@@ -2021,7 +2053,7 @@ export function App() {
       command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
-      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId }), undefined, 'дерево подзадачи декомпозиция задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId, auto: true }), undefined, 'дерево подзадачи декомпозиция задачи риски');
       if (selectedId && activeMap.nodes[selectedId]) command('ai-describe', 'Описание и задачи с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'описание узла задачи из текста');
       command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
       command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
@@ -2126,8 +2158,18 @@ export function App() {
         cursorScale={1 / camera.zoom}
         appearanceOverride={appearance}
         reduceMotion={lowPower}
-        onSelect={(id) => {
+        multiIds={multiIds}
+        onSelect={(id, additive) => {
           window.dispatchEvent(new CustomEvent('tentacles:selection', { detail: { nodeId: id } }));
+          if (additive && id) {
+            setMultiIds((prev) => {
+              const base = prev.length ? prev : (selectedId ? [selectedId] : []);
+              return base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+            });
+            return;
+          }
+          // Тот же пустой набор не пересоздаём: иначе каждое нажатие перерисовывало бы всё приложение (и тормозило перетаскивание).
+          setMultiIds((p) => (p.length ? [] : p));
           setSelectedId(id);
           setContextMenu(null);
           setTopMenu('none');
@@ -2674,6 +2716,17 @@ export function App() {
 
         <button
           type="button"
+          onClick={alignTasksAuto}
+          title="Выровнять задачи автоматически"
+          aria-label="Выровнять задачи автоматически"
+          data-testid="top-align-tasks"
+          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={toggleSound}
           title={soundMuted ? 'Включить звук действий' : 'Выключить звук действий'}
           aria-label={soundMuted ? 'Включить звук' : 'Выключить звук'}
@@ -2722,11 +2775,7 @@ export function App() {
             if (background) updateActiveMap((m) => (getAppearance(m).background === background ? m : { ...m, appearance: { ...getAppearance(m), background }, updatedAt: new Date().toISOString() }), true);
             if (Object.keys(own).length) setStyle(own);
           }}
-          onResetPositions={() => {
-            pendingFitRef.current = true;
-            updateActiveMap((m) => ({ ...m, nodes: Object.fromEntries(Object.entries(m.nodes).map(([id, n]) => [id, { ...n, offset: undefined, layoutOffsets: undefined }])) }), true);
-            showToast('Задачи выровнены. Ctrl+Z отменяет изменение.', 'success');
-          }}
+          onResetPositions={alignTasksAuto}
           onClose={() => setTopMenu('none')}
         />
       )}
@@ -2844,7 +2893,7 @@ export function App() {
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
       {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
-      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} auto={Boolean(buildAi.auto)} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
       {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
@@ -2868,7 +2917,7 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
-          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id })}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id, auto: true })}
           onIcon={() => setIconNodeId(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
@@ -2910,7 +2959,7 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
-          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id })}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id, auto: true })}
           onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
           onDescribe={() => setAiNodeId(ctxNode.id)}
           onIcon={() => setIconNodeId(ctxNode.id)}

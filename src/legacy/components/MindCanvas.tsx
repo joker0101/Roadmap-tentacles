@@ -27,7 +27,9 @@ interface MindCanvasProps {
   hoveredLinkId: string | null;
   linkFromId: string | null;
   filterInfo: { active: boolean; matches: Set<string>; ancestors: Set<string> };
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, additive?: boolean) => void;
+  /** 8.10: набор выделенных Ctrl-кликом узлов (кроме основного). */
+  multiIds?: string[];
   onStartEdit: (id: string) => void;
   onCommitEdit: (id: string, text: string) => void;
   onCancelEdit: (id: string) => void;
@@ -280,18 +282,23 @@ export function MindCanvas(props: MindCanvasProps) {
    * Works from the canvas and from a task card (the second finger may land anywhere).
    */
   const beginPinch = () => {
+    // 8.10: второй палец отменяет перетаскивание узла у всех его слушателей. Иначе превью узла остаётся у друзей,
+    // а поднятие первого пальца «бросает» узел в точку пальца.
+    window.dispatchEvent(new Event('tentacles:cancel-drag'));
     const rect = containerRef.current?.getBoundingClientRect();
     const pts = [...touchPointsRef.current.values()];
     if (!rect || pts.length < 2) return;
+    let pinchRaf = 0;
     pinchStateRef.current = {
       dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
       midX: (pts[0].x + pts[1].x) / 2 - rect.left,
       midY: (pts[0].y + pts[1].y) / 2 - rect.top,
       camera: { ...propsRef.current.camera },
     };
-    const pinchMove = (ev: PointerEvent) => {
-      if (!touchPointsRef.current.has(ev.pointerId)) return;
-      touchPointsRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    // 8.10: пересчёт щипка один раз на кадр: события касания приходят чаще кадров, и каждое обновление
+    // перерисовывало бы всю карту — отсюда тормоза.
+    const applyPinch = () => {
+      pinchRaf = 0;
       const ps = pinchStateRef.current;
       const nowPts = [...touchPointsRef.current.values()];
       if (!ps || nowPts.length < 2) return;
@@ -309,7 +316,13 @@ export function MindCanvas(props: MindCanvasProps) {
         y: midY - (ps.midY - ps.camera.y) * ratio,
       });
     };
+    const pinchMove = (ev: PointerEvent) => {
+      if (!touchPointsRef.current.has(ev.pointerId)) return;
+      touchPointsRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (!pinchRaf) pinchRaf = requestAnimationFrame(applyPinch);
+    };
     const stop = () => {
+      cancelAnimationFrame(pinchRaf);
       window.removeEventListener('pointermove', pinchMove);
       window.removeEventListener('pointerup', pinchEnd);
       window.removeEventListener('pointercancel', pinchEnd);
@@ -355,7 +368,8 @@ export function MindCanvas(props: MindCanvasProps) {
     if (editingId) finishEdit();
     setActiveLink(null);
     if (linkFromId) { props.onCompleteLink(node.id); return; }
-    props.onSelect(node.id);
+    // 8.10: Ctrl/⌘-клик добавляет узел в набор выделения.
+    props.onSelect(node.id, e.ctrlKey || e.metaKey);
     const foreign = propsRef.current.nodeLocks?.find((l) => {
       if (l.nodeId !== node.id || Date.parse(l.expiresAt) <= Date.now()) return false;
       const id = propsRef.current.lockIdentity;
@@ -373,6 +387,8 @@ export function MindCanvas(props: MindCanvasProps) {
     let dragging = false, dropped = false;
     let dragLockGranted = false;
     let lockAborted = false;
+    // 8.10: перетаскивание отменено вторым пальцем (щипок): без броска узла и без превью у друзей.
+    let aborted = false;
     let current: LiveDrag | null = null;
     let last = start;
     let queued = 0;
@@ -390,9 +406,18 @@ export function MindCanvas(props: MindCanvasProps) {
         else propsRef.current.onOpenContextMenu(node.id, lpX, lpY);
       }, 500);
     }
+    // 8.10: Shift — узел движется только по одной оси: та, по которой начали тянуть, остаётся до отпускания.
+    let axis: 'x' | 'y' | null = null;
     const update = (ev: PointerEvent) => {
       if (lockAborted || longPressed) return;
-      const pos = world(ev.clientX, ev.clientY);
+      let pos = world(ev.clientX, ev.clientY);
+      if (ev.shiftKey && !axis) {
+        const ddx = Math.abs(pos.x - start.x), ddy = Math.abs(pos.y - start.y);
+        if (Math.max(ddx, ddy) * propsRef.current.camera.zoom > 6) axis = ddx >= ddy ? 'x' : 'y';
+      }
+      if (!ev.shiftKey) axis = null;
+      if (axis === 'x') pos = { x: pos.x, y: start.y };
+      else if (axis === 'y') pos = { x: start.x, y: pos.y };
       const movedPx = Math.hypot(ev.clientX - startClient.x, ev.clientY - startClient.y);
       if (movedPx > 8 && longPressTimer) { window.clearTimeout(longPressTimer); longPressTimer = 0; }
       if (!dragging && movedPx < (e.pointerType === 'touch' ? 8 : 6)) return;
@@ -438,6 +463,7 @@ export function MindCanvas(props: MindCanvasProps) {
       window.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('keydown', key);
       window.removeEventListener('blur', cancel);
+      window.removeEventListener('tentacles:cancel-drag', abortDrag);
       setDrag(null);
       if (dragging && !dropped) shareDrag(null);
       propsRef.current.onDraggingChange(false);
@@ -449,8 +475,8 @@ export function MindCanvas(props: MindCanvasProps) {
     const release = () => { touchPointsRef.current.delete(e.pointerId); };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return;
-      if (dragging && !lockAborted) update(ev);
-      const result = lockAborted || longPressed ? null : current;
+      if (dragging && !lockAborted && !aborted) update(ev);
+      const result = aborted || lockAborted || longPressed ? null : current;
       // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
       if (result) { dropped = true; shareDrag({ id: result.id, dx: result.dx, dy: result.dy, to: result.targetId, end: true }); }
       release();
@@ -465,12 +491,14 @@ export function MindCanvas(props: MindCanvasProps) {
     };
     const onPointerCancel = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) { release(); cleanup(); } };
     const cancel = () => { release(); cleanup(); };
+    const abortDrag = () => { aborted = true; cleanup(); };
     const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); cleanup(); } };
     window.addEventListener('pointermove', move, { passive: false });
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', key);
     window.addEventListener('blur', cancel);
+    window.addEventListener('tentacles:cancel-drag', abortDrag);
     cleanupRef.current = cleanup;
   };
 
@@ -515,7 +543,7 @@ export function MindCanvas(props: MindCanvasProps) {
         </defs>
         <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h} fill="url(#snap-grid-dots)" />
       </g>}
-      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ zoom: props.camera.zoom, commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
+      <MapArtwork map={map} layout={liveLayout} stats={stats} theme={canvasTheme} appearance={props.reduceMotion ? { ...appearance, animate: false } : appearance} ui={{ zoom: props.camera.zoom, multiIds: props.multiIds, commentCounts: props.commentCounts, selectedId, editingId, hoveredId, hoveredLinkId: props.hoveredLinkId, linkFromId, filterInfo, drag, folding: Boolean(foldAnimation), collaborators: props.collaborators, nodeLocks: props.nodeLocks, lockIdentity: props.lockIdentity, cursorScale: props.cursorScale ?? 1, textLayer: touch }} events={foldAnimation ? undefined : {
         onNodeDown: startNodeDrag,
         onEdit: props.onStartEdit,
         onContext: props.onOpenContextMenu,

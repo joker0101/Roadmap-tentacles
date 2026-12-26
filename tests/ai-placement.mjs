@@ -1,5 +1,5 @@
-// 8.08 (пункт 4). «Развить с ИИ»: по умолчанию внутрь ветки; «От ветки» — соседями узла под его родителем.
-import { assert, calls, done, menu, ollama, owner, user } from './lib-ai.mjs';
+// 8.08 (пункт 4) → 8.10: «Развить с ИИ» кладёт ветки внутрь выбранного узла (авто-режим, без окна).
+import { assert, done, menu, ollama, owner, user } from './lib-ai.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 
 const u = await user(await owner(), 'aiplace'), d = await device();
@@ -18,35 +18,21 @@ const parentsOf = (text) => page.evaluate((t) => {
   });
 }, text);
 
-async function develop(target, choice) {
-  await menu(d, target, '🧠 Развить с ИИ'); await d.tid('ai-build-dialog');
-  // Согласие запоминается на карте: второй раз переключатель уже включён, повторный клик выключил бы его.
-  const allowed = await d.page.$eval('[data-testid="ai-allow"]', (e) => e.checked === true || e.getAttribute('aria-checked') === 'true').catch(() => false);
-  if (!allowed) await d.tap('ai-allow');
-  await d.type('[data-testid="ai-build-input"]', 'разместить'); await d.tap('ai-build-run');
-  await d.page.waitForSelector('[data-testid="ai-build-preview"]', { visible: true, timeout: 20000 }).catch(async (e) => { const t = await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-dialog"]')?.innerText ?? 'НЕТ ДИАЛОГА'); throw new Error(`превью не появилось; диалог: ${t.slice(0, 300)}`); });
-  if (choice) await d.tap(`ai-build-placement-${choice}`);
-  await d.tap('ai-build-apply');
-  await pause(1200);
-}
-
-// 1. Внутри ветки (по умолчанию): новые ветки «Дизайн» — дети «Сделать сайт».
-assert.equal(await page.$('[data-testid="ai-build-placement-inside"]'), null, 'переключатель до превью не нужен');
-await menu(d, 'Сделать сайт', '🧠 Развить с ИИ'); await d.tid('ai-build-dialog');
-await d.tap('ai-allow'); await d.type('[data-testid="ai-build-input"]', 'разместить'); await d.tap('ai-build-run');
-await d.tid('ai-build-preview');
-const insideChecked = await page.$eval('[data-testid="ai-build-placement-inside"]', (e) => e.checked);
-assert.equal(insideChecked, true, 'по умолчанию — внутрь ветки');
-const caption = await page.evaluate(() => document.querySelector('[role="radiogroup"]')?.innerText ?? '');
-assert.ok(caption.includes('подзадачи') && caption.includes('соседями'), 'оба режима видны в превью');
-await d.tap('ai-build-apply'); await pause(1200);
+// 8.10: авто-режим — ветки всегда внутрь выбранного узла; переключателя и окна нет.
+await menu(d, 'Сделать сайт', '🧠 Развить с ИИ'); await d.tid('ai-auto-card');
+assert.equal(await page.$eval('[data-testid="ai-auto-placement-inside"]', (e) => e.getAttribute('aria-checked')), 'true', 'по умолчанию — внутрь узла');
+await d.tap('ai-auto-allow');
+await page.waitForFunction(() => !document.querySelector('[data-testid="ai-auto-card"]'), { timeout: 20000 });
+await pause(800);
 const insideParents = await parentsOf('Дизайн');
 assert.ok(insideParents.length > 0 && insideParents.every((p) => p === 'Сделать сайт'), `внутри ветки: родители ${JSON.stringify(insideParents)}`);
 
-// 2. От ветки: новые ветки — соседи «Этап 2» под корнем карты.
-await develop('Этап 2', 'beside');
+// «Рядом с узлом» — соседи под родителем: выбор запоминается и действует при следующем развитии.
+await d.page.evaluate(() => localStorage.setItem('tentacles-ai-develop-placement', 'beside'));
+await menu(d, 'Этап 2', '🧠 Развить с ИИ'); await d.has('ИИ добавил ветки');
+await pause(800);
 const besideParents = await parentsOf('Дизайн');
-assert.ok(besideParents.includes('Размещение'), `от ветки: родители ${JSON.stringify(besideParents)} (ждали корень «Размещение»)`);
-assert.ok(!besideParents.slice(insideParents.length).includes('Этап 2'), 'от ветки не должно класть ветви внутрь выбранного узла');
+assert.ok(besideParents.includes('Размещение'), `рядом с узлом: родители ${JSON.stringify(besideParents)} (ждали корень «Размещение»)`);
+await d.page.evaluate(() => localStorage.removeItem('tentacles-ai-develop-placement'));
 
-await finish('развитие ИИ: внутрь ветки по умолчанию, «От ветки» — соседями под родителем', done);
+await finish('развитие ИИ: ветки внутрь выбранного узла по умолчанию, «рядом» — соседями под родителем', done);

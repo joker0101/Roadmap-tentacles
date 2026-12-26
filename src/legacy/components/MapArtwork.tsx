@@ -31,6 +31,8 @@ export interface ArtworkUI {
   /** 8.09 · П2: текущий зум — зона захвата считается в экранных пикселях. */
   zoom?: number;
   selectedId: string | null;
+  /** 8.10: дополнительно выделенные узлы (Ctrl-клик). */
+  multiIds?: string[];
   hoveredId: string | null;
   editingId: string | null;
   hoveredLinkId: string | null;
@@ -179,7 +181,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
     <g data-layer="nodes">
       {layout.list.map((n) => {
         const root = n.depth === 0;
-        const selected = ui?.selectedId === n.id;
+        const selected = ui?.selectedId === n.id || Boolean(ui?.multiIds?.includes(n.id));
         const hovered = ui?.hoveredId === n.id;
         const editing = ui?.editingId === n.id;
         const magnet = Boolean(ui?.drag?.targetId === n.id && map.nodes[ui.drag.id]?.parentId !== n.id);

@@ -36,8 +36,9 @@ export function AiAssist({ node, map, scope, onUpdate, onClose }: { node: MindNo
     const direction = prompt.trim() ? `\nНаправление: ${prompt.trim()}` : '';
     const ask = () => askAi({
       scope, signal: ctl.signal, content, purpose: mode,
-      system: mode === 'describe' ? DESCRIBE_PROMPT : TASKS_PROMPT + (ctx ? `\n\nКонтекст узла (ориентир для формулировок; задачи берите только из текста):\n${ctx}` : ''),
-      prompt: mode === 'tasks' ? prompt.trim() : `${about}${direction}`, json: mode !== 'describe',
+      // 8.10: задачи — только по теме выбранного узла (тема вшита в запрос и в системный промпт).
+      system: mode === 'describe' ? DESCRIBE_PROMPT : `${TASKS_PROMPT}\nТема: «${node.text.replace(/\s+/g, ' ').trim().slice(0, 200)}». Все задачи должны относиться к этой теме. Не предлагай задачи других тем и задачи из соседних узлов.` + (ctx ? `\n\nКонтекст узла (ориентир для формулировок; задачи берите только из текста):\n${ctx}` : ''),
+      prompt: mode === 'tasks' ? `Тема узла: «${node.text.replace(/\s+/g, ' ').trim().slice(0, 200)}».\nТекст для задач:\n${prompt.trim()}` : `${about}${direction}`, json: mode !== 'describe',
     });
     try {
       if (mode === 'describe') { const text = (await ask()).trim(); if (!text) throw new Error('ИИ вернул пустой ответ. Повторите запрос.'); setResult({ mode, text }); return; }

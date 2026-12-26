@@ -6,7 +6,7 @@ import {
   parseGdd, parseIdeas, parseNames, parseProject, parseProtocol, parseTree,
   type AiPurpose, type Graph, type Item, type NodeCtxSource, type Protocol,
 } from '@/collab/ai-text';
-import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
+import { askAi, isStopped, setConsent, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { today } from '@/collab/deadlines';
 import type { MindNode } from '../types/mindmap';
 import { AiState, ConsentSwitch } from './AiParts';
@@ -29,6 +29,11 @@ interface Cfg {
   systemFor?: (node: MindNode | undefined, ctx: string, allowed: boolean) => string;
   build: (input: string, node?: MindNode) => string;
   parse: (raw: string, input: string) => Parsed | null;
+}
+
+const PLACEMENT_KEY = 'tentacles-ai-develop-placement';
+function readPlacement(): Placement {
+  try { return localStorage.getItem(PLACEMENT_KEY) === 'beside' ? 'beside' : 'inside'; } catch { return 'inside'; }
 }
 
 const ruDate = (day: string) => day.split('-').reverse().join('.');
@@ -106,8 +111,8 @@ function flat(items: Item[], out: Item[] = []) { for (const i of items) { out.pu
  * Общее окно «ИИ предлагает — человек правит и подтверждает». Ничего не меняет в карте,
  * пока не нажата кнопка применения. Согласие — своё у каждой функции.
  */
-export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose }: {
-  kind: BuildKind; node?: MindNode; map?: NodeCtxSource; initial?: string; scope: AiScope;
+export function AiBuild({ kind, node, map, initial = '', scope, auto = false, onApply, onClose }: {
+  kind: BuildKind; node?: MindNode; map?: NodeCtxSource; initial?: string; scope: AiScope; auto?: boolean;
   onApply: (result: BuildResult) => void; onClose: () => void;
 }) {
   const cfg = CFG[kind];
@@ -124,8 +129,9 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
   const [picked, setPicked] = useState<Set<number>>(new Set());
   /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
   const [asNodes, setAsNodes] = useState(false);
-  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки. */
-  const [placement, setPlacement] = useState<Placement>('inside');
+  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки; выбор запоминается. */
+  const [placement, setPlacementState] = useState<Placement>(readPlacement);
+  const setPlacement = (p: Placement) => { setPlacementState(p); try { localStorage.setItem(PLACEMENT_KEY, p); } catch { /* места нет: выбор на сессию */ } };
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -148,6 +154,16 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
     } finally { if (stop.current === ctl) setBusy(false); }
   };
 
+  // 8.10: «Развить с ИИ» без формы — один запрос согласия на чтение карты, затем ИИ сам добавляет ветки.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!auto || autoStarted.current || !consent || !status?.ready) return;
+    autoStarted.current = true;
+    void run();
+    // run меняется на каждом рендере; запуск один раз за окно.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, consent, status]);
+
   const apply = () => {
     if (!parsed) return;
     if (parsed.type === 'graph') {
@@ -158,6 +174,58 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
       onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean), asNodes: kind === 'brainstorm' && asNodes });
     }
   };
+
+  // 8.10: после ответа в автоматическом режиме результат сразу уходит в карту (без правки).
+  useEffect(() => {
+    if (auto && parsed) apply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, parsed]);
+
+  if (auto) {
+    const card = (
+      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => { e.stopPropagation(); }}>
+        <div role="dialog" aria-modal="true" aria-label={cfg.title} data-testid="ai-auto-card" className="w-full max-w-[380px] space-y-3 rounded-2xl border border-white/15 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
+          <div className="flex items-start gap-2">
+            <Brain size={18} className="mt-0.5 shrink-0 text-cyan-300" />
+            <div className="min-w-0 flex-1"><h2 className="text-[14px] font-bold">Развить с ИИ{node ? `: ${node.text}` : ''}</h2></div>
+          </div>
+          {!consent && <>
+            <p className="text-[12px] leading-snug text-slate-300" data-testid="ai-auto-consent-text">ИИ получит тексты узлов этой карты: названия, заметки, задачи, сроки, а также родительский и дочерние узлы выбранного узла и связи между ними. Тексты уйдут на ИИ, который работает на сервере ТЕНТАКЛИ (Ollama), и не сохраняются. В журнал пишется только факт обращения. Разрешение относится только к этой карте и хранится в этом браузере.</p>
+            <div className="flex gap-2">
+              <button type="button" data-testid="ai-auto-allow" onClick={() => setConsent(fnScope, true)} className="flex-1 rounded-xl bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300">Разрешить и развить</button>
+              <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Отмена</button>
+            </div>
+          </>}
+          <div className="flex items-center gap-2 text-[11.5px] text-slate-300" role="radiogroup" aria-label="Куда добавить результат" data-testid="ai-auto-placement">
+            <span>Куда:</span>
+            {(['inside', 'beside'] as Placement[]).map((p) => (
+              <button key={p} type="button" role="radio" aria-checked={placement === p} data-testid={`ai-auto-placement-${p}`} onClick={() => setPlacement(p)}
+                className={`rounded-full border px-2 py-0.5 ${placement === p ? 'border-cyan-300 bg-cyan-300/15 text-cyan-100' : 'border-white/20 text-slate-300'}`}>
+                {p === 'inside' ? 'внутрь узла' : 'рядом с узлом'}
+              </button>
+            ))}
+          </div>
+          {consent && !status && <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />Проверяем ИИ…</p>}
+          {consent && status && !status.ready && <>
+            <AiState status={status} onCheck={() => { void check(); }} />
+            <button type="button" onClick={onClose} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px]">Закрыть</button>
+          </>}
+          {consent && status?.ready && error && <>
+            <p role="alert" className="text-[12.5px] text-rose-300">{error}</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { autoStarted.current = false; setError(''); void run(); }} className="flex-1 rounded-xl bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950">Повторить</button>
+              <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Закрыть</button>
+            </div>
+          </>}
+          {consent && status?.ready && !error && <>
+            <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />ИИ добавляет ветки и задачи по теме узла…</p>
+            <button type="button" onClick={() => { stop.current?.abort(); onClose(); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px]">Остановить</button>
+          </>}
+        </div>
+      </div>
+    );
+    return createPortal(card, document.body);
+  }
 
   const tree = (items: Item[], depth = 0) => items.map((item) => (
     <li key={item.id} style={{ marginLeft: depth * 14 }} data-testid="ai-build-item">
