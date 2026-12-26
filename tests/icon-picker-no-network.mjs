@@ -1,11 +1,11 @@
-// 8.07 · 3.5. Галерея иконок работает без сети: темы, поиск, выбор. ИИ выбирает эмодзи только по кнопке. Иконка хранится открыто.
+// 8.07 · 3.5. (8.09: служебный опрос ai/status сюда не относится — он без содержимого карты.) Галерея иконок работает без сети: темы, поиск, выбор. ИИ выбирает эмодзи только по кнопке. Иконка хранится открыто.
 import { assert, calls, done, menu, ollama, owner, rows, user } from './lib-ai.mjs';
 import { readFileSync } from 'node:fs';
 import { device, finish, pause } from './lib-browser.mjs';
 const { parseIcon } = await import('../src/collab/ai-text.ts'); assert.equal(parseIcon('Думаю, 🛠 подойдёт', ['🚀', '🛠️']), '🛠️'); assert.equal(parseIcon('нет', ['🚀']), null);
 assert(!/https?:/.test(readFileSync(new URL('../src/legacy/data/mdiIcons.ts', import.meta.url), 'utf8')));
 const u = await user(await owner(), 'aiicon'), d = await device(); await d.login(u); await d.create('Иконки'); await pause(2500);
-const sent = []; let on = false; d.page.on('request', (r) => { const url = new URL(r.url()); if (on && /^https?:$/.test(url.protocol) && (/\/ai\//.test(url.pathname) || url.host !== new URL(d.page.url()).host)) sent.push(r.url()); }); on = true;
+const sent = []; let on = false; d.page.on('request', (r) => { const url = new URL(r.url()); if (on && /^https?:$/.test(url.protocol) && (/\/ai\/(run|warm)$/.test(url.pathname) || url.host !== new URL(d.page.url()).host)) sent.push(r.url()); }); on = true;
 await menu(d, 'Этап 1', '🎨 Иконка'); await d.tid('icon-dialog'); const count = () => d.page.$$eval('[data-testid="icon-dialog"] [role="list"] button', (a) => a.length);
 for (const t of ['Инженерия', '3D-печать', 'Электроника', 'Космос', 'Дизайн', 'Код', 'Тесты', 'Риски', 'Сроки']) { await d.press(t, '[data-testid="icon-dialog"]'); assert((await count()) >= 10, `${t}: ${await count()}`); }
 await d.press('Все', '[data-testid="icon-dialog"]'); await d.type('[data-testid="icon-dialog"] input', 'экструдер'); await pause(200); assert.equal(await count(), 1); await d.page.screenshot({ path: '/tmp/icons.png' }); await d.press('Сопло экструдер печать', '[data-testid="icon-dialog"]'); await pause(3000);
