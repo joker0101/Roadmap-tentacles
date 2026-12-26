@@ -1,5 +1,5 @@
 // 8.09 (П1, хвост 8.08). Цепочка rawFetch + офлайн-очередь + busy:
-// нет сети (0) → повтор при восстановлении; 5xx → повторы; 400 → без повторов, баннер; 423 → повторы; потерь нет.
+// нет сети (0) → повтор при восстановлении; 408 → повторы; 5xx → повторы; 400 → без повторов, баннер; 409 → баннер конфликта; 423 → повторы; потерь нет.
 import { assert, done, owner, user } from './lib-805.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 
@@ -19,6 +19,8 @@ await d.page.evaluate(() => {
       if (mode === 'e400') return new Response(JSON.stringify({ error: 'Неверный запрос (тест)' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       if (mode === 'e500') return new Response(JSON.stringify({ error: 'Ошибка сервера (тест)' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       if (mode === 'e423') return new Response(JSON.stringify({ error: 'Карта занята другим участником (тест)' }), { status: 423, headers: { 'Content-Type': 'application/json' } });
+      if (mode === 'e408') return new Response(JSON.stringify({ error: 'Таймаут (тест)' }), { status: 408, headers: { 'Content-Type': 'application/json' } });
+      if (mode === 'e409') return new Response(JSON.stringify({ error: 'Конфликт версий (тест)' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
     }
     const r = await real(input, init);
     if (method === 'PATCH' && /\/api\/board\/projects\/[^/]+$/.test(url) && r.ok) window.__ok += 1;
@@ -85,13 +87,41 @@ const ok4b = await okCount();
 await setMode('ok');
 await saved(ok4b);
 
-// 5. Потерь нет: после перезагрузки все четыре правки на месте.
+// 5. 408 (таймаут): временная ошибка — очередь повторяет сама, баннера нет.
+await setMode('e408');
+const p408a = await patches();
+await addTask('Правка при 408');
+await pause(5000);
+const p408b = await patches();
+assert.ok(p408b - p408a >= 2, `при 408 очередь не повторяет (${p408a} → ${p408b})`);
+assert.equal(await banner(), null, 'при 408 не должен появляться баннер паузы');
+const ok5b = await okCount();
+await setMode('ok');
+await saved(ok5b);
+
+// 6. 409 (конфликт): повторов нет, баннер «Повторить / Перечитать / Сохранить локально»; «Повторить» возобновляет синхронизацию.
+await setMode('e409');
+await addTask('Правка при 409');
+await d.page.waitForFunction(() => document.querySelector('[data-testid="sync-banner"]')?.dataset.kind === 'conflict', { polling: 200, timeout: 20000 });
+for (const id of ['sync-retry', 'sync-reload', 'sync-save-copy']) assert.ok(await d.page.$(`[data-testid="${id}"]`), `в баннере конфликта нет кнопки ${id}`);
+const p409a = await patches();
+await pause(6000);
+const p409b = await patches();
+assert.equal(p409b - p409a, 0, `при 409 очередь повторяет запрос (${p409a} → ${p409b})`);
+// Синхронизация не выключается навсегда: после устранения конфликта «Повторить» отправляет правку.
+await setMode('ok');
+const ok6 = await okCount();
+await d.tap('sync-retry');
+await d.page.waitForFunction(() => !document.querySelector('[data-testid="sync-banner"]'), { polling: 200, timeout: 15000 });
+await saved(ok6);
+
+// 7. Потерь нет: после перезагрузки все правки на месте.
 await d.reload();
 if (await d.page.$('[data-testid="start-screen"]')) await d.openCard('Цепочка связи');
 await d.openNode('Этап 1');
 await d.page.waitForFunction(() => document.querySelectorAll('[data-testid="task-item"]').length >= 4, { polling: 200, timeout: 15000 }).catch(() => {});
 const tasks = await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="task-item"]')].map((x) => x.textContent).join('|'));
-for (const t of ['Офлайн-правка', 'Правка при 400', 'Правка при 500', 'Правка при 423']) {
+for (const t of ['Офлайн-правка', 'Правка при 400', 'Правка при 500', 'Правка при 423', 'Правка при 408', 'Правка при 409']) {
   assert.ok(tasks.includes(t), `правка «${t}» потеряна: ${tasks}`);
 }
-await finish('нет сети → очередь и повтор; 400 без повторов с баннером; 500 и 423 повторяются; потерь нет', done);
+await finish('нет сети → очередь и повтор; 400 без повторов с баннером; 500, 423, 408 повторяются; 409 — баннер конфликта, возобновление; потерь нет', done);
