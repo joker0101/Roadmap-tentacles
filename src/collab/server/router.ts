@@ -8,6 +8,7 @@ import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { eq } from 'drizzle-orm';
 import { addChatGrants, addMembersToGroup, chatKeys, groupPeople, removeGroupMember, rotateChatKey, createChatGroup, deleteChatGroup, getChatBootstrap, listChatMessages, sendChatMessage, serveChatFile, toggleChatReaction, uploadChatFile } from './chat';
 import { serveFile, uploadFile } from './files';
+import { getUserPrefs, prefsSchema, saveUserPrefs } from './user-prefs';
 import { publicUrl, publicHosts, systemSnapshot } from './system';
 import { ApiError, checkSetup, clearSessionCookie, deviceLabel, enforceOrigin, getProfile, getSession, input, json, publicProfile, readBytes, readJson, readSession, renewDevice, requireProfile } from './http';
 import { addGrants, archiveFile, archiveList, archiveRead, archiveWrite, confirmRecoverySaved, createKeys, createKeysSchema, grantSchema, myKeys, newMapGrant, projectKeys, recoveryKey, rekeyProject, setRecoveryKey, updateKeys, updateKeysSchema, wrappedMapKey, wrapSchema } from './keys';
@@ -108,6 +109,9 @@ async function dispatch(req: Request, { params }: Context) {
     const [renamed] = await db.update(profiles).set(body).where(eq(profiles.id, actor.id)).returning();
     return reply(publicProfile(renamed));
   }
+  // 8.09 П5: личный фон (только у владельца). Общий фон карты не меняется.
+  if (route === 'user-prefs' && path.length === 1 && method === 'GET') return reply({ prefs: await getUserPrefs((await requireProfile(req)).id) });
+  if (route === 'user-prefs' && path.length === 1 && method === 'PUT') return reply({ prefs: await saveUserPrefs((await requireProfile(req)).id, input(prefsSchema, await readJson(req))) });
   if (route === 'import' && path.length === 1 && method === 'POST') {
     const actor = await requireProfile(req);
     const incoming = await readJson(req, MAX_IMPORT_BYTES);

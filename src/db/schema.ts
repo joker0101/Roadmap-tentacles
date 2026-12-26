@@ -44,6 +44,14 @@ export const devices = pgTable('board_devices', {
 }, (t) => [index().on(t.profileId), uniqueIndex('board_devices_profile_client_uq').on(t.profileId, t.clientId)]);
 
 /** Подписки на push. Адрес подписки зашифрован секретом сервера. Выход из аккаунта удаляет строку вместе с устройством. */
+// 8.09 П5: личный фон пользователя поверх общего документа карты. Видит только владелец.
+export const userPrefs = pgTable('board_user_prefs', {
+  profileId: uuid('profile_id').primaryKey().references(() => profiles.id, { onDelete: 'cascade' }),
+  background: varchar({ length: 32 }).notNull(),
+  gradient: jsonb(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const pushSubscriptions = pgTable('board_push_subscriptions', {
   endpointHash: varchar('endpoint_hash', { length: 64 }).primaryKey(),
   profileId: uuid('profile_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),

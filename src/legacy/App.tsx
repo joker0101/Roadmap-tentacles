@@ -1,3 +1,4 @@
+import { useUserPrefs } from '@/collab/client/use-user-prefs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -369,7 +370,9 @@ export function App() {
       return next;
     });
   }, [activeMap.id]);
-  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle]);
+  // 8.09 П5: личный фон (только у вас) перекрывает фон карты; общий фон документа не меняется.
+  const personal = useUserPrefs();
+  const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: personal.background ?? getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle, personal.background]);
   const layoutMode = getLayoutMode(activeMap);
   const previousMode = useRef(layoutMode);
   // Restrict low-power mode to touch/mobile devices so 4-core desktops keep live tentacles & animated center octopus.
@@ -2706,6 +2709,9 @@ export function App() {
         <StylePanel
           theme={theme}
           appearance={appearance}
+          personalBackground={personal.background}
+          sharedBackground={getAppearance(activeMap).background}
+          onPersonalBackground={personal.save}
           layoutMode={layoutMode}
           onLayout={setLayout}
           onTheme={(id) => { if (id !== theme.id) { playSound('toggle'); setWorkspace((ws) => ({ ...ws, theme: id }), false, true); } }}
