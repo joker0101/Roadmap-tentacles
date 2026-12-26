@@ -3,7 +3,7 @@
 // GET /__warm — сколько было прогревов (пустой запрос с keep_alive; в журнал /__calls не попадает). GET /__calls — что пришло. POST /__set {down,mode,delay} — поведение.
 import { createServer } from 'node:http';
 const port = Number(process.argv[2] || 11435);
-let calls = [], warms = [], state = { down: false, mode: 'normal', delay: 0 };
+let calls = [], warms = [], state = { down: false, mode: 'normal', delay: 0, vram: 19_800_000_000 };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const translated = (text, to) => {
   if (/белорусский/.test(to)) return state.mode === 'bad-be' ? `Плохой перевод и ещё щепотка: ${text}` : `Пераклад: ў ${text.length}`;
@@ -75,6 +75,8 @@ createServer(async (req, res) => {
   if (req.url === '/__warm') { const out = warms; if (req.method === 'DELETE') warms = []; return json(out); }
   if (state.down) return req.socket.destroy();
   if (req.url === '/api/tags') return json({ models: [{ name: 'qwen3.8:27b' }] });
+  // 8.09 П7: загруженные модели и занятая видеопамять (state.vram: байты или null — модель выгружена).
+  if (req.url === '/api/ps') return json({ models: state.vram ? [{ name: 'qwen3.8:27b', size_vram: state.vram }] : [] });
   // Прогрев модели (8.09 П4): пустой промпт и keep_alive. Считаем отдельно, чтобы не сдвигать журнал вызовов тестов чата.
   if (body && body.keep_alive !== undefined && body.prompt === '') { warms.push({ path: req.url, body }); await pause(state.delay); return json({ model: body.model, response: '', done: true }); }
   calls.push({ path: req.url, body });

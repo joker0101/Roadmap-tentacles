@@ -63,18 +63,29 @@ export async function warmAi(): Promise<{ ready: boolean; warmed: boolean }> {
   } catch { return { ready: true, warmed: false }; }
 }
 
+/** 8.09 П7: сколько видеопамяти занимает загруженная модель (Ollama /api/ps, поле size_vram). Ошибка — null, это не сбой ИИ. */
+async function vramOf(model: string): Promise<number | null> {
+  try {
+    const res = await call('/api/ps', null, AbortSignal.timeout(3000), 3000);
+    let text = ''; for await (const part of res) text += String(part);
+    const loaded = (JSON.parse(text) as { models?: Array<{ name?: string; model?: string; size_vram?: number }> }).models ?? [];
+    const entry = loaded.find((m) => m.name === model || m.model === model || m.name === `${model}:latest`);
+    return typeof entry?.size_vram === 'number' && entry.size_vram > 0 ? entry.size_vram : null;
+  } catch { return null; }
+}
+
 let cached: { at: number; value: AiStatus } | null = null;
 export async function aiStatus(): Promise<AiStatus> {
   const { model } = aiConfig();
   try { checked(); } catch (e) { const x = e as ApiError; return { enabled: x.details?.code !== 'ai_disabled', online: false, ready: false, model, message: x.message, hint: String(x.details?.hint ?? '') }; }
   if (cached && Date.now() - cached.at < 4000) return cached.value;
-  let value: AiStatus = { enabled: true, online: false, ready: false, model, message: OFFLINE, hint: START_HINT };
+  let value: AiStatus = { enabled: true, online: false, ready: false, model, message: OFFLINE, hint: START_HINT, vramUsed: null };
   try {
     const res = await call('/api/tags', null, AbortSignal.timeout(3000), 3000);
     let text = ''; for await (const part of res) text += String(part);
     const names = ((JSON.parse(text) as { models?: Array<{ name?: string }> }).models ?? []).map((m) => m.name ?? '');
     const ready = names.some((n) => n === model || n === `${model}:latest`);
-    value = { enabled: true, online: true, ready, model, message: ready ? '' : `В Ollama нет модели ${model}.`, hint: ready ? '' : `Скачайте её командой: ollama pull ${model}` };
+    value = { enabled: true, online: true, ready, model, message: ready ? '' : `В Ollama нет модели ${model}.`, hint: ready ? '' : `Скачайте её командой: ollama pull ${model}`, vramUsed: ready ? await vramOf(model) : null };
   } catch { /* Ollama не отвечает */ }
   cached = { at: Date.now(), value };
   return value;

@@ -12,7 +12,8 @@ export const AI_PURPOSES = {
   brainstorm: 'мозговой штурм', protocol: 'протокол встречи', names: 'подбор названия',
 } as const;
 export type AiPurpose = keyof typeof AI_PURPOSES;
-export interface AiStatus { enabled: boolean; online: boolean; ready: boolean; model: string; message: string; hint: string }
+/** vramUsed — байты видеопамяти, которые Ollama занимает под модель (null: модель не загружена или неизвестно). */
+export interface AiStatus { enabled: boolean; online: boolean; ready: boolean; model: string; message: string; hint: string; vramUsed?: number | null }
 
 /** Только свой компьютер или домашняя сеть. Внешний адрес и облачные модели Ollama запрещены. */
 export function isLocalTarget(host: string) {
