@@ -321,30 +321,23 @@ body {
 .tp-toggle { display: none; }
 
 @media (max-width: 767px) and (orientation: portrait) {
+  /* 8.10: на телефоне инструменты по умолчанию — одна кнопка слева вверху (44×44).
+     Открытые инструменты выезжают нижним листом с прокруткой и закрываются кнопкой, а не закрывают пол-экрана. */
   .top-panel {
     display: flex !important;
     position: fixed;
-    left: 6px;
-    top: calc(env(safe-area-inset-top, 0px) + 44px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
-    width: 156px;
+    left: 8px;
+    top: calc(env(safe-area-inset-top, 0px) + 52px);
+    width: auto;
     z-index: 30;
     flex-direction: column;
-    align-items: stretch;
+    align-items: flex-start;
     gap: 6px;
-    overflow-y: auto;
-    overflow-x: visible;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    padding: 0 2px 8px 0;
+    pointer-events: none;
   }
-  .top-panel.tp-collapsed { width: auto; bottom: auto; overflow: visible; }
-  /* 8.09 · П2: прямоугольник колонки не перехватывает касания холста — интерактивны только её панели и кнопки. */
-  .top-panel { pointer-events: none; }
   .top-panel > * { pointer-events: auto; }
   .top-panel.tp-collapsed > div.fixed { display: none !important; }
 
-  /* Кнопка свернуть/развернуть всей колонки (44×44). */
   .tp-toggle {
     display: flex !important;
     align-items: center;
@@ -353,13 +346,33 @@ body {
     height: 44px;
     border-radius: 9999px;
     border: 1px solid rgba(148, 163, 184, 0.35);
-    background: rgba(15, 23, 42, 0.86);
+    background: rgba(15, 23, 42, 0.92);
     color: #e2e8f0;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
     flex: none;
   }
 
-  /* Три прежние панели — блоки колонки, без своего позиционирования и размытия фона. */
+  /* Открытый лист: прижат к низу, не выше 62% экрана, прокручивается. */
+  .top-panel:not(.tp-collapsed) {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    max-height: 62dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
+    border-radius: 18px 18px 0 0;
+    background: rgba(15, 23, 42, 0.97);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.35);
+  }
+  .top-panel:not(.tp-collapsed) > .tp-toggle { align-self: flex-end; position: sticky; top: 0; }
+
+  /* Три панели — блоки листа, без собственного позиционирования и размытия. */
   .top-panel > div.fixed {
     position: static !important;
     display: flex !important;
@@ -379,27 +392,22 @@ body {
     right: auto !important;
     bottom: auto !important;
   }
-  /* Скрытое на телефоне, но нужное в колонке: поиск, фильтры, статус сервера, Undo/Redo с сеткой. */
   .top-panel .tp-show { display: flex !important; }
   .top-panel > div.fixed > div.tp-show { flex-direction: row !important; }
 
-  /* Тач-цели ≥ 44×44 и подписи в одну строку. */
   .top-panel button { min-height: 44px; min-width: 44px; justify-content: flex-start; }
   .top-panel > div.fixed > div > button > span.truncate { display: inline; max-width: 100%; }
   .top-panel > div.fixed > div > button { width: 100%; }
   .top-panel input { width: 100% !important; min-width: 0; }
   .top-panel .rounded-full { border-radius: 12px !important; }
 
-  /* Выпадающие меню выносятся вправо от колонки и не обрезаются ею. */
+  /* Выпадающие меню раскрываются внутри листа, а не уходят за экран. */
   .top-panel .animate-pop-in.absolute {
-    position: fixed !important;
-    left: 170px !important;
-    top: calc(env(safe-area-inset-top, 0px) + 52px) !important;
-    right: auto !important;
-    width: min(260px, calc(100vw - 180px)) !important;
-    max-height: calc(100dvh - 72px);
-    overflow-y: auto;
-    z-index: 60;
+    position: static !important;
+    width: 100% !important;
+    max-height: none;
+    overflow: visible;
+    z-index: auto;
   }
 }
 

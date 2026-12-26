@@ -28,6 +28,7 @@ export async function device({ phone = false, viewport = null, userAgent = null 
     text: () => page.evaluate(() => document.body.innerText),
     /** Нажать на кнопку по тексту или подписи. */
     async press(name, within = 'body') {
+      await d.expandTop();
       await page.waitForFunction((n, w) => { const all = [...document.querySelectorAll(`${w} button, ${w} [role=menuitem]`)]; return all.some((b) => !b.disabled && b.offsetParent !== null && (b.innerText.trim() === n || b.getAttribute('aria-label') === n)); }, { polling: 200 }, name, within).catch(() => { throw new Error(`нет кнопки «${name}»`); });
       await page.evaluate((n, w) => { [...document.querySelectorAll(`${w} button, ${w} [role=menuitem]`)].find((b) => !b.disabled && b.offsetParent !== null && (b.innerText.trim() === n || b.getAttribute('aria-label') === n)).click(); }, name, within);
       await pause(120);
@@ -53,8 +54,13 @@ export async function device({ phone = false, viewport = null, userAgent = null 
       await d.wait((t) => document.title.startsWith(t), title);
       await pause(400);
     },
+    /** 8.10: на телефоне в портрете верхняя панель свёрнута в кнопку — раскрываем её, как это сделал бы человек. */
+    async expandTop() {
+      const btn = await page.$('[aria-label="Развернуть панель инструментов"]');
+      if (btn && await btn.isIntersectingViewport().catch(() => false)) { await btn.click(); await pause(350); }
+    },
     async home() { await d.menu(); await d.press('Начальный экран и пресеты…'); await d.tid('start-screen'); },
-    async menu() { await page.click('button[title="Переключить или создать карту"]'); await pause(150); },
+    async menu() { await d.expandTop(); await page.click('button[title="Переключить или создать карту"]'); await pause(150); },
     async reload() { await page.reload(); await page.waitForSelector('[data-testid="start-screen"], button[title="Переключить или создать карту"]', { polling: 200 }); await pause(900); },
     /** Текст есть на карте. Перенос строк внутри узла не важен. */
     onMap: (text) => d.wait((t) => [...document.querySelectorAll('svg text, svg g, foreignObject *')].some((e) => e.textContent.replace(/\s/g, '') === t), text.replace(/\s/g, '')).catch(async () => { await page.screenshot({ path: '/tmp/fail.png' }); throw new Error(`на карте нет «${text}»`); }),

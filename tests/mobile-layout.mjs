@@ -68,7 +68,7 @@ assert.equal(await t.page.$eval('[data-testid="node-toolbar"]', (e) => e.dataset
 await viewport(t.page, { width: 820, height: 1180, isMobile: true, hasTouch: true }); await pause(600);
 assert.equal(await t.page.$eval('[data-testid="node-toolbar"]', (e) => e.dataset.placement), 'bottom', 'обратно в портрет');
 // Кабинет на телефоне: вкладки в одну колонку, поля от 16px.
-await m.page.keyboard.press('Escape'); await pause(200); await m.tap('account-chip'); await m.tid('cabinet-tabs');
+await m.page.keyboard.press('Escape'); await pause(200); await m.expandTop(); await m.tap('account-chip'); await m.tid('cabinet-tabs');
 const tabs = await m.page.$$eval('[data-testid="cabinet-tabs"] button', (all) => all.map((b) => b.getBoundingClientRect()).map((r) => Math.round(r.left)));
 assert(new Set(tabs).size === 1 && tabs.length >= 6, `вкладки кабинета в одну колонку: ${tabs}`);
 await m.page.keyboard.press('Escape');

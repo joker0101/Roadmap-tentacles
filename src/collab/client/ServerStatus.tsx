@@ -55,6 +55,8 @@ function Row({ icon, title, value, children, theme }: { icon: ReactNode; title: 
   </div>;
 }
 
+const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
+
 export function ServerStatus({ theme }: { theme: ThemeLike }) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [ping, setPing] = useState<number | null>(null);
@@ -133,7 +135,6 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
         <strong className="flex items-center gap-1.5 text-[12px]"><Activity size={14} style={{ color }} />Состояние сервера ТЕНТАКЛИ</strong>
         <button className="rounded p-1 hover:bg-white/10" aria-label="Закрыть" onClick={() => setOpen(false)}><X size={13} /></button>
       </div>
-      {vram !== null && <p data-testid="server-vram" className="mb-2 font-mono text-[11px]" style={{ color: theme.textMuted }}>VRAM: {(vram / 1024 ** 3).toFixed(1)} ГБ</p>}
       {online === false && <p className="rounded-lg bg-rose-500/15 p-2 text-rose-300">Сервер не отвечает. Проверьте, что Docker Desktop запущен и start.bat выполнен.</p>}
       {snap && <div className="space-y-2" style={{ color: theme.text }}>
         <Row theme={theme} icon={<Wifi size={13} />} title="Связь" value={`${ping} мс`}>
@@ -148,11 +149,15 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
           <Meter value={snap.memory.percent} color="#22d3ee" label="Загрузка ОЗУ" />
           <div className="text-[10px]" style={{ color: theme.textMuted }}>{bytes(snap.memory.used)} из {bytes(snap.memory.total)}</div>
         </Row>
-        <Row theme={theme} icon={<Monitor size={13} />} title="Видеокарта (GPU)" value={snap.gpu ? `${snap.gpu.utilization ?? '—'}%` : 'не подключена'}>
+        <Row theme={theme} icon={<Monitor size={13} />} title="Видеокарта (GPU)" value={snap.gpu ? `${snap.gpu.utilization ?? '—'}%` : vram !== null ? `ИИ ${gb(vram)}` : 'не подключена'}>
           {snap.gpu ? <>
             <Meter value={snap.gpu.utilization ?? 0} color="#f472b6" label="Загрузка GPU" />
             <div className="text-[10px]" style={{ color: theme.textMuted }}>{snap.gpu.name} · память {bytes(snap.gpu.memoryUsed)} / {bytes(snap.gpu.memoryTotal)}</div>
-          </> : <div className="text-[10px] leading-snug" style={{ color: theme.textMuted }}>Нагрузка видеокарты ПК видна серверу при включённом доступе NVIDIA в Docker. Браузер: {gpu}</div>}
+            {vram !== null && <div data-testid="server-vram" className="font-mono text-[10px]" style={{ color: theme.textMuted }}>VRAM: {gb(vram)} · модель ИИ</div>}
+          </> : <div className="space-y-1 text-[10px] leading-snug" style={{ color: theme.textMuted }}>
+            {vram !== null && <div data-testid="server-vram" className="font-mono">VRAM: {gb(vram)} · модель ИИ</div>}
+            <div>Загрузку GPU видно серверу при включённом доступе NVIDIA в Docker. Браузер: {gpu}</div>
+          </div>}
         </Row>
         <Row theme={theme} icon={<Radio size={13} />} title="Службы" value="">
           <div className="space-y-0.5 text-[10px]" style={{ color: theme.textMuted }}>

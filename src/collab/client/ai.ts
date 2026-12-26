@@ -123,7 +123,10 @@ export async function translate(text: string, lang: Lang, how: { scope: AiScope;
   return { text: /[ищъ]/i.test(text) && !/[іў]/i.test(text) ? text : await once(text, 'ru', run), note: CHECK_NOTE };
 }
 export async function suggestIcon(text: string, list: string[], scope: AiScope, signal?: AbortSignal) {
-  const id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(text.replace(/\s+/g, ' ').slice(0, 300), list) }), list);
+  // 8.10: если модель ответила словом, а не эмодзи — второй запрос с жёсткой формой ответа.
+  const short = text.replace(/\s+/g, ' ').slice(0, 300);
+  let id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(short, list) }), list);
+  if (!id) id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(short, list, true) }), list);
   if (!id) throw new AiError('ИИ не выбрал иконку из списка. Попробуйте ещё раз или выберите сами.');
   return id;
 }

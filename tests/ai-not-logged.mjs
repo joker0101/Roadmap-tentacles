@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { device, finish, pause } from './lib-browser.mjs';
 const secret = 'Квантовыйбарсук', reply = 'печать-без-ёлок';
 const u = await user(await owner(), 'ailog'), d = await device(); await d.login(u); await d.create('Журнал ИИ'); await d.editNode('Этап 1', secret); await pause(2500);
-await menu(d, secret, '🧠 Развить с ИИ'); await d.tap('ai-allow'); await d.type('[data-testid="ai-build-dialog"] textarea', reply); await d.wait(() => !document.querySelector('[data-testid="ai-build-run"]').disabled); await d.tap('ai-build-run'); await d.tid('ai-build-preview'); await d.press('Закрыть', '[data-testid="ai-build-dialog"]');
+await menu(d, secret, '🧠 Развить с ИИ'); await d.tid('ai-auto-card'); await d.tap('ai-auto-allow'); await d.wait(() => !document.querySelector('[data-testid="ai-auto-card"]'));
 assert(JSON.stringify(await calls()).includes(secret), 'в Ollama текст пришёл');
 const audit = await rows("select * from board_audit_log where profile_id=$1 and type='ai_content'", [u.id]); assert.equal(audit.length, 1); assert.match(audit[0].detail, /^развитие узла( \(дерево\))? · карта [0-9a-f-]{36}$/); assert(audit[0].at && audit[0].device);
 const words = [secret, reply, 'Собрать стенд', 'Перегрев корпуса'], tables = await rows("select table_name t from information_schema.tables where table_schema='public'");

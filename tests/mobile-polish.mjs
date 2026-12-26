@@ -8,6 +8,7 @@ const box = (sel) => d.page.$eval(sel, (e) => { const r = e.getBoundingClientRec
 
 // Стиль-панель на телефоне: нижний лист, не перекрывает верх экрана.
 await closeNotices(); // серверные уведомления аккаунта (вход/устройство) висят до «Скрыть» и перекрывают низ экрана
+await d.expandTop(); // 8.10: на телефоне панель свёрнута в кнопку — раскрываем её
 await d.page.evaluate(() => document.querySelector('button[aria-label="Стили и оформление карты"]').scrollIntoView({ block: 'center' })); await pause(150);
 await d.page.click('button[aria-label="Стили и оформление карты"]'); await d.tid('style-panel'); await pause(300);
 const sp = await box('[data-testid="style-panel"]'), h = await H(), w = await W();

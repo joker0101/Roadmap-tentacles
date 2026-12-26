@@ -44,7 +44,7 @@ export const LANGS = [
 ] as const;
 export type Lang = (typeof LANGS)[number]['id'];
 export const translatePrompt = (lang: Lang) => `Переведи на ${LANGS.find((l) => l.id === lang)!.to}. Верни только перевод, без пояснений.`;
-export const iconPrompt = (text: string, list: string[]) => `Подбери один эмодзи/иконку из списка для узла: ${text}. Ответь только эмодзи.\nСписок: ${list.join(' ')}${NO_CJK}`;
+export const iconPrompt = (text: string, list: string[], strict = false) => `Подбери один эмодзи/иконку из списка для узла: ${text}. ${strict ? 'Прошлый ответ не содержал эмодзи из списка. Ответь ровно одним эмодзи из списка и больше ничем.' : 'Ответь только эмодзи.'}\nСписок: ${list.join(' ')}${NO_CJK}`;
 
 /* ---------- разбор ответов ---------- */
 

@@ -18,7 +18,7 @@ assert.equal(typeof status.vramUsed, 'number', `vramUsed не число: ${JSON
 assert.equal(status.vramUsed, 19_800_000_000, 'vramUsed должен быть size_vram из /api/ps');
 await openServer();
 await d.page.waitForFunction(() => document.querySelector('[data-testid="server-vram"]')?.textContent?.includes('VRAM:'), { polling: 200, timeout: 15000 });
-assert.equal(await vramText(), 'VRAM: 18.4 ГБ', `неверная подпись: ${await vramText()}`);
+assert.ok((await vramText()).includes('VRAM: 18.4 ГБ'), `неверная подпись: ${await vramText()}`);
 
 // Модель выгружена: vramUsed = null, строки в панели нет (ничего, а не «0 ГБ»).
 await ollama({ vram: null });
