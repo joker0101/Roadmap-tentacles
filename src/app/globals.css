@@ -291,6 +291,10 @@ body {
 }
 /* HTML-подпись узла: нативное выделение текста на касании. */
 .node-text-fo { overflow: visible; pointer-events: auto; }
+/* 8.09 · П2: на касании подпись не перехватывает drag узла (касание идёт узлу). */
+@media (pointer: coarse) {
+  .node-text-fo { pointer-events: none; }
+}
 .node-text-fo [data-node-label] { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; touch-action: none; }
 .node-text-fo [data-node-label]::selection, .node-text-fo [data-node-label] *::selection { background: rgba(56, 189, 248, .45); }
 
@@ -335,6 +339,9 @@ body {
     padding: 0 2px 8px 0;
   }
   .top-panel.tp-collapsed { width: auto; bottom: auto; overflow: visible; }
+  /* 8.09 · П2: прямоугольник колонки не перехватывает касания холста — интерактивны только её панели и кнопки. */
+  .top-panel { pointer-events: none; }
+  .top-panel > * { pointer-events: auto; }
   .top-panel.tp-collapsed > div.fixed { display: none !important; }
 
   /* Кнопка свернуть/развернуть всей колонки (44×44). */
