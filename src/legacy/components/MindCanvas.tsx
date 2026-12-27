@@ -3,7 +3,7 @@ import { Link2, Magnet, Trash2 } from 'lucide-react';
 import { MapAppearance, MindLink, MindMapDoc, NodeSide, ThemeDef } from '../types/mindmap';
 import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
-import { LiveDrag, findMagnetTarget, previewDragLayout } from '../utils/dragLayout';
+import { LiveDrag, findMagnetTarget, findReleaseTarget, previewDragLayout } from '../utils/dragLayout';
 import { MapArtwork } from './MapArtwork';
 import { MapBackdrop } from './MapBackgrounds';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
@@ -447,6 +447,8 @@ export function MindCanvas(props: MindCanvasProps) {
     // 8.10: перетаскивание отменено вторым пальцем (щипок): без броска узла и без превью у друзей.
     let aborted = false;
     let current: LiveDrag | null = null;
+    // 8.2.0 · 4D: сетка включена — превью и отпускание ходят по одним и тем же точкам (шаг 50).
+    const snapOn = isSnapEnabled();
     let last = start;
     let queued = 0;
     // 8.08: long press 500 мс на касании → контекстное меню узла + вибрация.
@@ -494,13 +496,14 @@ export function MindCanvas(props: MindCanvasProps) {
       }
       const p = propsRef.current;
       // 8.08: магнит смотрит на геометрию перетаскиваемого узла (его центр), а не на курсор: при захвате за край цель не «уезжает».
-      const grabbed = { x: pos.x - start.x, y: pos.y - start.y };
-      const dragCenter = { x: node.x + grabbed.x + node.width / 2, y: node.y + grabbed.y + node.height / 2 };
+      let dxw = pos.x - start.x, dyw = pos.y - start.y;
+      if (snapOn) { const landed = snapPoint(node.x + dxw, node.y + dyw); dxw = landed.x - node.x; dyw = landed.y - node.y; }
+      const dragCenter = { x: node.x + dxw + node.width / 2, y: node.y + dyw + node.height / 2 };
       const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, dragCenter, currentCamera().zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
-      current = { id: node.id, dx: pos.x - start.x, dy: pos.y - start.y, targetId, motion };
+      current = { id: node.id, dx: dxw, dy: dyw, targetId, motion };
       if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); if (current) shareDrag({ id: current.id, dx: current.dx, dy: current.dy, to: current.targetId }); });
     };
     const move = (ev: PointerEvent) => {
@@ -532,7 +535,14 @@ export function MindCanvas(props: MindCanvasProps) {
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return;
       if (dragging && !lockAborted && !aborted) update(ev);
-      const result = aborted || lockAborted || longPressed ? null : current;
+      const dragged = aborted || lockAborted || longPressed ? null : current;
+      // 8.2.0 · 4D: цель на отпускании пересчитывается без гистерезиса по прямоугольнику тела узла.
+      const result = dragged && {
+        ...dragged,
+        targetId: node.depth > 0 && getAppearance(propsRef.current.map).magnetic
+          ? findReleaseTarget(propsRef.current.map, propsRef.current.layout, node.id, { x: node.x + dragged.dx, y: node.y + dragged.dy, width: node.width, height: node.height }, currentCamera().zoom, e.pointerType === 'touch')
+          : null,
+      };
       // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
       if (result) { dropped = true; shareDrag({ id: result.id, dx: result.dx, dy: result.dy, to: result.targetId, end: true }); }
       cleanup();
@@ -550,7 +560,7 @@ export function MindCanvas(props: MindCanvasProps) {
       const parent = propsRef.current.layout.nodes[result.targetId ?? propsRef.current.map.rootId];
       let x = node.x + result.dx, y = node.y + result.dy;
       // 8.08: snap-to-grid при отпускании (опционально, настройка «Привязка к сетке»).
-      if (!result.targetId && isSnapEnabled()) ({ x, y } = snapPoint(x, y));
+      if (snapOn) ({ x, y } = snapPoint(x, y));
       const side = parent && x + node.width / 2 < parent.x + parent.width / 2 ? 'left' : 'right';
       propsRef.current.onPlaceNode(node.id, { x, y }, result.targetId, side, result.motion ?? { x: result.dx, y: result.dy });
     };

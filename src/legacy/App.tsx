@@ -10,6 +10,7 @@ import {
   FileDown,
   FoldHorizontal,
   FolderOpen,
+  House,
   HelpCircle,
   Image as ImageIcon,
   Info,
@@ -196,6 +197,14 @@ function fitInsets(): { top: number; bottom: number } {
   const header = document.querySelector<HTMLElement>('.top-header');
   const headerBottom = header && getComputedStyle(header).display !== 'none' ? header.getBoundingClientRect().bottom : 0;
   return { top: Math.ceil(headerBottom) + 12, bottom: Math.ceil(window.innerHeight - dock.getBoundingClientRect().top) + 12 };
+}
+
+/** 8.2.0 · 4D: центр зума кнопок «+/−» и «NN%» — центр контейнера холста (координаты относительно контейнера), не центр окна. */
+function canvasCenter(): { x: number; y: number } {
+  const el = document.querySelector<HTMLElement>('[data-testid="mind-canvas"]');
+  if (!el) return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  const r = el.getBoundingClientRect();
+  return { x: r.width / 2, y: r.height / 2 };
 }
 
 export function App() {
@@ -1903,8 +1912,7 @@ export function App() {
 
   // Zoom helpers
   const zoomBy = (factor: number) => {
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight / 2;
+    const { x: cx, y: cy } = canvasCenter();
     setCamera((prev) => {
       const next = Math.min(4, Math.max(Math.min(.05, prev.zoom), prev.zoom * factor));
       const ratio = next / prev.zoom;
@@ -2310,6 +2318,17 @@ export function App() {
       )}
 
       <div className="top-header" data-testid="top-header" style={pillStyle}>
+      {/* 8.2.0 · 4D: телефон — выход на стартовый экран одним нажатием; на десктопе скрыта (CSS). */}
+      <button
+        type="button"
+        data-testid="phone-home"
+        className="phone-home"
+        aria-label="На стартовый экран"
+        title="На стартовый экран"
+        onClick={() => setStartScreenOpen(true)}
+      >
+        <House className="h-5 w-5" aria-hidden="true" />
+      </button>
       {/* ===== Top-Left Floating Pill: Map switcher + File + Undo/Redo ===== */}
       <div
         className="top-pill fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
@@ -2912,8 +2931,7 @@ export function App() {
         <button
           type="button"
           onClick={() => setCamera((prev) => {
-            const cx = window.innerWidth / 2;
-            const cy = window.innerHeight / 2;
+            const { x: cx, y: cy } = canvasCenter();
             const ratio = 1 / prev.zoom;
             return { zoom: 1, x: cx - (cx - prev.x) * ratio, y: cy - (cy - prev.y) * ratio };
           })}

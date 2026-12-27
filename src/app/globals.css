@@ -355,7 +355,7 @@ body {
 /* ===== 8.2.0 этап 4Б: телефон — портрет и ландшафт с тачем (критерий: PHONE_QUERY в phoneLayout.ts) =====
    Шапка 48px (44px в ландшафте): две пилюли распадаются на её кнопки. Нижняя панель 56px.
    Листы: ручка, заголовок, ✕ 44px, прокрутка внутри; 82dvh портрет, 92dvh ландшафт. Десктоп не меняется. */
-.phone-head, .phone-dock, .phone-more { display: none; }
+.phone-head, .phone-dock, .phone-more, .phone-home { display: none; }
 /* Обёртка шапки: на десктопе и планшете без своей коробки (раскладка прежняя). */
 .top-header { display: contents; }
 @media (max-width: 767px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
@@ -370,6 +370,8 @@ body {
   }
   .top-header .top-pill { display: contents !important; }
   .top-header .map-wrap { margin-right: auto; order: 0; }
+  /* 8.2.0 · 4D: «На стартовый экран» — слева, 44px, в портрете и ландшафте. */
+  .top-header .phone-home { display: flex !important; order: -1; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; border-radius: 9999px; }
   .top-header button { min-height: 44px; min-width: 44px; }
   .ph-search { display: flex !important; order: 30; }
   [data-testid="ai-chat-open"] { order: 31; }

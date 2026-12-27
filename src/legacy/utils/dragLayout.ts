@@ -20,6 +20,40 @@ function distanceToNode(x: number, y: number, n: LayoutNode) {
   return Math.hypot(Math.max(n.x - x, 0, x - n.x - n.width), Math.max(n.y - y, 0, y - n.y - n.height));
 }
 
+/** 8.2.0 · 4D: расстояние между прямоугольником тела перетаскиваемого узла и прямоугольником цели (мировые px). */
+function rectGap(a: { x: number; y: number; width: number; height: number }, n: LayoutNode) {
+  const dx = Math.max(n.x - (a.x + a.width), 0, a.x - (n.x + n.width));
+  const dy = Math.max(n.y - (a.y + a.height), 0, a.y - (n.y + n.height));
+  return Math.hypot(dx, dy);
+}
+
+/** 8.2.0 · 4D: цель при отпускании. Без гистерезиса: вход 30 px (касание 48 px) экранных от тела узла до прямоугольника цели.
+ *  Проход мимо узла (зазор больше порога) цель не захватывает; нет цели — null. */
+export function findReleaseTarget(
+  map: MindMapDoc,
+  layout: MindLayoutResult,
+  dragId: string,
+  body: { x: number; y: number; width: number; height: number },
+  zoom: number,
+  touch = false
+): string | null {
+  const enterRadius = touch ? 48 : 30;
+  let best: string | null = null;
+  let bestScore = Infinity;
+  for (const n of layout.list) {
+    if (isDescendant(map.nodes, dragId, n.id)) continue;
+    const gap = rectGap(body, n) * zoom;
+    if (gap > enterRadius) continue;
+    const centerDistance = Math.hypot(body.x + body.width / 2 - n.x - n.width / 2, body.y + body.height / 2 - n.y - n.height / 2) * zoom;
+    const score = gap + centerDistance * .035;
+    if (score < bestScore) {
+      best = n.id;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /** Distances are measured in screen pixels, so snapping feels identical at any zoom. */
 export function findMagnetTarget(
   map: MindMapDoc,
