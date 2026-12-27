@@ -134,6 +134,12 @@ export interface MindLink {
   color?: BranchColorId;
 }
 
+/**
+ * Предел глубины дерева, создаваемого в UI и ИИ: корень — уровень 1, на уровне MAX_DEPTH новые ветки не создаются.
+ * Существующие карты глубже не мигрируются. Серверный предел валидации (55, collab/document.ts) — отдельный: UI-лимит создания 20 ≠ серверный предел 55.
+ */
+export const MAX_DEPTH = 20;
+
 export interface MindMapDoc {
   id: string;
   title: string;

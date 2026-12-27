@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
+import { fitToServerLimits } from '../limits';
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
 import type { Collaborator, PeerDrag, Member, Profile, Project } from '../protocol';
 import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
@@ -382,7 +383,9 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
       let copy: MindMapDoc | null = null;
       try { copy = latest ? (JSON.parse(store.getItem(latest) || 'null') as { document?: MindMapDoc } | null)?.document ?? null : null; } catch { copy = null; }
       if (!copy || copy.id !== projectId) { statusRef.current('Локальная копия не найдена.'); return; }
-      replaceBrowserMap(copy);
+      const fitted = fitToServerLimits(copy);
+      replaceBrowserMap(fitted.doc);
+      if (fitted.changed) window.dispatchEvent(new CustomEvent('tentacles:notice', { detail: { message: 'Длинные тексты в копии обрезаны до норм сервера', tone: 'info' } }));
       lastRaw = ''; lastDiffRaw = '';
       resume();
       statusRef.current('Локальная копия возвращена в карту. Сохраняем на сервер.');

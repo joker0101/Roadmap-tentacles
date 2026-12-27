@@ -58,6 +58,7 @@ import {
   QuickFilter,
   type NodeAttachment,
   CustomIcon,
+  MAX_DEPTH,
   TASK_STATUS_CYCLE,
   THEMES,
   uid,
@@ -67,6 +68,7 @@ import {
   addCenter,
   addChildNode,
   addSiblingNode,
+  canAddChild,
   deleteNodeSubtree,
   duplicateNodeSubtree,
   reorderSibling,
@@ -105,7 +107,7 @@ import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
-import { addLinks, attachGraph, attachList, mapFromGraph } from './utils/aiBuild';
+import { addLinks, attachGraph, attachGraphReport, attachList, mapFromGraphReport } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
 import { IconDialog } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
@@ -1130,7 +1132,11 @@ export function App() {
   const handleAddChild = useCallback(
     (parentId: string, side?: NodeSide) => {
       const res = addChildNode(activeMap, parentId, { side });
-      if (res.map === activeMap) return;
+      if (res.map === activeMap) {
+        // «+» на узле последнего уровня ничего не создаёт, и говорим почему.
+        if (activeMap.nodes[parentId] && !canAddChild(activeMap.nodes, parentId)) showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error');
+        return;
+      }
       playSound('add');
       pinNode(parentId);
       updateActiveMap(() => res.map, true);
@@ -1997,7 +2003,10 @@ export function App() {
     // 8.08 (п.4): «Рядом с веткой» — узел становится соседом выбранной ветки под её родителем.
     const parentId = placement === 'beside' && activeMap.nodes[aiTarget]?.parentId ? activeMap.nodes[aiTarget].parentId! : aiTarget;
     const res = addChildNode(activeMap, parentId, { text: title });
-    if (res.map === activeMap) return;
+    if (res.map === activeMap) {
+      if (activeMap.nodes[parentId] && !canAddChild(activeMap.nodes, parentId)) showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error');
+      return;
+    }
     playSound('add'); pinNode(aiTarget);
     updateActiveMap(() => (note ? { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note } } } : res.map), true);
     showToast(note ? 'Узел добавлен, полный ответ лежит в его описании' : 'Узел добавлен', 'success');
@@ -2021,14 +2030,16 @@ export function App() {
     }
     const target = buildAi?.nodeId;
     if (result.graph && !target) {
-      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph, result.center);
-      showMap(created); playSound('preset'); setBuildAi(null);
-      showToast(`Карта создана: ${created.title}`, 'success'); return;
+      const made = mapFromGraphReport(result.name ?? 'Проект с ИИ', result.graph, result.center);
+      showMap(made.map); playSound('preset'); setBuildAi(null);
+      showToast(`Карта создана: ${made.map.title}${made.cut ? ` · обрезано по глубине ${MAX_DEPTH}: ${made.cut} узл.` : ''}`, 'success'); return;
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
     // 8.08 (п.4): «От ветки» — корни графа становятся соседями узла под его родителем; у центра родителя нет — ветви центра.
     const parentOfTarget = activeMap.nodes[target].parentId;
     const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;
+    // Отчёт применения: сколько узлов не создано из-за предела глубины (считаем по текущей карте, как и применяем).
+    const cutDepth = result.graph ? attachGraphReport(activeMap, attachTo, result.graph).cut : 0;
     if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
     if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
     else if (result.texts) {
@@ -2038,7 +2049,7 @@ export function App() {
     }
     playSound('add'); pinNode(target); setBuildAi(null);
     // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
-    showToast(result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ', 'success', result.kind === 'develop');
+    showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];

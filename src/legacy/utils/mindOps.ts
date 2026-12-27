@@ -1,4 +1,5 @@
 import { nodeHasDue } from '@/collab/calendar';
+import { MAX_DEPTH } from '../types/mindmap';
 import {
   BranchColorId,
   COLOR_ORDER,
@@ -24,14 +25,25 @@ export function isDescendant(
   return false;
 }
 
+/** Глубина узла: корень = 0. Подъём по parentId; повторный узел (цикл ссылок) останавливает подъём. */
 export function getNodeDepth(nodes: Record<string, MindNode>, id: string): number {
   let depth = 0;
+  const seen = new Set<string>();
   let cur = nodes[id];
-  while (cur && cur.parentId && depth < 100) {
+  while (cur && cur.parentId && !seen.has(cur.id)) {
+    seen.add(cur.id);
     depth++;
     cur = nodes[cur.parentId];
   }
   return depth;
+}
+
+/** Уровень узла: корень = 1 (как в «20 уровней»). */
+export const getNodeLevel = (nodes: Record<string, MindNode>, id: string): number => getNodeDepth(nodes, id) + 1;
+
+/** Можно ли создать ветку под узлом: узел существует и его уровень ниже MAX_DEPTH. */
+export function canAddChild(nodes: Record<string, MindNode>, parentId: string): boolean {
+  return Boolean(nodes[parentId]) && getNodeLevel(nodes, parentId) < MAX_DEPTH;
 }
 
 function pickNextRootColor(map: MindMapDoc, id = map.rootId): BranchColorId {
@@ -63,6 +75,8 @@ export function addChildNode(
 ): { map: MindMapDoc; newId: string } {
   const parent = map.nodes[parentId];
   if (!parent) return { map, newId: parentId };
+  // Предел глубины: на уровне MAX_DEPTH ветки не создаются, карта возвращается без изменений.
+  if (!canAddChild(map.nodes, parentId)) return { map, newId: parentId };
 
   const newId = uid('n');
   const isRootParent = parent.parentId === null;
