@@ -30,18 +30,6 @@ const uptime = (s: number) => {
   return d ? `${d} д ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`;
 };
 
-function browserGpu(): string {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return 'WebGL недоступен';
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'Видеокарта скрыта браузером';
-  } catch {
-    return 'Не удалось определить';
-  }
-}
-
 function Meter({ value, color, label }: { value: number; color: string; label?: string }) {
   return <div role="meter" aria-label={label} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} className="h-1.5 w-full overflow-hidden rounded-full" style={{ background: 'rgba(148,163,184,.18)' }}>
     <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(2, Math.min(100, value))}%`, background: color }} />
@@ -62,7 +50,6 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
   const [ping, setPing] = useState<number | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
-  const [gpu] = useState(() => (typeof window === 'undefined' ? '' : browserGpu()));
   const history = useRef<number[]>([]);
   const root = useRef<HTMLDivElement>(null);
   // 8.09 П7: видеопамять, которую занимает модель ИИ. Нет данных или модель не загружена — строки нет.
@@ -149,16 +136,23 @@ export function ServerStatus({ theme }: { theme: ThemeLike }) {
           <Meter value={snap.memory.percent} color="#22d3ee" label="Загрузка ОЗУ" />
           <div className="text-[10px]" style={{ color: theme.textMuted }}>{bytes(snap.memory.used)} из {bytes(snap.memory.total)}</div>
         </Row>
-        <Row theme={theme} icon={<Monitor size={13} />} title="Видеокарта (GPU)" value={snap.gpu ? `${snap.gpu.utilization ?? '—'}%` : vram !== null ? `ИИ ${gb(vram)}` : 'не подключена'}>
+        {/* 8.2.0 этап 5: одна строка GPU из nvidia-smi на сервере. Без данных — честный фолбэк, без процента и нулей. */}
+        <Row theme={theme} icon={<Monitor size={13} />} title="Видеокарта (GPU)" value={snap.gpu ? '' : 'нет данных'}>
           {snap.gpu ? <>
-            <Meter value={snap.gpu.utilization ?? 0} color="#f472b6" label="Загрузка GPU" />
-            <div className="text-[10px]" style={{ color: theme.textMuted }}>{snap.gpu.name} · память {bytes(snap.gpu.memoryUsed)} / {bytes(snap.gpu.memoryTotal)}</div>
-            {vram !== null && <div data-testid="server-vram" className="font-mono text-[10px]" style={{ color: theme.textMuted }}>VRAM: {gb(vram)} · модель ИИ</div>}
-          </> : <div className="space-y-1 text-[10px] leading-snug" style={{ color: theme.textMuted }}>
-            {vram !== null && <div data-testid="server-vram" className="font-mono">VRAM: {gb(vram)} · модель ИИ</div>}
-            <div>Загрузку GPU видно серверу при включённом доступе NVIDIA в Docker. Браузер: {gpu}</div>
-          </div>}
+            {snap.gpu.utilization !== null && <Meter value={snap.gpu.utilization} color="#f472b6" label="Загрузка GPU" />}
+            <div data-testid="gpu-line" className="text-[10px]" style={{ color: theme.textMuted }}>
+              {`Загрузка GPU ${snap.gpu.utilization !== null ? `${snap.gpu.utilization}%` : 'нет данных'} · выделено ${gb(snap.gpu.memoryUsed)} / ${gb(snap.gpu.memoryTotal)}`}
+            </div>
+          </> : <div data-testid="gpu-line" className="text-[10px] leading-snug" style={{ color: theme.textMuted }}>nvidia-smi на сервере недоступен: загрузку GPU не видно.</div>}
         </Row>
+        {/* Отдельной строкой — только вес модели ИИ по данным Ollama (size_vram), когда модель загружена. */}
+        {vram !== null && (
+          <div data-testid="server-vram">
+            <Row theme={theme} icon={<Monitor size={13} />} title="Модель ИИ в VRAM" value={gb(vram)}>
+              <div className="text-[10px]" style={{ color: theme.textMuted }}>Вес модели по данным Ollama (size_vram).</div>
+            </Row>
+          </div>
+        )}
         <Row theme={theme} icon={<Radio size={13} />} title="Службы" value="">
           <div className="space-y-0.5 text-[10px]" style={{ color: theme.textMuted }}>
             <div className="flex justify-between"><span className="flex items-center gap-1"><Server size={10} />Приложение</span><span>{svc(snap.services.app)}</span></div>
