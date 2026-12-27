@@ -16,6 +16,8 @@ const ACTIVE_KEY = 'tentacles_active_project';
 const COARSE = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 const baseKey = (id: string) => `tentacles-shared-base:${id}`;
 const offlineKey = (id: string) => `tentacles-offline-draft:${id}`;
+/** Локальная копия по кнопке «Сохранить локальную копию»: отдельный ключ на каждое сохранение. Перечитка её не трогает. */
+export const offlineCopyPrefix = (id: string) => `tentacles-offline-copy:${id}:`;
 function getBase(id: string): MindMapDoc | null {
   try { const value = JSON.parse(store.getItem(baseKey(id)) || 'null'); return value?.id === id ? value as MindMapDoc : null; }
   catch { return null; }
@@ -324,7 +326,8 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           const permanent = status >= 400 && status < 500 && ![408, 429].includes(status);
           if (permanent) {
             saveDraft();
-            pauseSync('paused', `Сервер отклонил правку (ошибка ${status}). Правки сохранены на этом устройстве — «Повторить», «Перечитать» или «Сохранить локальную копию».`);
+            const reason = error instanceof RequestFailure && error.message ? `: ${error.message}` : '';
+            pauseSync('paused', `Сервер отклонил правку (ошибка ${status})${reason}. Правки сохранены на этом устройстве — «Повторить», «Перечитать» или «Сохранить локальную копию».`);
           } else {
             const text = status === 0 ? 'Нет связи с сервером.'
               : status === 408 ? 'Сервер не ответил вовремя.'
@@ -365,12 +368,31 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     const onSaveCopy = (event: Event) => {
       if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
       const local = mapFromBrowser(projectId);
-      if (local) store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local }));
-      statusRef.current('Локальная копия сохранена на этом устройстве.');
+      if (!local) { statusRef.current('Локальных правок для копии нет.'); return; }
+      const savedAt = new Date().toISOString();
+      try { store.setItem(`${offlineCopyPrefix(projectId)}${savedAt}`, JSON.stringify({ savedAt, baseRevision: revision, document: local })); }
+      catch { statusRef.current('Не удалось сохранить локальную копию: в хранилище браузера нет места. Правки пока остаются в карте.'); return; }
+      statusRef.current('Локальная копия сохранена на этом устройстве, зашифрована. Перечитка её не удаляет. Вернуть в карту: «Восстановить копию».');
+      window.dispatchEvent(new CustomEvent('tentacles:offline-copy-saved', { detail: { projectId, savedAt } }));
+    };
+    // Баннер: «Восстановить копию» — последняя локальная копия возвращается в карту и уходит на сервер как обычные правки.
+    const onRestoreCopy = (event: Event) => {
+      if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
+      const latest = store.keys(offlineCopyPrefix(projectId)).at(-1);
+      let copy: MindMapDoc | null = null;
+      try { copy = latest ? (JSON.parse(store.getItem(latest) || 'null') as { document?: MindMapDoc } | null)?.document ?? null : null; } catch { copy = null; }
+      if (!copy || copy.id !== projectId) { statusRef.current('Локальная копия не найдена.'); return; }
+      replaceBrowserMap(copy);
+      lastRaw = ''; lastDiffRaw = '';
+      resume();
+      statusRef.current('Локальная копия возвращена в карту. Сохраняем на сервер.');
+      window.dispatchEvent(new CustomEvent('tentacles:offline-copy-restored', { detail: { projectId } }));
+      void sync();
     };
     window.addEventListener('tentacles:sync-retry', onRetry);
     window.addEventListener('tentacles:sync-reload', onReload);
     window.addEventListener('tentacles:sync-save-copy', onSaveCopy);
+    window.addEventListener('tentacles:sync-restore-copy', onRestoreCopy);
     const onRevision = (event: Event) => { if ((event as CustomEvent<{projectId:string}>).detail?.projectId === projectId) void sync(); };
     const onFocus = () => { void sync(); };
     window.addEventListener('tentacles:shared-revision', onRevision); window.addEventListener('focus', onFocus); window.addEventListener('online', onFocus);
@@ -378,7 +400,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     return () => {
       alive = false; clearInterval(timer);
       window.removeEventListener('tentacles:shared-revision', onRevision); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus);
-      window.removeEventListener('tentacles:sync-retry', onRetry); window.removeEventListener('tentacles:sync-reload', onReload); window.removeEventListener('tentacles:sync-save-copy', onSaveCopy);
+      window.removeEventListener('tentacles:sync-retry', onRetry); window.removeEventListener('tentacles:sync-reload', onReload); window.removeEventListener('tentacles:sync-save-copy', onSaveCopy); window.removeEventListener('tentacles:sync-restore-copy', onRestoreCopy);
     };
   }, [projectId, profile]);
 }

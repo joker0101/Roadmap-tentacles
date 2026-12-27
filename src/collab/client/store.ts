@@ -10,7 +10,7 @@ import { vaultGet } from './vault';
  * они отложены под именем «tentacles-locked:…» и вернутся после входа.
  */
 const WORKSPACE = 'tentacles_workspace_v1';
-const guarded = (name: string) => name === WORKSPACE || name === `${WORKSPACE}_damaged` || name === 'tentacles_directory_cache_v1' || name === 'tentacles_local_backup' || name.startsWith('tentacles-shared-base:') || name.startsWith('tentacles-offline-draft:');
+const guarded = (name: string) => name === WORKSPACE || name === `${WORKSPACE}_damaged` || name === 'tentacles_directory_cache_v1' || name === 'tentacles_local_backup' || name.startsWith('tentacles-shared-base:') || name.startsWith('tentacles-offline-draft:') || name.startsWith('tentacles-offline-copy:');
 const PREFIX = 'tl1:';
 const STASH = 'tentacles-locked:';
 const memory = new Map<string, string>();
@@ -98,6 +98,8 @@ export const store = {
     memory.delete(WORKSPACE); localStorage.removeItem(WORKSPACE);
   },
   removeItem(name: string) { memory.delete(name); localStorage.removeItem(name); },
+  /** Имена с префиксом по возрастанию (ISO-время в конце — по дате). Значения читаются через getItem, то есть расшифрованы. */
+  keys: (prefix: string): string[] => [...new Set([...names(), ...memory.keys()])].filter((n) => n.startsWith(prefix)).sort(),
 };
 
 // Другая вкладка записала данные: обновляем память раньше, чем их прочитает редактор.

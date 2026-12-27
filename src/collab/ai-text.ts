@@ -70,9 +70,37 @@ export function looseJson(raw: string): Record<string, unknown> | null {
   }
   return null;
 }
+/** Лимит текста задачи в открытом виде: совпадает с taskSchema.text (document.ts). Длиннее сервер отклоняет (400). */
+export const TASK_TEXT_MAX = 400;
+/** Первое предложение не длиннее max; без точки — обрезка по max. */
+export const firstSentence = (s: string, max: number) => {
+  const end = /[.!?](?=\s|$)/.exec(s.slice(0, max));
+  return (end ? s.slice(0, end.index + 1) : s.slice(0, max)).trim();
+};
+/** Служебные фразы ИИ («Добавлена задача…», «Вот…») — не задачи. */
+/* \b в JS не работает с кириллицей, поэтому граница слова — негативный просмотр вперёд. */
+const SERVICE_LINE = /^(добавлен[аоы]?|создан[аоы]?|вот|конечно|могу|надеюсь)(?![а-яёa-z])|в центр карты|в узел(?![а-яёa-z])/i;
+/** Строки списка из ответа становятся отдельными задачами, обычный текст — одной. */
+export function replyTasks(text: string) {
+  const plain = (s: string) => s.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT_MAX);
+  const rows = text.split('\n').map((r) => /^\s*(?:[-*•–]|\d+[.)])\s+(.+)$/.exec(r)?.[1]).filter((r): r is string => Boolean(r)).map(plain).filter((r) => r && !SERVICE_LINE.test(r));
+  if (rows.length > 1) return rows.slice(0, 20);
+  // Ответ без списка — одна задача: первое предложение до 200 символов, полный текст не теряется в ленте задач.
+  const one = firstSentence(plain(text), 200);
+  return one && !SERVICE_LINE.test(one) ? [one] : [];
+}
+
+/** Заголовок узла из ответа ИИ: текст из кавычек («…», „…“) или первое предложение до 80 символов; полный ответ — в заметку. */
+export function aiNodeTitle(answer: string): { title: string; note: string | null } {
+  const plain = answer.replace(/\*\*|__/g, '').trim();
+  const first = plain.split('\n')[0].replace(/^#+\s*/, '').trim();
+  const quoted = /[«„"“]([^»“"”\n]{2,80})[»“"”]/.exec(plain)?.[1]?.trim();
+  const title = (quoted || firstSentence(first, 80) || 'Ответ ИИ').slice(0, 80);
+  return { title, note: plain !== title ? plain.slice(0, 14000) : null };
+}
 const lines = (value: unknown, max: number) => (Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : [])
   .map((x: unknown) => (typeof x === 'string' ? x : x && typeof x === 'object' ? String((x as Record<string, unknown>).text ?? (x as Record<string, unknown>).title ?? (x as Record<string, unknown>).name ?? '') : ''))
-  .map((x) => x.replace(/^\s*(?:[-*•–]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 500)).filter((x, i, all) => x && all.indexOf(x) === i).slice(0, max);
+  .map((x) => x.replace(/^\s*(?:[-*•–]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT_MAX)).filter((x, i, all) => x && all.indexOf(x) === i).slice(0, max);
 
 export function parseTasks(raw: string) { const data = looseJson(raw); return data ? lines(data.tasks, 30) : null; }
 

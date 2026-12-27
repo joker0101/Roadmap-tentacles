@@ -127,6 +127,7 @@ import { BoardSyncButton } from '@/collab/client/BoardSyncButton';
 import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
 import { SyncBanner } from '@/collab/client/SyncBanner';
+import { aiNodeTitle, TASK_TEXT_MAX } from '@/collab/ai-text';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
 import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
@@ -1991,17 +1992,20 @@ export function App() {
     return () => setSelectionHandlers(null);
   }, [patchNode, showToast]);
   const insertAiNode = (answer: string, placement: 'inside' | 'beside' = 'inside') => {
-    const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
+    // Заголовок — из кавычек или первого предложения (aiNodeTitle); прозаическое вступление целиком в заголовок не попадает.
+    const { title, note } = aiNodeTitle(answer);
     // 8.08 (п.4): «Рядом с веткой» — узел становится соседом выбранной ветки под её родителем.
     const parentId = placement === 'beside' && activeMap.nodes[aiTarget]?.parentId ? activeMap.nodes[aiTarget].parentId! : aiTarget;
-    const res = addChildNode(activeMap, parentId, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
+    const res = addChildNode(activeMap, parentId, { text: title });
     if (res.map === activeMap) return;
     playSound('add'); pinNode(aiTarget);
-    updateActiveMap(() => (short ? res.map : { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note: plain } } }), true);
-    showToast(short ? 'Узел добавлен' : 'Узел добавлен, полный ответ лежит в его описании', 'success');
+    updateActiveMap(() => (note ? { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note } } } : res.map), true);
+    showToast(note ? 'Узел добавлен, полный ответ лежит в его описании' : 'Узел добавлен', 'success');
   };
   const insertAiTasks = (tasks: string[]) => {
-    const node = activeMap.nodes[aiTarget], room = 200 - (node.tasks?.length ?? 0), list = tasks.slice(0, Math.max(0, room));
+    const node = activeMap.nodes[aiTarget], room = 200 - (node.tasks?.length ?? 0);
+    // Защита: сервер принимает текст задачи открытым не длиннее TASK_TEXT_MAX (taskSchema), иначе синхронизация встанет на паузу.
+    const list = tasks.map((t) => t.trim().slice(0, TASK_TEXT_MAX)).filter(Boolean).slice(0, Math.max(0, room));
     if (!list.length || !ensureUnlocked(aiTarget)) { if (!list.length) showToast('У узла уже 200 задач', 'error'); return; }
     patchNode(aiTarget, { tasks: [...(node.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
     showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');

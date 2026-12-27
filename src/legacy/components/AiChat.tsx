@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, CornerDownLeft, ListPlus, Plus, Square, X } from 'lucide-react';
-import { ALT_PROMPT, CHAT_PROMPT, mapContext, nodeContext, SUMMARY_PROMPT } from '@/collab/ai-text';
+import { ALT_PROMPT, CHAT_PROMPT, mapContext, nodeContext, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
 import { rawApi } from '@/collab/client/raw-api';
@@ -16,12 +16,6 @@ let next = 1;
 const POS_KEY = 'tentacles_ai_chat_pos';
 const DOCK_MIN_WIDTH = 768;
 
-/** Строки списка из ответа становятся отдельными задачами, обычный текст — одной. */
-export function replyTasks(text: string) {
-  const plain = (s: string) => s.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().slice(0, 500);
-  const rows = text.split('\n').map((r) => /^\s*(?:[-*•–]|\d+[.)])\s+(.+)$/.exec(r)?.[1]).filter((r): r is string => Boolean(r)).map(plain).filter(Boolean);
-  return rows.length > 1 ? rows.slice(0, 20) : [plain(text)].filter(Boolean);
-}
 
 function loadPos(): { x: number; y: number } | null {
   try {
