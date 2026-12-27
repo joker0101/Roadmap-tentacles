@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
 import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
@@ -108,7 +108,7 @@ function usePrefersReducedMotion(): boolean {
   return reduce;
 }
 
-export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }: {
+function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
   map: MindMapDoc;
   layout: MindLayoutResult;
   stats: Record<string, TaskRollup>;
@@ -369,3 +369,6 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
     </g>
   </g>;
 }
+
+/** 8.2.0 · 4C-1: карта не перерисовывается на кадрах панорамы и щипка (пропсы стабильны). */
+export const MapArtwork = memo(MapArtworkBase);

@@ -189,6 +189,15 @@ function writeDirectoryCache(cache: DirectoryCache) {
   try { deviceStore.setItem(DIRECTORY_CACHE_KEY, JSON.stringify(cache)); } catch { /* private mode */ }
 }
 
+/** 8.2.0 · 4C-1: отступы под видимые шапку и нижнюю панель телефона. На десктопе панели нет — прежние 104/68. */
+function fitInsets(): { top: number; bottom: number } {
+  const dock = document.querySelector<HTMLElement>('.phone-dock');
+  if (!dock || getComputedStyle(dock).display === 'none') return { top: 104, bottom: 68 };
+  const header = document.querySelector<HTMLElement>('.top-header');
+  const headerBottom = header && getComputedStyle(header).display !== 'none' ? header.getBoundingClientRect().bottom : 0;
+  return { top: Math.ceil(headerBottom) + 12, bottom: Math.ceil(window.innerHeight - dock.getBoundingClientRect().top) + 12 };
+}
+
 export function App() {
   const [initialLoaded] = useState(loadWorkspace);
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
@@ -343,6 +352,7 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isFirstRender = useRef(true);
   const pendingFitRef = useRef(true);
+  const fitLayoutRef = useRef<unknown>(null);
   const pendingPinRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null);
   const pendingRevealIdRef = useRef<string | null>(null);
   const cameraRef = useRef(camera);
@@ -683,8 +693,7 @@ export function App() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const padX = vw < 640 ? 28 : 68;
-      const padTop = 104;
-      const padBot = 68;
+      const { top: padTop, bottom: padBot } = fitInsets();
       const availW = Math.max(200, vw - padX * 2);
       const availH = Math.max(200, vh - padTop - padBot);
       const b = targetLayout.bounds;
@@ -708,10 +717,16 @@ export function App() {
 
   // Run pending fit / pin / reveal after layout updates
   useEffect(() => {
+    // 8.2.0 · 4C-1: «вписать» запускает только смена раскладки. Выбор узла (касание) отложенную вписку не выполняет:
+    // иначе прикосновение приближало карту, если вписка была поставлена действием без смены раскладки.
+    const layoutChanged = fitLayoutRef.current !== layout;
+    fitLayoutRef.current = layout;
     if (pendingFitRef.current) {
       pendingFitRef.current = false;
-      fitToScreen(layout);
-      return;
+      if (layoutChanged) {
+        fitToScreen(layout);
+        return;
+      }
     }
 
     if (pendingPinRef.current) {
