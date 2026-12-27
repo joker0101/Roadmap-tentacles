@@ -10,6 +10,8 @@ import {
   Paperclip,
   Smile,
   Trash2,
+  ListPlus,
+  MoreHorizontal,
   FoldHorizontal,
   UnfoldHorizontal,
 } from 'lucide-react';
@@ -27,6 +29,7 @@ import { StatusGlyph } from './StatusGlyph';
 import { IconPicker } from './IconPicker';
 import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
+import { isPhoneNow } from '../utils/phoneLayout';
 
 interface FloatingNodeBarProps {
   node: MindNode;
@@ -42,6 +45,8 @@ interface FloatingNodeBarProps {
   noteOpen: boolean;
   linkModeActive: boolean;
   onAddChild: () => void;
+  /** 8.2.0 этап 4Б: «+ Задача» — только в нижней панели телефона. */
+  onAddTask?: () => void;
   onAddSibling: () => void;
   onAddSiblingBefore: () => void;
   onSetStatus: (status: NodeStatus) => void;
@@ -71,6 +76,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
   noteOpen,
   linkModeActive,
   onAddChild,
+  onAddTask,
   onAddSibling,
   onAddSiblingBefore,
   onSetStatus,
@@ -92,7 +98,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
   useEffect(() => {
     const update = () => {
       const w = window.innerWidth, h = window.innerHeight;
-      setMode(w < 768 || (w <= 1024 && h >= w) ? 'bottom' : 'desktop');
+      setMode(w < 768 || (w <= 1024 && h >= w) || isPhoneNow() ? 'bottom' : 'desktop');
     };
     update();
     window.addEventListener('resize', update);
@@ -108,6 +114,10 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
   // A fixed compact context toolbar never covers neighbouring nodes on the map.
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const bottom = mode === 'bottom';
+  // 8.2.0 этап 4Б: компактная панель (Ветка, Задача, Статус, Ещё) — только на телефоне; на планшете прежний ряд.
+  const phoneBar = bottom && isPhoneNow();
+  const compact = phoneBar && !expanded;
+  const dockGap = phoneBar ? 72 : 12;
   const barWidth = bottom ? vw - 16 : Math.min(isRoot ? 210 : isLevel1 && isBalanced ? 360 : 330, vw - 16);
   const left = Math.max(8, (vw - barWidth) / 2);
   const top = 98;
@@ -142,7 +152,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
       data-expanded={bottom && expanded ? 'true' : 'false'}
       className={`animate-pop-in fixed z-40 select-none ${bottom ? 'node-toolbar-bottom' : ''}`}
       style={bottom
-        ? { left, right: 8, bottom: 'calc(12px + env(safe-area-inset-bottom))', top: 'auto', width: barWidth }
+        ? { left, right: 8, bottom: `calc(${dockGap}px + env(safe-area-inset-bottom))`, top: 'auto', width: barWidth }
         : { left, top }}
       onPointerDown={(e) => { e.stopPropagation(); if (bottom) swipeStart.current = { y: e.clientY, t: performance.now() }; }}
       onPointerUp={(e) => {
@@ -165,7 +175,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
         }}
       >
         {/* 8.08: свайп вверх по всей панели раскрывает её; ручка нажатием тоже переключает. */}
-        {bottom && <div role="button" tabIndex={0} data-testid="node-toolbar-expand" aria-label={expanded ? 'Свернуть панель' : 'Развернуть панель'} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v); } }} title={expanded ? 'Свернуть панель' : 'Свайп вверх — все инструменты'} className="node-toolbar-grip flex shrink-0 items-center justify-center">
+        {bottom && (!phoneBar || expanded) && <div role="button" tabIndex={0} data-testid="node-toolbar-expand" aria-label={expanded ? 'Свернуть панель' : 'Развернуть панель'} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v); } }} title={expanded ? 'Свернуть панель' : 'Свайп вверх — все инструменты'} className="node-toolbar-grip flex shrink-0 items-center justify-center">
           <span className="block h-1 w-7 rounded-full" style={{ backgroundColor: theme.borderStrong }} />
         </div>}
         {/* Add child */}
@@ -177,8 +187,19 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
           className="flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors hover:bg-sky-500/15"
         >
           <GitBranchPlus className="h-3.5 w-3.5" style={{ color: swatchColor }} />
-          <span className="hidden sm:inline">Ветка</span>
+          <span className={bottom ? undefined : 'hidden sm:inline'}>Ветка</span>
         </button>
+
+        {/* 8.2.0 этап 4Б: «+ Задача» в нижней панели телефона (открывает задачи узла). */}
+        {phoneBar && onAddTask && (
+          <button type="button" data-testid="node-add-task" onClick={onAddTask} title="Добавить задачу" style={btnStyle} className="flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors hover:bg-sky-500/15">
+            <ListPlus className="h-3.5 w-3.5" style={{ color: swatchColor }} />
+            <span>Задача</span>
+          </button>
+        )}
+
+        {/* Компактная нижняя панель телефона: Ветка, Задача, Статус, Ещё. Остальное — после «Ещё». */}
+        <div className={compact ? 'hidden' : 'contents'}>
 
         {/* Add sibling */}
         {!isRoot && <>
@@ -187,6 +208,8 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
         </>}
 
         {divider}
+
+        </div>
 
         {/* Status selector */}
         {!isRoot && (
@@ -202,6 +225,14 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
           </button>
         )}
 
+        {compact && (
+          <button type="button" data-testid="node-toolbar-more" onClick={() => setExpanded(true)} aria-label="Ещё действия с веткой" title="Ещё" style={btnStyle} className="flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors hover:bg-sky-500/15">
+            <MoreHorizontal className="h-3.5 w-3.5" />
+            <span>Ещё</span>
+          </button>
+        )}
+
+        <div className={compact ? 'hidden' : 'contents'}>
         {/* Color picker */}
         {!isRoot && (
           <button
@@ -322,6 +353,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
             </button>
           </>
         )}
+        </div>
       </div>
 
       {/* Sub-popovers */}

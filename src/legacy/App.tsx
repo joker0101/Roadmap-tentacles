@@ -94,6 +94,9 @@ import {
 import { ContextMenu } from './components/ContextMenu';
 import { EuropaLogo } from './components/EuropaLogo';
 import { FloatingNodeBar } from './components/FloatingNodeBar';
+import { PhoneDock } from './components/PhoneDock';
+import { PhoneMoreSheet, PhoneSheetHead } from './components/PhoneSheet';
+import { usePhoneLayout, usePortrait } from './utils/phoneLayout';
 import { Camera, MindCanvas } from './components/MindCanvas';
 import { NotePopover } from './components/NotePopover';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -156,7 +159,7 @@ interface ToastState {
   canUndo?: boolean;
 }
 
-type TopMenu = 'none' | 'maps' | 'file' | 'theme';
+type TopMenu = 'none' | 'maps' | 'file' | 'theme' | 'more';
 
 const MAX_HISTORY = 60;
 const EMPTY_WORKSPACE: MindWorkspace = { schemaVersion: 4, activeMapId: '', theme: 'europa', maps: [], updatedAt: new Date(0).toISOString() };
@@ -803,10 +806,9 @@ export function App() {
   );
 
   const [snapOn, setSnapOn] = useSnapGrid();
-  /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
-  // 8.10: на телефоне в портрете панель свёрнута в одну кнопку; на остальных экранах — развёрнута, как раньше.
-  // 8.10: на телефоне в портрете колонка инструментов стартует свёрнутой (кнопка 44×44).
-  const [topCollapsed, setTopCollapsed] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches);
+  /** 8.2.0 этап 4Б: телефон (портрет и ландшафт с тачем) — шапка, нижняя панель и листы. */
+  const phone = usePhoneLayout();
+  const portraitNow = usePortrait();
   // 8.08 · п.8: оверлеи не перекрывают друг друга.
   // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
   useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -815,7 +817,7 @@ export function App() {
   const phonePortrait = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
   useEffect(() => {
     if (!deadlinesOpen || !phonePortrait()) return;
-    setNoteOpenId(null); setTopMenu('none'); setTopCollapsed(true);
+    setNoteOpenId(null); setTopMenu('none');
   }, [deadlinesOpen]);
   useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
@@ -2133,7 +2135,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
+    <div className="relative h-screen w-screen overflow-hidden" style={{ ["--sheet-bg" as string]: theme.isDark ? "#0f1927" : "#ffffff" } as React.CSSProperties}>
       <ProjectSummary
         title={activeMap.title}
         stats={projectStats}
@@ -2276,6 +2278,7 @@ export function App() {
           noteOpen={noteOpenId === selectedLayout.id}
           linkModeActive={linkFromId === selectedLayout.id}
           onAddChild={() => handleAddChild(selectedLayout.id)}
+          onAddTask={() => startLockedEdit(selectedLayout.id)}
           onAddSibling={() => handleAddSibling(selectedLayout.id, 'after')}
           onAddSiblingBefore={() => handleAddSibling(selectedLayout.id, 'before')}
           onSetStatus={(st: NodeStatus) => patchNode(selectedLayout.id, { status: st })}
@@ -2291,28 +2294,15 @@ export function App() {
         />
       )}
 
-      {/* 8.08 · п.7: на портретном телефоне три панели складываются в одну прокручиваемую колонку слева (globals.css).
-          На остальных экранах обёртка display: contents — раскладка прежняя. */}
-      <div className={`top-panel ${topCollapsed ? 'tp-collapsed' : ''}`} data-testid="top-panel">
-        <button
-          type="button"
-          className="tp-toggle"
-          onClick={() => setTopCollapsed((c) => !c)}
-          aria-expanded={!topCollapsed}
-          aria-label={topCollapsed ? 'Развернуть панель инструментов' : 'Свернуть панель инструментов'}
-          title={topCollapsed ? 'Развернуть панель' : 'Свернуть панель'}
-          data-testid="top-panel-toggle"
-        >
-          <ChevronDown className={`h-4 w-4 ${topCollapsed ? '-rotate-90' : 'rotate-180'}`} />
-        </button>
+      <div className="top-header" data-testid="top-header" style={pillStyle}>
       {/* ===== Top-Left Floating Pill: Map switcher + File + Undo/Redo ===== */}
       <div
-        className="fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
+        className="top-pill fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Map switcher */}
-        <div className="relative">
+        <div className="relative map-wrap">
           <button
             type="button"
             onClick={() => setTopMenu((m) => (m === 'maps' ? 'none' : 'maps'))}
@@ -2326,9 +2316,10 @@ export function App() {
 
           {topMenu === 'maps' && (
             <div
-              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
+              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md phone-sheet"
               style={dropdownStyle}
             >
+              <PhoneSheetHead title="Карты" onClose={() => setTopMenu('none')} />
               <div
                 className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider"
                 style={{ color: theme.textMuted }}
@@ -2433,7 +2424,7 @@ export function App() {
 
         <span className="h-4 w-px" style={{ backgroundColor: theme.border }} />
 
-        <BoardSyncButton theme={theme} />
+        <div className="desk-only contents"><BoardSyncButton theme={theme} /></div>
         <ChatDrawer theme={theme} />
         <button type="button" data-testid="ai-chat-open" title="ИИ-ассистент" aria-label="ИИ-ассистент" aria-pressed={aiChatOpen} onClick={() => setAiChatOpen((v) => !v)} className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"><Brain className="h-3.5 w-3.5" style={{ color: theme.accent }} /></button>
         <span className="h-4 w-px" style={{ backgroundColor: theme.border }} />
@@ -2443,7 +2434,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setTopMenu((m) => (m === 'file' ? 'none' : 'file'))}
-            className="flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors hover:bg-sky-500/15"
+            className="desk-only flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors hover:bg-sky-500/15"
             title={
               linkedFileName
                 ? `Привязан файл: ${linkedFileName}`
@@ -2459,9 +2450,10 @@ export function App() {
 
           {topMenu === 'file' && (
             <div
-              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
+              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md phone-sheet"
               style={dropdownStyle}
             >
+              <PhoneSheetHead title="Файл" onClose={() => setTopMenu('none')} />
               {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)], ['Диаграмма', <ChartGantt key="i" className="h-3.5 w-3.5 text-indigo-400" />, () => setGanttOpen(true)], ...(liveProjectId ? [['История версий', <History key="i" className="h-3.5 w-3.5 text-emerald-400" />, () => setHistoryOpen(true)] as [string, React.ReactNode, () => void]] : [])] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
                 <button key={label} type="button" onClick={() => { setTopMenu('none'); go(); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15">{icon}{label}</button>
               ))}
@@ -2532,7 +2524,7 @@ export function App() {
         </div>
 
         {/* Undo / Redo */}
-        <div className="hidden items-center sm:flex tp-show">
+        <div className="hidden items-center sm:flex desk-only">
           <span className="h-4 w-px mr-0.5" style={{ backgroundColor: theme.border }} />
           <button
             type="button"
@@ -2568,10 +2560,11 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-show tp-center"
+        className={`fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-center${searchOpen ? ' phone-sheet' : ''}`}
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
+        {searchOpen && <PhoneSheetHead title="Поиск" onClose={() => setSearchOpen(false)} />}
         {searchOpen ? (
           <div className="flex h-7 items-center gap-2 px-2">
             <Search className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
@@ -2668,11 +2661,11 @@ export function App() {
 
       {/* ===== Top-Right Floating Pill: Search + Layout + Theme + Help ===== */}
       <div
-        className="fixed right-3 top-11 z-30 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:right-4 sm:top-12"
+        className="top-pill fixed right-3 top-11 z-30 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:right-4 sm:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <AccountChip compact className="mr-1 border-0 bg-transparent" />
+        <AccountChip compact className="mr-1 border-0 bg-transparent ph-account" />
         <button
           type="button"
           onClick={() => {
@@ -2680,15 +2673,16 @@ export function App() {
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
           title="Поиск на карте (Ctrl+F)"
-          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex tp-show"
+          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex ph-search"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
           <Search className="h-3.5 w-3.5" />
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="tp-show"><ServerStatus theme={theme} /></div>
+        <div className="desk-only"><ServerStatus theme={theme} /></div>
         <SyncBanner />
+        <div className="desk-only contents">
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}
@@ -2770,8 +2764,9 @@ export function App() {
         >
           <HelpCircle className="h-3.5 w-3.5" />
         </button>
+        </div>
       </div>
-      </div>{/* /top-panel */}
+      </div>{/* /top-header */}
 
       {topMenu === 'theme' && (
         <StylePanel
@@ -2795,8 +2790,47 @@ export function App() {
         />
       )}
 
+      {/* 8.2.0 этап 4Б: нижняя панель телефона и лист «Ещё» (портрет — 5 пунктов, ландшафт — 8). */}
+      {phone && (
+        <PhoneDock
+          theme={theme}
+          portrait={portraitNow}
+          onAddBranch={() => handleAddChild(selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId)}
+          onAddTask={() => startLockedEdit(selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId)}
+          onAi={() => setAiChatOpen(true)}
+          onChat={() => window.dispatchEvent(new CustomEvent('tentacles:open-chat'))}
+          onCalendar={() => setCalendarOpen(true)}
+          onGantt={() => setGanttOpen(true)}
+          onStyle={() => setTopMenu('theme')}
+          onMore={() => setTopMenu((m) => (m === 'more' ? 'none' : 'more'))}
+        />
+      )}
+      {phone && topMenu === 'more' && (
+        <PhoneMoreSheet
+          theme={theme}
+          primary={portraitNow ? [
+            { id: 'calendar', label: 'Календарь', icon: <CalendarDays size={20} />, onClick: () => { setTopMenu('none'); setCalendarOpen(true); } },
+            { id: 'gantt', label: 'Диаграмма', icon: <ChartGantt size={20} />, onClick: () => { setTopMenu('none'); setGanttOpen(true); } },
+            { id: 'style', label: 'Стили', icon: <Palette size={20} />, onClick: () => setTopMenu('theme') },
+          ] : []}
+          actions={[
+            { id: 'undo', label: 'Отменить', icon: <Undo2 size={18} />, onClick: () => handleUndo() },
+            { id: 'redo', label: 'Вернуть', icon: <Redo2 size={18} />, onClick: () => handleRedo() },
+            { id: 'snap', label: 'Привязка к сетке', icon: <Grid3x3 size={18} />, active: snapOn, onClick: () => setSnapOn(!snapOn) },
+            { id: 'align', label: 'Выровнять задачи', icon: <RotateCcw size={18} />, onClick: () => { setTopMenu('none'); alignTasksAuto(); } },
+            { id: 'layout', label: layoutMode === 'balanced' ? 'Дерево вправо' : 'Карта в обе стороны', icon: <Split size={18} />, onClick: () => toggleLayout() },
+            { id: 'deadlines', label: 'Сроки', icon: <CalendarClock size={18} />, onClick: () => { setTopMenu('none'); setDeadlinesOpen(true); } },
+            { id: 'file', label: 'Файл и экспорт', icon: <Save size={18} />, onClick: () => setTopMenu('file') },
+            { id: 'sound', label: soundMuted ? 'Включить звук' : 'Выключить звук', icon: soundMuted ? <VolumeX size={18} /> : <Volume2 size={18} />, onClick: () => toggleSound() },
+            { id: 'fullscreen', label: isFullscreen ? 'Выйти из полного экрана' : 'Полный экран', icon: isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />, onClick: () => toggleFullscreen() },
+            { id: 'help', label: 'Подсказки и клавиши', icon: <HelpCircle size={18} />, onClick: () => { setTopMenu('none'); setHelpOpen(true); } },
+          ]}
+          onClose={() => setTopMenu('none')}
+        />
+      )}
+
       {/* ===== Bottom-Left Contextual IOctopus Tip ===== */}
-      <div className="pointer-events-none fixed bottom-3 left-3 z-20 hidden max-w-[65vw] sm:bottom-4 sm:left-4 sm:block">
+      <div className="desk-only pointer-events-none fixed bottom-3 left-3 z-20 hidden max-w-[65vw] sm:bottom-4 sm:left-4 sm:block">
         {linkFromId ? (
           <div
             className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium backdrop-blur-md"
@@ -2833,7 +2867,7 @@ export function App() {
 
       {/* ===== Bottom-Right Floating Pill: Collapse/Expand + Zoom + Fit ===== */}
       <div
-        className="fixed bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:bottom-4 sm:right-4"
+        className={`phone-zoom fixed bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:bottom-4 sm:right-4${selectedLayout ? ' phone-zoom-off' : ''}`}
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2841,7 +2875,7 @@ export function App() {
           type="button"
           onClick={() => handleToggleCollapse(activeMap.rootId)}
           title={rootCollapsed ? 'Развернуть все ветки' : 'Свернуть все ветки'}
-          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+          className="desk-only flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
         >
           {!rootCollapsed ? (
             <FoldHorizontal className="h-3.5 w-3.5" />

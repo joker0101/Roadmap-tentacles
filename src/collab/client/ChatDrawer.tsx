@@ -152,6 +152,12 @@ const downloadProps = (att: NodeAttachment) => ({
 
 export function ChatDrawer({ theme }: { theme: ThemeLike }) {
   const [open, setOpen] = useState(false);
+  // 8.2.0 этап 4Б: кнопка «Чат» нижней панели телефона открывает этот же чат.
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener('tentacles:open-chat', onOpen);
+    return () => window.removeEventListener('tentacles:open-chat', onOpen);
+  }, []);
   const [boot, setBoot] = useState<ChatBootstrap | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
