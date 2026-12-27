@@ -4,8 +4,9 @@ import { isDescendant, moveNode } from './mindOps';
 import { getLayoutMode } from './mapAppearance';
 import { resolveCollisions } from './collisionLayout';
 
-/** Максимальный сдвиг узла относительно его авто-места после дропа на новую ветку (мировые px). */
-const MAX_DROP_OFFSET = 260;
+/** 8.1.1: сдвиг узла относительно авто-места не зажимается по UI-порогу (раньше ±260 px «отпрыгивал» узел при переподчинении).
+ *  Единственная граница — схема документа (`document.ts`, offset ±100000), чтобы сохранение не отклонялось. */
+const OFFSET_LIMIT = 100000;
 
 export interface LiveDrag {
   id: string;
@@ -129,13 +130,11 @@ export function placeDraggedNode(
   let offset = isCenter
     ? { x: position.x + auto.width / 2, y: position.y + auto.height / 2 }
     : { x: position.x - auto.x, y: position.y - auto.y };
-  // 8.08: после смены родителя узел не может «улететь» дальше допустимого сдвига от своей новой ветки.
-  if (!isCenter && reparented) {
-    offset = {
-      x: Math.max(-MAX_DROP_OFFSET, Math.min(MAX_DROP_OFFSET, offset.x)),
-      y: Math.max(-MAX_DROP_OFFSET, Math.min(MAX_DROP_OFFSET, offset.y)),
-    };
-  }
+  // Узел остаётся там, куда его отпустили (и после смены родителя тоже); только граница схемы.
+  offset = {
+    x: Math.max(-OFFSET_LIMIT, Math.min(OFFSET_LIMIT, offset.x)),
+    y: Math.max(-OFFSET_LIMIT, Math.min(OFFSET_LIMIT, offset.y)),
+  };
   const placed = {
     ...cleared,
     nodes: { ...cleared.nodes, [id]: withNodeOffset(cleared.nodes[id], mode, offset) },

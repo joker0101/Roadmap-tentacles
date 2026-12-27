@@ -67,10 +67,10 @@ const emptyPoint = () => page.evaluate(() => {
   }
   return null;
 });
-const centerOn = async (text) => {
+const centerOn = async (text, cx = 215) => {
   const r = await rectOf(text);
   if (!r) return false;
-  const dx = 215 - r.cx, dy = 420 - r.cy;
+  const dx = cx - r.cx, dy = 420 - r.cy;
   if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return true;
   const p = await emptyPoint();
   if (process.env.MDT_DEBUG) console.log('DBG center', text, Math.round(dx), Math.round(dy), JSON.stringify(p));
@@ -84,10 +84,26 @@ const centerOn = async (text) => {
 const zooms = [0.25, 0.5, 1, 1.5, 2];
 const log = [];
 let ok = 0, grabbedCount = 0;
+// 8.1.1 (вариант 2): на зуме 0,25–0,5 высота узла на экране 7–14px, ореолы соседей шире узла — захват по краю
+// геометрически не определён, поэтому там меряем центр. Край меряем на зуме ≥1, где он определён.
+const byZoom = {}; // разбивка по группам зумов: [захват, прикрепление, попыток]
 // 8.10: панель по умолчанию свёрнута (телефон, портрет). Тест драга меряет механику захвата и прикрепления, поэтому
 // раскрываем панель, как это сделал бы пользователь. Выборка пар в visibleNodes() зависит от панели (кадр без колонки
 // и без шапки), поэтому состояние фиксируем до замеров. Стартовое свёрнутое состояние проверяет mobile-layout.
 await d.expandTop();
+// 8.1.1: отпущенный узел остаётся там, где его отпустили (без зажима смещения, по требованию владельца). Раньше зажим
+// ±260 px удерживал узлы рядом после каждого дропа, и выборка пар держалась компактной. Теперь раскладка задаётся явно:
+// перед КАЖДЫМ замером откатываем перетаскивания историей (Ctrl+Z) до исходных координат и проверяем, что все узлы
+// совпали с исходными. Если нет — замер не начинаем. Пороги захвата/прикрепления и выборка пар не менялись.
+const positions = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-node-id]')].map((g) => [g.dataset.nodeId, `${g.dataset.nodeX},${g.dataset.nodeY}`])));
+const initialPositions = await positions();
+const resetToOrigin = async () => {
+  for (let i = 0; i < 30; i++) { await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control'); }
+  await pause(500);
+  const now = await positions();
+  const diff = Object.keys(initialPositions).filter((id) => now[id] !== initialPositions[id]).length;
+  assert.equal(diff, 0, `перед замером карта не вернулась к исходной раскладке: отличаются ${diff} узлов`);
+};
 for (const target of zooms) {
   // Возвращаем вид: вписываем карту, находим верхний видимый узел и зумим якорем в нём.
   await page.click('button[title^="Вписать всю карту"]').catch(() => {}); await pause(400);
@@ -100,15 +116,21 @@ for (const target of zooms) {
   const z = await zoomTo(target, anchor ?? { x: 215, y: 120 });
   await pause(300);
   for (let k = 0; k < 4; k++) {
+    await resetToOrigin(); // перед каждым замером — исходная раскладка (ассерт в resetToOrigin)
     // Центрируем один из 4 ближайших к центру экрана узлов: перетаскивание короткое, узел и пара остаются в кадре.
     const near = await page.evaluate(() => [...document.querySelectorAll('[data-node-id]')].filter((g) => g.dataset.nodeText?.startsWith('Ветка')).map((g) => { const r = (g.querySelector('rect:not(.node-halo)') ?? g).getBoundingClientRect(); return { t: g.dataset.nodeText, d: Math.hypot(r.left + r.width / 2 - 215, r.top + r.height / 2 - 420) }; }).sort((a, b) => a.d - b.d).slice(0, 4).map((x) => x.t));
-    await centerOn(near[k % near.length]);
+    // 8.1.1: на зумах от 1,5 центр пары смещён вправо (x=260): левый край узла уходит из полосы кнопок интерфейса.
+    // Диагностика зума 1,5: левые точки на x≈142 перекрывались оверлеями (кнопки, панели), фильтр их правильно отсекал.
+    await centerOn(near[k % near.length], target >= 1.5 ? 260 : 215);
     const list = await visibleNodes();
     if (list.length < 2) { log.push(`зум ${z.toFixed(2)} #${k}: на экране мало узлов (${list.length})`); continue; }
     const idx = k % (list.length - 1);
     const src = list[idx], dst = list[idx + 1];
-    const edge = k % 2 === 1;
-    const x0 = edge ? src.l - 6 : src.cx, y0 = edge ? src.cy : src.b + 6;
+    const centerOnly = target <= 0.5;
+    const edge = !centerOnly && k % 2 === 1;
+    const x0 = centerOnly ? src.cx : edge ? src.l - 6 : src.cx, y0 = centerOnly ? src.cy : edge ? src.cy : src.b + 6;
+    const where = centerOnly ? 'центр' : edge ? 'левый край' : 'низ';
+    const bucket = (byZoom[target] ??= [0, 0, 0]); bucket[2]++;
     const hit = await page.evaluate((x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${String(e.getAttribute('class') ?? '').slice(0, 28)}[${e.closest('[data-node-id]')?.dataset.nodeText ?? '-'}]` : 'none'; }, x0, y0);
     await d.touch('touchStart', [{ x: x0, y: y0 }]); await pause(200);
     // Палец отпускаем так, чтобы ЦЕНТР узла лёг в центр цели (смещение захвата сохраняется).
@@ -116,13 +138,14 @@ for (const target of zooms) {
     for (let i = 1; i <= 14; i++) { const t = i / 14; await d.touch('touchMove', [{ x: x0 + (fx - x0) * t, y: y0 + (fy - y0) * t }]); await pause(16); }
     const grabbed = await page.evaluate(() => [...document.querySelectorAll('[data-node-id]')].find((e) => e.dataset.dragging)?.dataset.nodeText ?? null);
     await d.touch('touchEnd', []); await pause(700);
-    if (grabbed) grabbedCount++;
+    if (grabbed) { grabbedCount++; bucket[0]++; }
     const parent = grabbed ? await parentOf(grabbed) : null;
-    if (grabbed && parent === dst.text) ok++;
-    else log.push(`зум ${z.toFixed(2)} #${k}: ${edge ? 'левый край' : 'низ'}: взят «${grabbed}», родитель «${parent}», ожидали «${dst.text}», под касанием ${hit}`);
+    if (grabbed && parent === dst.text) { ok++; bucket[1]++; }
+    else log.push(`зум ${z.toFixed(2)} #${k}: ${where}: взят «${grabbed}», родитель «${parent}», ожидали «${dst.text}», под касанием ${hit}`);
   }
 }
 console.log(`ВЗЯТО С ПЕРВОГО КАСАНИЯ: ${grabbedCount}/20, ПРИКРЕПЛЕНО К ЦЕЛИ: ${ok}/20`);
+console.log('ПО ЗУМАМ: ' + Object.entries(byZoom).map(([z, [g, a, n]]) => `зум ${z}: захват ${g}/${n}, прикрепление ${a}/${n}`).join('; '));
 if (log.length) console.log(log.join('\n'));
 assert.ok(grabbedCount >= 16, `касание взяло узел с первого раза ${grabbedCount} из 20 (нужно ≥16)`);
 assert.ok(ok >= 8, `магнит по касанию прикрепил ${ok} из 20 (нужно ≥8, карта плотная)`);
