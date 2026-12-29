@@ -175,13 +175,13 @@ export function placeDraggedNode(
     updatedAt: new Date().toISOString(),
   };
   // Смена родителя переносит узел в другую ветку: каскадный сдвиг соседей для такого дропа отключён.
-  if (!motion || reparented) return settleAsRendered(placed);
+  if (!motion || reparented) return settleAsRendered(placed, id);
   const final = computeWorkspaceLayout(placed, stats);
   const displaced = resolveCollisions(final, placed, id, motion);
-  if (final === displaced) return settleAsRendered(placed);
+  if (final === displaced) return settleAsRendered(placed, id);
   // Store the displacement relative to each parent so a push survives release
   // and remains part of the same undoable action as the drag.
-  return settleAsRendered(applyDisplacement(placed, final, displaced));
+  return settleAsRendered(applyDisplacement(placed, final, displaced), id);
 }
 
 /** 8.2.0 · этап 1: записывает смещения, которые посчитал `displaced` относительно `from`. */
@@ -204,9 +204,10 @@ function applyDisplacement(doc: MindMapDoc, from: MindLayoutResult, displaced: M
 
 /** 8.2.0 · этап 1: сохраняем ровно то, что рисует рендер. Рендер разрешает коллизии без закрепления узла;
  *  если дроп лёг поверх закреплённого (например, корня), без этого узел «прыгал» бы при отпускании и вставал иначе после F5. */
-function settleAsRendered(doc: MindMapDoc): MindMapDoc {
+function settleAsRendered(doc: MindMapDoc, lockedId: string): MindMapDoc {
   const stats = computeWorkspaceStats(doc);
   const layout = computeWorkspaceLayout(doc, stats);
-  const displaced = resolveCollisions(layout, doc);
+  // Отпущенная ветка закреплена: соседи уходят от неё, сама она не сдвигается.
+  const displaced = resolveCollisions(layout, doc, lockedId);
   return displaced === layout ? doc : applyDisplacement(doc, layout, displaced);
 }

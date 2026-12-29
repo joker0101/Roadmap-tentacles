@@ -112,6 +112,43 @@ for (const cfg of configs) {
   console.log('ROW ' + JSON.stringify(rows[rows.length - 1]));
 }
 
+// 8.2.0 · этап 1 (правка владельца): отпускание на «пустом» месте рядом с корнем (5 px от его края, внутри зазора коллизий).
+// Раньше узел съезжал от коллизии с корнем. Теперь — ровно в точке отпускания, сразу и после F5, мышь и касание одинаково.
+if (gridOn) { await d.tap('snap-toggle'); gridOn = false; await pause(200); }
+await page.keyboard.press('KeyF'); await pause(900);
+const nearLanding = async (id) => {
+  const all = await bodies(), vp = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  const A = all.find((n) => n.id === id);
+  // Соседей не берём: точка у соседа попадает в магнит (30 px) и переподчиняет по ТЗ. Корень — цель того же родителя.
+  for (const nb of all.filter((n) => n.id === 'r')) {
+    if (nb.id === id) continue;
+    for (const [ax, side] of [['x', 1], ['x', -1], ['y', 1], ['y', -1]]) {
+      const L = ax === 'x' ? { x: nb.cx + side * (nb.w / 2 + A.w / 2 + 5), y: nb.cy } : { x: nb.cx, y: nb.cy + side * (nb.h / 2 + A.h / 2 + 5) };
+      if (L.y < 140 || L.x < 30 || L.x > vp.w - 30 || L.y > vp.h - 60) continue;
+      const others = all.filter((n) => n.id !== id);
+      const hit = others.some((n) => gap(L.x - A.w / 2, L.y - A.h / 2, L.x + A.w / 2, L.y + A.h / 2, n) < 0.5);
+      if (hit) continue;
+      return { S: { x: A.cx, y: A.cy }, L };
+    }
+  }
+  return null;
+};
+for (const mode of ['mouse', 'touch']) {
+  const land = await nearLanding('n6');
+  assert.ok(land, 'нет точки у корня для проверки зазора');
+  const k = await ctm(); const b = await allPos();
+  await drag(mode, land.S, land.L);
+  const got = (await allPos())['n6'];
+  const dxW = (land.L.x - land.S.x) / k.a, dyW = (land.L.y - land.S.y) / k.a;
+  const exp = [b['n6'][0] + dxW, b['n6'][1] + dyW];
+  assert.ok(Math.hypot(got[0] - exp[0], got[1] - exp[1]) <= 2, `${mode}, зазор у корня: узел не в точке отпускания: ${got} вместо ${exp.map((v) => v.toFixed(1))}`);
+  assert.equal(await parentOf('n6'), 'r', `${mode}, зазор у корня: сменился родитель`);
+  console.log('NEAR ' + JSON.stringify({ mode, got: got.map((v) => +v.toFixed(1)), exp: exp.map((v) => +v.toFixed(1)) }));
+  await undo();
+}
+await d.reload(); if (await page.$('[data-testid="start-screen"]')) { await page.evaluate(() => [...document.querySelectorAll('[data-testid^="own-map-card"], [data-testid^="shared-map-card"]')].find((c) => c.innerText.includes('Узлов: 8'))?.querySelector('button.block')?.click()); }
+await d.wait(() => document.querySelector('[data-layer="nodes"]')); await pause(900);
+
 // После F5 — та же позиция (последний дроп остался в документе после отмены? нет: проверяем текущее состояние после отмены и свежий дроп).
 const L2 = await freeLanding('n5');
 assert.ok(L2, 'нет места для проверки F5');
