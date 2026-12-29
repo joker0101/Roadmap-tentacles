@@ -2,7 +2,7 @@
 import { assert, center, done, owner, user } from './lib-807.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 const u = await user(await owner(), 'party'), d = await device(); await d.login(u); await d.create('Салют'); await d.openNode('Этап 1');
-for (const t of ['а', 'б']) { await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); }
+for (const t of ['а', 'б']) { await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); }
 await d.page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
 await d.page.evaluate(() => { window.shows = 0; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('[data-testid="confetti"]') || n.querySelector('[data-testid="confetti"]'))) window.shows++; }).observe(document.body, { childList: true, subtree: true }); });
 const shows = () => d.page.evaluate(() => window.shows), tick = async (i) => { await d.page.evaluate((n) => document.querySelectorAll('[data-testid="task-item"] input[type=checkbox]')[n].click(), i); await pause(120); };

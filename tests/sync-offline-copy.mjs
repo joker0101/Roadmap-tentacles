@@ -23,7 +23,7 @@ await d.page.evaluate(() => {
   };
 });
 const taskTexts = () => d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
-await d.type('input[aria-label="Новая задача"]', 'Правка до перечитки'); await d.page.keyboard.press('Enter');
+await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', 'Правка до перечитки'); await d.page.keyboard.press('Enter');
 await d.page.waitForFunction(() => document.querySelector('[data-testid="sync-banner"]')?.dataset.kind === 'paused', { polling: 200, timeout: 20000 });
 console.log('PAUSED_OK');
 

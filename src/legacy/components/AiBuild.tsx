@@ -31,10 +31,6 @@ interface Cfg {
   parse: (raw: string, input: string) => Parsed | null;
 }
 
-const PLACEMENT_KEY = 'tentacles-ai-develop-placement';
-function readPlacement(): Placement {
-  try { return localStorage.getItem(PLACEMENT_KEY) === 'beside' ? 'beside' : 'inside'; } catch { return 'inside'; }
-}
 
 const ruDate = (day: string) => day.split('-').reverse().join('.');
 /** Протокол: три ветки — участники, решения, задачи с ответственными и сроками. */
@@ -129,9 +125,8 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
   const [picked, setPicked] = useState<Set<number>>(new Set());
   /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
   const [asNodes, setAsNodes] = useState(false);
-  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки; выбор запоминается. */
-  const [placement, setPlacementState] = useState<Placement>(readPlacement);
-  const setPlacement = (p: Placement) => { setPlacementState(p); try { localStorage.setItem(PLACEMENT_KEY, p); } catch { /* места нет: выбор на сессию */ } };
+  /** 8.2.4: «Развить с ИИ» всегда кладёт результат внутрь ветки, с которой его запустили. Выбора «Куда» нет. */
+  const placement: Placement = 'inside';
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -196,15 +191,6 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
               <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Отмена</button>
             </div>
           </>}
-          <div className="flex items-center gap-2 text-[11.5px] text-slate-300" role="radiogroup" aria-label="Куда добавить результат" data-testid="ai-auto-placement">
-            <span>Куда:</span>
-            {(['inside', 'beside'] as Placement[]).map((p) => (
-              <button key={p} type="button" role="radio" aria-checked={placement === p} data-testid={`ai-auto-placement-${p}`} onClick={() => setPlacement(p)}
-                className={`rounded-full border px-2 py-0.5 ${placement === p ? 'border-cyan-300 bg-cyan-300/15 text-cyan-100' : 'border-white/20 text-slate-300'}`}>
-                {p === 'inside' ? 'внутрь узла' : 'рядом с узлом'}
-              </button>
-            ))}
-          </div>
           {consent && !status && <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />Проверяем ИИ…</p>}
           {consent && status && !status.ready && <>
             <AiState status={status} onCheck={() => { void check(); }} />
@@ -281,13 +267,6 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
                 <span>{names.get(l.from)} → {names.get(l.to)}</span>
               </label>;
             })}
-          </div>}
-          {kind === 'develop' && node && <div className="space-y-1.5" role="radiogroup" aria-label="Куда добавить результат">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Куда добавить</div>
-            {([['inside', 'Внутри ветки как подзадачи', `Станут подзадачами «${node.text}».`], ['beside', 'От ветки как новые ветвления-задачи', `Станут соседями «${node.text}» под его родителем.`]] as const).map(([v, label, hint]) => <label key={v} className="flex cursor-pointer items-start gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[12.5px]">
-              <input type="radio" name="ai-placement" role="radio" aria-checked={placement === v} data-testid={`ai-build-placement-${v}`} checked={placement === v} onChange={() => setPlacement(v)} className="mt-0.5 accent-cyan-300" />
-              <span><span className="font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{hint}</span></span>
-            </label>)}
           </div>}
           <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={keep.size === 0} onClick={apply}>{apply2}</button>

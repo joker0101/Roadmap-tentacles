@@ -40,7 +40,7 @@ const dd = await device();
 await dd.login(u); await pause(1000); await dd.openCard('Глубина 25'); await pause(1500);
 assert.ok((await nodes(dd)).includes('Глуб 25'), 'узел 25-го уровня виден');
 await dd.openNode('Глуб 25');
-await dd.type('input[aria-label="Новая задача"]', 'Задача на глубине 25'); await dd.page.keyboard.press('Enter');
+await dd.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await dd.type('input[aria-label="Новая задача"]', 'Задача на глубине 25'); await dd.page.keyboard.press('Enter');
 await dd.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="task-item"] textarea')].some((e) => e.value === 'Задача на глубине 25'), { polling: 200, timeout: 15000 });
 await pause(5000);
 const banner = await dd.page.evaluate(() => document.querySelector('[data-testid="sync-banner"]')?.dataset.kind ?? null);

@@ -33,13 +33,13 @@ assert.ok(!/нет связи/.test(label), `ложное «Нет связи» 
 // 2. Сервер отвечает 500: правка не пропадает, пауза не ставится (временный сбой), статус честный.
 const setFail = (code) => d.page.evaluate((c) => { window.__patchStatus = c; }, code);
 await setFail(500);
-await d.type('input[aria-label="Новая задача"]', 'Черновик при 500'); await d.page.keyboard.press('Enter');
+await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', 'Черновик при 500'); await d.page.keyboard.press('Enter');
 await d.wait(() => /ошибкой 500/.test(document.querySelector('[data-testid="sync-status"]')?.textContent ?? ''));
 assert.equal(await banner(), null, 'при временной ошибке не должен появляться баннер паузы');
 
 // 3. 409 конфликт: баннер с действиями; после «Повторить» правка уходит на сервер.
 await setFail(409);
-await d.type('input[aria-label="Новая задача"]', 'Правка при конфликте'); await d.page.keyboard.press('Enter');
+await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', 'Правка при конфликте'); await d.page.keyboard.press('Enter');
 await d.wait(() => document.querySelector('[data-testid="sync-banner"]'));
 assert.equal(await banner(), 'conflict');
 await setFail(0);
@@ -49,7 +49,7 @@ assert.equal(await banner(), null, 'баннер не закрылся посл�
 
 // 3b. Сервер не отвечает: клиент прерывает запрос по таймауту, честный статус, правка не теряется.
 await d.page.evaluate(() => { window.__hang = true; });
-await d.type('input[aria-label="Новая задача"]', 'Правка при таймауте'); await d.page.keyboard.press('Enter');
+await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', 'Правка при таймауте'); await d.page.keyboard.press('Enter');
 await d.page.waitForFunction(() => /не ответил вовремя/.test(document.querySelector('[data-testid="sync-status"]')?.textContent ?? ''), { polling: 500, timeout: 60000 });
 await d.page.evaluate(() => { window.__hang = false; });
 

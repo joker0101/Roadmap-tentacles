@@ -3,7 +3,7 @@
 // Планшет: 2 колонки, поворот экрана без перезагрузки. Нужен настоящий браузер (см. lib-browser.mjs).
 import { assert, done, owner, user } from './lib-806.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
-const addTasks = async (d, node) => { await d.openNode(node); for (const t of ['а', 'б']) { await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); } await d.press('Закрыть заметку'); await pause(300); };
+const addTasks = async (d, node) => { await d.openNode(node); for (const t of ['а', 'б']) { await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); } await d.press('Закрыть заметку'); await pause(300); };
 const u = await user(await owner(), 'phone');
 const grid = (d, sel) => d.page.evaluate((s) => getComputedStyle(document.querySelector(s)).gridTemplateColumns.split(' ').length, sel);
 const viewport = (page, v) => page.setViewport(v);

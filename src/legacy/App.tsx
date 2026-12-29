@@ -113,6 +113,7 @@ import { AiAssist } from './components/AiAssist';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
 import { addLinks, attachGraph, attachGraphReport, attachList, mapFromGraphReport } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
+import { requestNewTaskFocus } from './components/NodeTasks';
 import { IconDialog } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
 import { SelectionToolbar, setSelectionHandlers, type SelectionTarget } from './components/SelectionToolbar';
@@ -3048,7 +3049,7 @@ export function App() {
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
           touch={contextMenu.touch}
-          onAddTask={() => { toggleNoteForNode(ctxNode.id); window.dispatchEvent(new CustomEvent('tentacles:focus-new-task')); }}
+          onAddTask={() => { toggleNoteForNode(ctxNode.id); requestNewTaskFocus(); }}
         />
       )}
 

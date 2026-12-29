@@ -24,7 +24,7 @@ await d.type('[data-testid="ai-chat"] form textarea', 'Длинная задач
 await d.page.waitForFunction((n) => document.querySelectorAll('[data-testid="ai-assistant"]').length > n && !document.querySelector('[data-testid="ai-live"]'), { polling: 200, timeout: 20000 }, before);
 const answer = await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-assistant"]')].at(-1).innerText);
 console.log('ANSWER_LEN', answer.length);
-await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-assistant"] button')].find((b) => b.innerText.includes('Добавить задачу')).click());
+await d.page.evaluate(() => document.querySelector('[data-testid="ai-do-all"]').click());
 await d.has('Добавлено задач: 1');
 
 // Ждём исход синхронизации: баннер появился или сервер принял.

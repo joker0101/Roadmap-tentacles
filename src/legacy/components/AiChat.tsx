@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Brain, CornerDownLeft, ListPlus, Plus, Square, X } from 'lucide-react';
-import { ALT_PROMPT, CHAT_PROMPT, mapContext, nodeContext, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
+import { Brain, Plus, Square, X } from 'lucide-react';
+import { CHAT_PROMPT, mapContext, nodeContext, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
 import { rawApi } from '@/collab/client/raw-api';
@@ -17,14 +17,16 @@ const POS_KEY = 'tentacles_ai_chat_pos';
 const DOCK_MIN_WIDTH = 768;
 
 
-function loadPos(): { x: number; y: number } | null {
+/** 8.2.4: по умолчанию панель плавающая, у правого верхнего края — не прижата к низу экрана. */
+function loadPos(): { x: number; y: number } {
+  const fallback = { x: typeof window === 'undefined' ? 16 : Math.max(16, window.innerWidth - 420), y: 96 };
   try {
     const v = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null') as { x?: unknown; y?: unknown } | null;
-    return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: Number(v.x), y: Number(v.y) } : null;
-  } catch { return null; }
+    return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: Number(v.x), y: Number(v.y) } : fallback;
+  } catch { return fallback; }
 }
 
-export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; onClose: () => void }) {
+export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode?: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [turns, setTurns] = useState<Turn[]>(() => talks.get(scope.id) ?? []);
@@ -33,7 +35,7 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
   const [error, setError] = useState('');
   const [aboutSelected, setAboutSelected] = useState(false);
   const [name, setName] = useState<string | null>(null);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(loadPos);
+  const [pos, setPos] = useState<{ x: number; y: number }>(loadPos);
   // 8.09 П4: прогрев модели при открытии чата; индикатор «загружаю модель…» не блокирует ввод.
   const [warming, setWarming] = useState(true); // прогрев стартует при монтировании панели
   const stop = useRef<AbortController | null>(null), end = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement | null>(null);
@@ -55,9 +57,9 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
     return () => { alive = false; };
   }, []);
 
-  const decide = (id: number, state: OfferState) => setTurns((ts) => ts.map((t) => (t.id === id && t.offer ? { ...t, offer: { ...t.offer, state } } : t)));
   const pending = turns.filter((t) => t.offer?.state === 'open');
-  const pendingItems = pending.flatMap((t) => t.offer?.items ?? []);
+  // 8.2.4: «из всего» — пункты всех ответов без повторов (одинаковые формулировки в разных ответах — одна задача).
+  const pendingItems = [...new Set(pending.flatMap((t) => t.offer?.items ?? []))];
 
   const send = async (text: string, opts: { summary?: boolean; prompt?: string } = {}) => {
     if (!text.trim() || live !== null) return;
@@ -69,12 +71,12 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
     const keep = () => {
       if (!got.trim()) return;
       const items = !opts.summary ? replyTasks(got.trim()) : [];
-      setTurns((t) => [...t, { id: next++, role: 'assistant', content: got.trim(), secret: consent, offer: items.length > 1 ? { items, state: 'open' } : undefined }]);
+      setTurns((t) => [...t, { id: next++, role: 'assistant', content: got.trim(), secret: consent, offer: items.length ? { items, state: 'open' } : undefined }]);
     };
     try {
       const today = new Date().toLocaleDateString('ru-RU');
-      // «О выбранном» сужает контекст до узла (с детьми, задачами, родителем и связями), иначе — вся карта.
-      const context = about && selectedId ? `Сегодня ${today}. Вопрос о выбранном узле.\n${nodeContext(map, selectedId, consent)}` : mapContext(map, consent, today);
+      // 8.2.4: ассистент всегда видит всю карту; «О выбранном» добавляет подробности выбранного узла сверху.
+      const context = (about && selectedId ? `Вопрос о выбранном узле:\n${nodeContext(map, selectedId, consent)}\n\n` : '') + mapContext(map, consent, today);
       await askAi({ kind: 'chat', purpose: opts.summary ? 'summary' : 'chat', scope, content: consent, signal: ctl.signal, onText: (all) => { got = all; setLive(all); },
         messages: [{ role: 'system', content: `${CHAT_PROMPT}\n\n${context}` }, ...past.map((t) => ({ role: t.role, content: t.prompt ?? t.content })), { role: 'user', content: opts.prompt ?? (opts.summary ? SUMMARY_PROMPT : ask.content) }] });
       if (!got.trim()) throw new Error('ИИ вернул пустой ответ. Повторите вопрос.');
@@ -83,17 +85,8 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
     finally { setLive(null); }
   };
 
-  // Агентный цикл: «Добавить» — пункты предложения становятся задачами; «Ещё подумай» — новый запрос с просьбой альтернатив; «Нет» — ничего не меняем.
-  const addOffer = (t: Turn) => { if (!t.offer) return; onTasks(t.offer.items); decide(t.id, 'done'); };
-  const moreOffer = (t: Turn) => {
-    if (!t.offer) return;
-    const before = t.offer.items;
-    decide(t.id, 'replaced');
-    void send('Ещё подумай', { prompt: `${ALT_PROMPT}\nНе повторяй прежние варианты: ${before.join('; ')}.` });
-  };
-  const dismissOffer = (t: Turn) => decide(t.id, 'dismissed');
-  // «Делай!» — применить все открытые предложения разом.
-  const doAll = () => {
+  // 8.2.4: одна кнопка — «Создать задачи из всего»: все пункты всех ответов ассистента, которые ещё не созданы.
+  const createAll = () => {
     if (!pendingItems.length) return;
     onTasks(pendingItems);
     setTurns((ts) => ts.map((t) => (t.offer?.state === 'open' ? { ...t, offer: { ...t.offer, state: 'done' } } : t)));
@@ -133,9 +126,9 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
     return () => vv.removeEventListener('resize', fit);
   }, []);
   const floating = Boolean(pos) && typeof window !== 'undefined' && window.innerWidth >= DOCK_MIN_WIDTH;
-  const floatStyle = floating && pos ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto', height: Math.max(240, window.innerHeight - pos.y - 8) } : undefined;
+  const floatStyle = floating ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto', height: Math.min(680, Math.max(240, window.innerHeight - pos.y - 16)) } : undefined;
 
-  return <aside ref={frame} aria-label="ИИ-ассистент" data-testid="ai-chat" data-view-h={viewH ?? undefined} data-pos={floating && pos ? `${pos.x},${pos.y}` : undefined} style={floatStyle ?? (viewH ? { height: viewH } : undefined)} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
+  return <aside ref={frame} aria-label="ИИ-ассистент" data-testid="ai-chat" data-view-h={viewH ?? undefined} data-pos={floating ? `${pos.x},${pos.y}` : undefined} style={floatStyle ?? (viewH ? { height: viewH } : undefined)} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
     className={`fixed z-[45] flex w-full max-w-[380px] flex-col border border-indigo-400/40 bg-[#0d162a] text-slate-100 shadow-2xl ${floating ? 'rounded-2xl' : 'bottom-0 right-0 top-0 border-l'}`}>
     <header onPointerDown={startDrag} className={`flex items-center gap-2 border-b border-white/10 px-4 py-3 ${floating ? 'cursor-move select-none' : ''}`} data-testid="ai-chat-handle">
       <Brain size={17} className="text-cyan-300" />
@@ -153,20 +146,13 @@ export function AiChat({ map, scope, target, selectedId, onNode, onTasks, onClos
       </div>}
       {turns.map((t) => <div key={t.id} data-testid={`ai-${t.role}`} className={t.role === 'user' ? 'ml-8 rounded-2xl bg-indigo-400/20 px-3 py-2 text-[12.5px]' : 'text-[12.5px] leading-relaxed'}>
         <p className="whitespace-pre-wrap break-words">{t.role === 'user' ? t.content : <ForeignText id={`ai:${t.id}`} text={t.content} />}</p>
-        {t.role === 'assistant' && t.offer?.state === 'open' && <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="ai-offer">
-          <button type="button" data-testid="ai-cycle-add" onClick={() => addOffer(t)} className={cycle}>Добавить</button>
-          <button type="button" data-testid="ai-cycle-more" disabled={live !== null} onClick={() => moreOffer(t)} className={cycle}>Ещё подумай</button>
-          <button type="button" data-testid="ai-cycle-no" onClick={() => dismissOffer(t)} className={cycle}>Нет</button>
-        </div>}
         {t.role === 'assistant' && t.offer?.state === 'done' && <p className="mt-1 text-[11px] text-emerald-300" data-testid="ai-offer-done">Добавлено задач: {t.offer.items.length}</p>}
-        {t.role === 'assistant' && t.offer?.state === 'dismissed' && <p className="mt-1 text-[11px] text-slate-500">Пропущено</p>}
-        {t.role === 'assistant' && <div className="mt-1.5 flex flex-wrap gap-1.5"><button type="button" title={`В узел «${target}»`} onClick={() => onNode(t.content)} className={mini}><CornerDownLeft size={11} />Вставить как узел</button><button type="button" title={`Рядом с веткой «${target}»`} data-testid="ai-chat-beside" onClick={() => onNode(t.content, 'beside')} className={mini}>Рядом с веткой</button><button type="button" title={`В узел «${target}»`} onClick={() => onTasks(replyTasks(t.content))} className={mini}><ListPlus size={11} />Добавить задачу</button></div>}
       </div>)}
       {live !== null && <p data-testid="ai-live" className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">{live || <span className="animate-pulse text-slate-400">ИИ думает…</span>}</p>}
       {error && <p role="alert" className="rounded-lg bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">{error}</p>}
       <div ref={end} />
     </div>
-    {pendingItems.length > 1 && <div className="border-t border-white/10 px-3 pt-2"><button type="button" data-testid="ai-do-all" onClick={doAll} className="w-full rounded-lg bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300">Делай! Добавить все предложения ({pendingItems.length})</button></div>}
+    {pendingItems.length > 0 && <div className="border-t border-white/10 px-3 pt-2"><button type="button" data-testid="ai-do-all" onClick={createAll} className="w-full rounded-lg bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300">Создать задачи из всего ({pendingItems.length})</button></div>}
     <form onSubmit={(e) => { e.preventDefault(); void send(draft); }} className="border-t border-white/10 p-3">
       <p className="mb-1.5 truncate text-[10.5px] text-slate-500">Вставка пойдёт в узел «{target}»</p>
       <div className="flex items-end gap-2"><textarea rows={2} aria-label="Вопрос ассистенту" onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })} value={draft} maxLength={8000} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }} placeholder="Спросите о проекте…" className="thin-scroll min-h-[44px] flex-1 resize-none rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-[12.5px] outline-none focus:border-cyan-300/60" />

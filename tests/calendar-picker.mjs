@@ -16,7 +16,7 @@ await d.press('Срок узла'); await d.press('Предыдущий меся
 await d.press('Срок узла'); await pause(150); await d.page.keyboard.press('ArrowRight'); await pause(80); await d.page.keyboard.press('Enter'); await pause(150); assert.equal(await value('Срок узла'), addDays(now, 1));
 await d.press('Срок узла'); await d.press('Сбросить', '[data-testid="date-picker"]'); assert.equal(await value('Срок узла'), '');
 // Задача и панель «Сроки».
-await d.type('input[aria-label="Новая задача"]', 'Тайная задача'); await d.page.keyboard.press('Enter'); await pause(200);
+await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', 'Тайная задача'); await d.page.keyboard.press('Enter'); await pause(200);
 await d.press('Срок задачи: Тайная задача'); await d.page.click(`[data-testid="date-picker"] [data-day="${next}-01"]`).catch(async () => { await d.press('Следующий месяц'); await d.page.click(`[data-testid="date-picker"] [data-day="${next}-01"]`); });
 await d.press('Сроки'); await d.tid('deadline-panel'); await d.press('Изменить срок: Тайная задача'); await d.press('Сегодня', '[data-testid="date-picker"]');
 assert.equal(await value('Срок задачи: Тайная задача'), now);

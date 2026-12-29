@@ -71,7 +71,7 @@ export function HistoryWindow({ project, onClose }: { project: ProjectSummary; o
   const name = (e: Entry) => (e.kind === 'versions' ? `№${e.revision}` : `Снимок №${e.revision}`);
 
   return createPortal(<div className="fixed inset-0 z-[74] flex items-center justify-center bg-black/60 p-2 backdrop-blur-[3px] sm:p-5" onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-    <div role="dialog" aria-modal="true" aria-label="История версий" data-testid="history-window" className="flex h-full max-h-[820px] w-full max-w-[1060px] flex-col overflow-hidden rounded-2xl border border-indigo-400/40 bg-[#0e182c] text-slate-100 shadow-2xl">
+    <div role="dialog" aria-modal="true" aria-label="История версий" data-testid="history-window" className="flex h-full max-h-[92vh] w-full max-w-[1400px] flex-col overflow-hidden rounded-2xl border border-indigo-400/40 bg-[#0e182c] text-slate-100 shadow-2xl">
       <header className="flex flex-wrap items-center gap-2 border-b border-indigo-400/20 px-4 py-3"><History size={17} className="text-cyan-300" /><div className="min-w-0 flex-1"><b className="text-[14px]">История версий</b><p className="truncate text-[11.5px] text-slate-400">{project.title}</p></div>
         {busy && <LoaderCircle size={15} className="animate-spin text-cyan-300" />}
         {project.role !== 'viewer' && <button type="button" disabled={busy} onClick={() => { void run(async () => { await api(`projects/${id}/backups`, { method: 'POST' }); await load(); }); }} className="flex items-center gap-1.5 rounded-lg bg-indigo-400/20 px-3 py-2 text-[12px] font-semibold hover:bg-indigo-400/30"><Camera size={13} />Сделать снимок</button>}
