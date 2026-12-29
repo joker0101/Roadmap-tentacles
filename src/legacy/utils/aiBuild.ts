@@ -25,15 +25,16 @@ function addItem(map: MindMapDoc, parentId: string, item: Item, ids: Map<string,
         ...(item.icon ? { icon: item.icon } : {}),
         ...(item.note ? { note: item.note } : {}),
         ...(item.days ? { dueAt: due(item.days) } : {}),
-        ...(item.tasks.length ? { tasks: item.tasks.map((t) => ({ id: uid('task'), text: t.text, done: false, ...(t.days ? { dueAt: due(t.days) } : {}) })) } : {}),
       } as MindNode,
     },
   };
-  for (const child of item.children) next = addItem(next, made.newId, child, ids, cut);
+  // 8.2.4: пункты предложения (tasks) — тоже дочерние узлы: ИИ не пишет в чеклист узла.
+  const leaves: Item[] = item.tasks.map((t, i) => ({ id: `${item.id}.t${i}`, text: t.text, days: t.days, tasks: [], children: [] }));
+  for (const child of [...item.children, ...leaves]) next = addItem(next, made.newId, child, ids, cut);
   return next;
 }
 
-const countItems = (item: Item): number => 1 + item.children.reduce((sum, child) => sum + countItems(child), 0);
+const countItems = (item: Item): number => 1 + item.children.reduce((sum, child) => sum + countItems(child), 0) + item.tasks.length;
 
 /** Связи добавляются только по одной паре: повтор не создаёт вторую линию. */
 export function addLinks(map: MindMapDoc, pairs: Array<{ from: string; to: string }>, ids: Map<string, string>): MindMapDoc {

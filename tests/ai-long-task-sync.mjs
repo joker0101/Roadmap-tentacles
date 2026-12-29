@@ -33,15 +33,16 @@ const banner = await d.page.evaluate(() => { const b = document.querySelector('[
 console.log('BANNER', JSON.stringify(banner));
 await d.press('Закрыть ассистента');
 await d.openNode('Этап 1');
-const texts = await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
-console.log('TASK_LEN', texts.map((t) => t.length));
+const texts = await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')));
+console.log('TASK_LEN', texts.filter((t) => t.startsWith('Очень')).map((t) => t.length));
 assert.equal(banner, null, `баннер синхронизации после длинной задачи: ${JSON.stringify(banner)}`);
-assert.equal(texts.length, 1, 'задача осталась в карте');
-assert(texts[0].length <= 400, `задача длиннее 400 символов: ${texts[0].length}`);
+const longNodes = texts.filter((t) => t.startsWith('Очень подробная задача'));
+assert.equal(longNodes.length, 1, 'задача осталась в карте');
+assert(longNodes[0].length <= 400, `задача длиннее 400 символов: ${longNodes[0].length}`);
 
 await d.reload(); await pause(1500);
 if (await d.page.$('[data-testid="start-screen"]')) await d.openCard(title);
 await d.openNode('Этап 1');
-const after = await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
+const after = await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')));
 assert.deepEqual(after, texts, 'после перезагрузки задача сохранилась на сервере');
 await finish('длинная задача из ИИ на открытой карте: баннера нет, задача ≤400 и сохранилась после перезагрузки', done);

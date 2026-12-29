@@ -13,5 +13,6 @@ await d.page.evaluate(() => document.querySelector('[data-testid="ai-do-all"]').
 assert.equal(await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-assistant"] button')].filter((b) => /Вставить как узел|Рядом с веткой/.test(b.innerText)).length), 0, 'быстрые кнопки «Вставить как узел» удалены');
 await forget(); await d.tap('ai-new'); await ask('Заново', 1); assert.equal((await calls())[0].body.messages.length, 2);
 await d.tap('ai-new'); await d.tap('ai-summary'); await d.wait(() => document.querySelectorAll('[data-testid="ai-assistant"]').length === 1); assert.match((await calls()).at(-1).body.messages.at(-1).content, /краткое резюме/);
-await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); assert.deepEqual(await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value)), ['Первый шаг', 'Второй шаг']);
+await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); assert.deepEqual((await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')))).filter((t) => ['Первый шаг', 'Второй шаг'].includes(t)), ['Первый шаг', 'Второй шаг'], 'ИИ создаёт задачи узлами');
+assert.equal(await d.page.$$eval('[data-testid="task-item"]', (a) => a.length), 0, 'ИИ написал пункты в чеклист узла');
 await finish('ассистент помнит разговор, отвечает потоком, создаёт задачи из ответов, «Новый диалог» всё забывает', done);

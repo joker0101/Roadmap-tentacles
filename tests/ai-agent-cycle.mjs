@@ -16,7 +16,7 @@ const askAndWait = async (question) => {
 };
 const quickButtons = () => d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-chat"] button')].filter((b) => /Добавить$|Ещё подумай|^Нет$|Вставить как узел|Рядом с веткой|Добавить задачу$/.test(b.innerText.trim())).length);
 const createAllButton = () => d.page.$('[data-testid="ai-do-all"]');
-const taskTexts = async () => { await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); const v = await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value)); await d.tap('ai-chat-open'); return v; };
+const taskTexts = async () => { await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); assert.equal(await d.page.$$eval('[data-testid="task-item"]', (a) => a.length), 0, 'ИИ написал пункты в чеклист узла'); const v = await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text'))); await d.tap('ai-chat-open'); return v; };
 
 // 1. Ответ с тремя пунктами: быстрых кнопок у ответа нет, есть одна «Создать задачи из всего».
 await askAndWait('Предложи 3 задачи для этапа');

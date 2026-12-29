@@ -10,6 +10,34 @@ const translated = (text, to) => {
   return /английский/.test(to) ? `EN(${text})` : /китайский/.test(to) ? `中文(${text.length})` : `RU(${text})`;
 };
 function answer(path, b) {
+  // 8.2.4: теги действий в чате. Узел выбирается по id из контекста «О выбранном» (как у настоящей модели).
+  if (path === '/api/chat') {
+    const lastUserText = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const sysCtx = b.messages.find((m) => m.role === 'system')?.content ?? '';
+    const selId = sysCtx.match(/Вопрос о выбранном узле:\nУзел: [^\n]*?\[id ([^,\]]+)/)?.[1];
+    const act = (actions, text = '') => `${text}\n\`\`\`json\n${JSON.stringify({ actions })}\n\`\`\``;
+    if (/^Создай проект:/.test(lastUserText.trim())) return act([{ type: 'create_project', name: 'Сайт выставки', description: 'Лендинг и заявки' }], 'Создаю проект.');
+    if (/добавь подзадачи/i.test(lastUserText)) {
+      const nums = lastUserText.match(/\d+/g);
+      if (!selId) return 'К какой задаче добавить подзадачи? Выберите задачу на карте.';
+      if (!nums) return 'Какие подзадачи добавить и сколько? Назовите число или список.';
+      return act([{ type: 'add_subtasks', parentId: selId, texts: nums.map((n) => `Подзадача ${n}`) }], 'Добавляю подзадачи.');
+    }
+    if (/переименуй в «([^»]+)»/.test(lastUserText) && selId) return act([{ type: 'rename', nodeId: selId, text: lastUserText.match(/переименуй в «([^»]+)»/)[1] }], 'Переименовываю.');
+    if (/статус готово/.test(lastUserText) && selId) return act([{ type: 'set_status', nodeId: selId, status: 'done' }], 'Ставлю статус.');
+    if (/срок (\d{4}-\d{2}-\d{2})/.test(lastUserText) && selId) return act([{ type: 'set_due', nodeId: selId, date: lastUserText.match(/срок (\d{4}-\d{2}-\d{2})/)[1] }], 'Ставлю срок.');
+    if (/открой календарь/.test(lastUserText)) return act([{ type: 'open_calendar' }], 'Открываю календарь.');
+  }
+  // 8.2.4: проект «с нуля» — структура узлов с детьми (родитель → задачи → подзадачи).
+  if (/помощник по планированию проектов/.test(b.system ?? '') && /Название проекта: /.test(b.prompt ?? '')) {
+    const name = (b.prompt ?? '').match(/Название проекта: (.+)/)?.[1]?.trim() ?? 'Проект';
+    return JSON.stringify({ nodes: [
+      { id: 'c', text: name, children: ['a', 'b'] },
+      { id: 'a', text: 'Макет страницы', children: ['a1'] },
+      { id: 'a1', text: 'Дизайн шапки' },
+      { id: 'b', text: 'Публикация', children: [] },
+    ] });
+  }
   // 8.09 П4: агентный цикл и «О выбранном». Предложение — три пункта; «недоволен» — три других; о выбранном — называет узел из контекста.
   if (path === '/api/chat') {
     const lastUser = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';

@@ -9,7 +9,7 @@ assert.equal(g.roots.length, 1); assert.equal(g.roots[0].children.length, 1); as
 const cyc = parseTree('{"nodes":[{"id":"a","text":"А","children":["b"]},{"id":"b","text":"Б","children":["a"]}],"links":[]}');
 assert.ok(cyc && cyc.roots.length >= 1, 'цикл не зависает и узлы не теряются');
 assert.equal(parseTree('{"nodes":[]}'), null); assert.equal(parseTree('нет'), null);
-assert.match(treePrompt('Сделать сайт'), /Разбей задачу "Сделать сайт" на дерево подзадач глубиной 2-3/);
+assert.match(treePrompt('Сделать сайт'), /Разбей задачу "Сделать сайт" на дерево подзадач/);
 
 const u = await user(await owner(), 'aitree'), d = await device(); await d.login(u); await d.create('Игра'); await pause(1500);
 await d.editNode('Этап 1', 'Сделать сайт');
@@ -41,10 +41,10 @@ assert.ok(after.length > before.length, 'карта выросла');
 
 // Кольца по правилу 8.07: у родителя своих задач нет → считаются прямые дочерние; у узла со своими задачами — свои.
 assert.equal(await ring('Сделать сайт'), '0/3', 'родитель: прямые дочерние');
-assert.equal(await ring('Дизайн'), '0/1', 'у «Дизайн» есть своя задача — кольцо по ней');
+assert.equal(await ring('Дизайн'), '0/3', 'у «Дизайн» кольцо считает его дочерние узлы: задачи — это узлы, а не пункты');
 // Прогресс пересчитывается: закрываем «Запуск» → родитель 1/3.
 await d.openNode('Запуск');
-await d.page.evaluate(() => document.querySelector('[data-testid="task-item"] input[type="checkbox"]').click());
+await d.page.evaluate(() => { const sel = document.querySelector('select[aria-label="Статус узла"]'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(sel, 'done'); sel.dispatchEvent(new Event('change', { bubbles: true })); });
 await pause(300);
 assert.equal(await ring('Сделать сайт'), '1/3', 'прогресс родителя обновлён после закрытия подзадачи');
 
@@ -69,7 +69,7 @@ await d.tap('ai-allow'); await d.tap('ai-generate'); await d.has('Блок со�
 await d.tap('ai-mode-tasks'); await d.type('[data-testid="ai-dialog"] textarea', 'Надо купить датчик и проверить плату'); await d.tap('ai-generate'); await d.has('Купить датчик');
 await d.press('Добавить задачи'); await d.press('Готово', '[data-testid="ai-dialog"]');
 await d.openNode('Сделать сайт');
-const tasks = await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
+const tasks = await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')));
 assert.ok(tasks.includes('Купить датчик'), 'задачи из текста добавлены в узел');
 
 await finish('Развить с ИИ строит дерево: превью, отмена, применение к узлу, кольца и прогресс по 8.07; дублей меню нет', done);

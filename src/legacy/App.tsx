@@ -110,6 +110,9 @@ import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
+import { addTreeNodes, applyAiActions } from './utils/aiActions';
+import { type AiAction, AI_TEXTS_LIMIT, type TaskTreeItem } from '@/collab/ai-actions';
+import type { Graph } from '@/collab/ai-text';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
 import { addLinks, attachGraph, attachGraphReport, attachList, mapFromGraphReport } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
@@ -2037,13 +2040,32 @@ export function App() {
     updateActiveMap(() => (note ? { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note } } } : res.map), true);
     showToast(note ? 'Узел добавлен, полный ответ лежит в его описании' : 'Узел добавлен', 'success');
   };
+  /** 8.2.4: всё, что создаёт ИИ, — дочерние узлы выбранной ветки (не пункты чеклиста). */
+  const addAiNodes = (parentId: string, items: TaskTreeItem[]): boolean => {
+    if (!activeMap.nodes[parentId] || !ensureUnlocked(parentId)) return false;
+    const r = addTreeNodes(activeMap, parentId, items);
+    if (!r.added) { showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error'); return false; }
+    playSound('add'); pinNode(parentId);
+    updateActiveMap(() => r.map, true);
+    showToast(`Добавлено узлов: ${r.added}${r.cut ? ` · пропущено по глубине: ${r.cut}` : ''}, в «${activeMap.nodes[parentId].text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
+    return true;
+  };
   const insertAiTasks = (tasks: string[]) => {
-    const node = activeMap.nodes[aiTarget], room = 200 - (node.tasks?.length ?? 0);
-    // Защита: сервер принимает текст задачи открытым не длиннее TASK_TEXT_MAX (taskSchema), иначе синхронизация встанет на паузу.
-    const list = tasks.map((t) => t.trim().slice(0, TASK_TEXT_MAX)).filter(Boolean).slice(0, Math.max(0, room));
-    if (!list.length || !ensureUnlocked(aiTarget)) { if (!list.length) showToast('У узла уже 200 задач', 'error'); return; }
-    patchNode(aiTarget, { tasks: [...(node.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
-    showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
+    const list = tasks.map((t) => t.trim().slice(0, TASK_TEXT_MAX)).filter(Boolean).slice(0, AI_TEXTS_LIMIT).map((text) => ({ text, children: [] }));
+    if (list.length) addAiNodes(aiTarget, list);
+  };
+  /** 8.2.4: действия из ответа ИИ в чате. Возвращает строки отчёта для ленты. */
+  const runAiActions = (actions: AiAction[]): string[] => {
+    const r = applyAiActions(activeMap, actions, selectedId ?? null, (id) => ensureUnlocked(id));
+    if (r.map !== activeMap) updateActiveMap(() => r.map, true);
+    if (r.calendar) setCalendarOpen(true);
+    return r.log;
+  };
+  /** 8.2.4: проект «с нуля», созданный ИИ по запросу в чате. */
+  const createAiProject = (name: string, graph: Graph) => {
+    const made = mapFromGraphReport(name, graph, true);
+    showMap(made.map); playSound('preset');
+    showToast(`Проект создан: ${made.map.title}${made.cut ? ` · обрезано по глубине ${MAX_DEPTH}: ${made.cut} узл.` : ''}`, 'success');
   };
 
   const applyBuild = (result: BuildResult) => {
@@ -2067,12 +2089,8 @@ export function App() {
     // Отчёт применения: сколько узлов не создано из-за предела глубины (считаем по текущей карте, как и применяем).
     const cutDepth = result.graph ? attachGraphReport(activeMap, attachTo, result.graph).cut : 0;
     if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
-    if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
-    else if (result.texts) {
-      // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
-      const n = activeMap.nodes[target], list = result.texts.slice(0, Math.max(0, 200 - (n.tasks?.length ?? 0)));
-      patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
-    }
+    // 8.2.4: идеи штурма — дочерние узлы (не пункты чеклиста). Стикер штурма — отдельный шаг.
+    if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
     playSound('add'); pinNode(target); setBuildAi(null);
     // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
     showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
@@ -2975,9 +2993,9 @@ export function App() {
       {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
-      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onAddNodes={(tree) => addAiNodes(aiNodeId, tree)} onNote={(text) => { if (!ensureUnlocked(aiNodeId)) return false; const n = activeMap.nodes[aiNodeId]; patchNode(aiNodeId, { note: [n.note?.trimEnd(), text].filter(Boolean).join('\n\n') }); return true; }} onClose={() => setAiNodeId(null)} />}
       {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} auto={Boolean(buildAi.auto)} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
-      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
+      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onActions={runAiActions} onProject={createAiProject} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}

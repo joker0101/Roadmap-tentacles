@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Plus, Square, X } from 'lucide-react';
-import { CHAT_PROMPT, mapContext, nodeContext, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
+import { parseActions, type AiAction } from '@/collab/ai-actions';
+import { CHAT_PROMPT, type Graph, mapContext, nodeContext, PROJECT_PROMPT, parseProject, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
 import { rawApi } from '@/collab/client/raw-api';
@@ -9,7 +10,7 @@ import { AiState, ConsentSwitch, ForeignText } from './AiParts';
 
 /** 8.09 П4: предложение списком ждёт решения. open — ждёт; done — добавлено; replaced — заменено «Ещё подумай»; dismissed — «Нет». */
 type OfferState = 'open' | 'done' | 'replaced' | 'dismissed';
-interface Turn { id: number; role: 'user' | 'assistant'; content: string; /** Ответ построен по тексту карты. */ secret: boolean; /** Что ушло модели, если отличается от показанного текста. */ prompt?: string; offer?: { items: string[]; state: OfferState } }
+interface Turn { id: number; role: 'user' | 'assistant'; content: string; /** Ответ построен по тексту карты. */ secret: boolean; /** Что ушло модели, если отличается от показанного текста. */ prompt?: string; offer?: { items: string[]; state: OfferState }; /** 8.2.4: что сделано по тегам действий в этом ответе. */ done?: string[] }
 /** Диалоги живут в памяти вкладки: закрыли панель — разговор остался, перезагрузили страницу — исчез. */
 const talks = new Map<string, Turn[]>();
 let next = 1;
@@ -26,7 +27,7 @@ function loadPos(): { x: number; y: number } {
   } catch { return fallback; }
 }
 
-export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode?: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; onClose: () => void }) {
+export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onProject, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode?: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; /** 8.2.4: теги действий; возвращает строки отчёта. */ onActions: (actions: AiAction[]) => string[]; /** 8.2.4: проект «с нуля». */ onProject: (name: string, graph: Graph) => void; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [turns, setTurns] = useState<Turn[]>(() => talks.get(scope.id) ?? []);
@@ -39,6 +40,9 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { m
   // 8.09 П4: прогрев модели при открытии чата; индикатор «загружаю модель…» не блокирует ввод.
   const [warming, setWarming] = useState(true); // прогрев стартует при монтировании панели
   const stop = useRef<AbortController | null>(null), end = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement | null>(null);
+  // Ответ приходит потоком: обработчики берём актуальные, а не из момента отправки.
+  const handlers = useRef({ onActions, onProject });
+  handlers.current = { onActions, onProject };
   const selectedValid = Boolean(selectedId && map.nodes[selectedId]);
   const about = aboutSelected && selectedValid;
 
@@ -68,10 +72,18 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { m
     const ask: Turn = { id: next++, role: 'user', content: text.trim(), secret: false, prompt: opts.prompt };
     const ctl = new AbortController(); stop.current = ctl; setTurns((t) => [...t, ask]); setDraft(''); setError(''); setLive('');
     let got = '';
+    // 8.2.4: строка без вопроса — отчёт в ленту (только для ответов, не для сводки).
+    const note = (line: string) => setTurns((t) => [...t, { id: next++, role: 'assistant', content: line, secret: false }]);
     const keep = () => {
       if (!got.trim()) return;
-      const items = !opts.summary ? replyTasks(got.trim()) : [];
-      setTurns((t) => [...t, { id: next++, role: 'assistant', content: got.trim(), secret: consent, offer: items.length ? { items, state: 'open' } : undefined }]);
+      const parsed = opts.summary ? { text: got.trim(), actions: [] as AiAction[] } : parseActions(got.trim());
+      const shown = parsed.text;
+      // Теги действий применяем сразу; создание проекта — отдельным запросом, после ответа.
+      const done = parsed.actions.length ? handlers.current.onActions(parsed.actions.filter((a) => a.type !== 'create_project')) : [];
+      const projects = parsed.actions.filter((a): a is Extract<AiAction, { type: 'create_project' }> => a.type === 'create_project');
+      const items = !opts.summary && !parsed.actions.length ? replyTasks(shown) : [];
+      if (shown || done.length) setTurns((t) => [...t, { id: next++, role: 'assistant', content: shown, secret: consent, offer: items.length ? { items, state: 'open' } : undefined, done: done.length ? done : undefined }]);
+      for (const p of projects) void makeProject(p, ctl.signal, note);
     };
     try {
       const today = new Date().toLocaleDateString('ru-RU');
@@ -83,6 +95,18 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { m
       keep();
     } catch (e) { keep(); if (!isStopped(e)) { setError(e instanceof Error ? e.message : 'ИИ не ответил.'); void check(); } }
     finally { setLive(null); }
+  };
+
+  /** 8.2.4: проект «с нуля»: название и описание из запроса; структура с задачами и подзадачами. */
+  const makeProject = async (p: { name: string; description: string }, signal: AbortSignal, note: (line: string) => void) => {
+    note(`Создаю проект «${p.name}»…`);
+    try {
+      const args = { kind: 'generate' as const, scope, content: false, signal, purpose: 'project' as const, system: PROJECT_PROMPT, prompt: `Название проекта: ${p.name}\nКраткое описание: ${p.description || 'не задано'}`, json: true };
+      const graph = parseProject(await askAi(args)) ?? parseProject(await askAi(args));
+      if (!graph) throw new Error('ИИ ответил не по форме. Повторите запрос.');
+      handlers.current.onProject(p.name, graph);
+      note(`Проект «${p.name}» создан. Отменить — Ctrl+Z.`);
+    } catch (e) { if (!isStopped(e)) note(`Проект не создан: ${e instanceof Error ? e.message : 'ИИ не ответил.'}`); }
   };
 
   // 8.2.4: одна кнопка — «Создать задачи из всего»: все пункты всех ответов ассистента, которые ещё не созданы.
@@ -147,6 +171,7 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onClose }: { m
       {turns.map((t) => <div key={t.id} data-testid={`ai-${t.role}`} className={t.role === 'user' ? 'ml-8 rounded-2xl bg-indigo-400/20 px-3 py-2 text-[12.5px]' : 'text-[12.5px] leading-relaxed'}>
         <p className="whitespace-pre-wrap break-words">{t.role === 'user' ? t.content : <ForeignText id={`ai:${t.id}`} text={t.content} />}</p>
         {t.role === 'assistant' && t.offer?.state === 'done' && <p className="mt-1 text-[11px] text-emerald-300" data-testid="ai-offer-done">Добавлено задач: {t.offer.items.length}</p>}
+        {t.done?.map((line) => <p key={line} className="mt-1 text-[11px] text-emerald-300" data-testid="ai-action-done">✓ {line}</p>)}
       </div>)}
       {live !== null && <p data-testid="ai-live" className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed">{live || <span className="animate-pulse text-slate-400">ИИ думает…</span>}</p>}
       {error && <p role="alert" className="rounded-lg bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">{error}</p>}

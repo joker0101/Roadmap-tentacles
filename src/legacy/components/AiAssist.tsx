@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Brain, LoaderCircle, X } from 'lucide-react';
-import { DESCRIBE_PROMPT, nodeContext, type NodeCtxSource, parseTasks, TASKS_PROMPT } from '@/collab/ai-text';
+import { parseTaskTree, type TaskTreeItem } from '@/collab/ai-actions';
+import { DESCRIBE_PROMPT, looseJson, nodeContext, type NodeCtxSource, TASKS_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
-import { type MindNode, uid } from '../types/mindmap';
+import type { MindNode } from '../types/mindmap';
 import { AiState, ConsentSwitch } from './AiParts';
 
 /** 8.08: «Развить с ИИ» стало деревом (AiBuild). Здесь остаются описание узла и задачи из текста. */
 const MODES = [['describe', 'Описание узла'], ['tasks', 'Задачи из текста']] as const;
 type Mode = (typeof MODES)[number][0];
-type Result = { mode: 'tasks'; tasks: string[] } | { mode: 'describe'; text: string };
+type Result = { mode: 'tasks'; tree: TaskTreeItem[] } | { mode: 'describe'; text: string };
+/** Строки дерева с ключами-путями («0», «0.1», «0.1.0»): снятая галочка убирает и узел, и его подзадачи. */
+const rows = (items: TaskTreeItem[], prefix: string, depth = 0): Array<{ key: string; text: string; depth: number }> =>
+  items.flatMap((it, i) => { const key = prefix ? `${prefix}.${i}` : `${i}`; return [{ key, text: it.text, depth }, ...rows(it.children, key, depth + 1)]; });
+const keepChecked = (items: TaskTreeItem[], off: Set<string>, prefix = ''): TaskTreeItem[] =>
+  items.flatMap((it, i) => { const key = prefix ? `${prefix}.${i}` : `${i}`; return off.has(key) ? [] : [{ text: it.text, children: keepChecked(it.children, off, key) }]; });
 
 /** Описание и задачи: предложения для узла. Ничего не меняется, пока человек не нажмёт кнопку. */
-export function AiAssist({ node, map, scope, onUpdate, onClose }: { node: MindNode; map?: NodeCtxSource; scope: AiScope; onUpdate: (patch: Partial<MindNode>) => boolean; onClose: () => void }) {
+export function AiAssist({ node, map, scope, onAddNodes, onNote, onClose }: { node: MindNode; map?: NodeCtxSource; scope: AiScope; onAddNodes: (tree: TaskTreeItem[]) => boolean; /** Дописать текст в описание узла. */ onNote: (text: string) => boolean; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [mode, setMode] = useState<Mode>('describe');
@@ -42,17 +48,16 @@ export function AiAssist({ node, map, scope, onUpdate, onClose }: { node: MindNo
     });
     try {
       if (mode === 'describe') { const text = (await ask()).trim(); if (!text) throw new Error('ИИ вернул пустой ответ. Повторите запрос.'); setResult({ mode, text }); return; }
-      const data = parseTasks(await ask()) ?? parseTasks(await ask());
-      if (!data) throw new Error('ИИ ответил не по форме. Повторите запрос или измените направление.');
-      if (!data.length) throw new Error('В этом тексте задач не нашлось.');
-      setResult({ mode: 'tasks', tasks: data });
+      const tree = parseTaskTree(looseJson(await ask())) ?? parseTaskTree(looseJson(await ask()));
+      if (!tree) throw new Error('ИИ ответил не по форме. Повторите запрос или измените направление.');
+      setResult({ mode: 'tasks', tree });
     } catch (e) { if (!isStopped(e)) { setError(e instanceof Error ? e.message : 'ИИ не ответил.'); void check(); } }
     finally { if (stop.current === ctl) setBusy(false); }
   };
-  const chosen = (list: string[]) => list.filter((x) => !off.has(x));
   const mark = (what: string, ok: boolean) => { if (ok) setAdded((a) => [...a, what]); };
-  const addTasks = (list: string[]) => mark('tasks', onUpdate({ tasks: [...(node.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))].slice(0, 200) }));
-  const addNote = (text: string, what: string) => mark(what, onUpdate({ note: [node.note?.trimEnd(), text].filter(Boolean).join('\n\n') }));
+  /** 8.2.4: задачи — дочерние узлы выбранной ветки; подзадачи 1 и 2 уровня — их дети. Галочки сохраняют структуру. */
+  const addTasks = (tree: TaskTreeItem[]) => { if (onAddNodes(keepChecked(tree, off))) mark('tasks', true); };
+  const addNote = (text: string, what: string) => mark(what, onNote(text));
   const button = 'rounded-xl bg-indigo-400 px-3 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300 disabled:opacity-40';
   return createPortal(<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]" onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
     <div role="dialog" aria-modal="true" aria-label="Описание и задачи с ИИ" data-testid="ai-dialog" className="thin-scroll max-h-[92vh] w-full max-w-[480px] space-y-3.5 overflow-y-auto rounded-2xl border border-indigo-400/45 bg-[#101a30] p-5 text-slate-100 shadow-2xl">
@@ -67,10 +72,10 @@ export function AiAssist({ node, map, scope, onUpdate, onClose }: { node: MindNo
       {busy && <button type="button" onClick={() => { stop.current?.abort(); setBusy(false); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px]">Остановить</button>}
       {error && <p role="alert" className="rounded-lg bg-rose-500/15 px-3 py-2 text-[12px] text-rose-100">{error}</p>}
       {result && <div data-testid="ai-result" className="space-y-3 border-t border-white/10 pt-3">
-        {result.mode === 'describe' ? <p className="whitespace-pre-wrap rounded-lg bg-white/[0.04] p-2.5 text-[12.5px] leading-relaxed">{result.text}</p> : <ul className="space-y-1">{result.tasks.map((x) => <li key={x}><label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[12.5px] leading-snug"><input type="checkbox" checked={!off.has(x)} onChange={() => setOff((s) => { const n = new Set(s); if (!n.delete(x)) n.add(x); return n; })} className="mt-0.5 shrink-0 accent-cyan-300" />{x}</label></li>)}</ul>}
+        {result.mode === 'describe' ? <p className="whitespace-pre-wrap rounded-lg bg-white/[0.04] p-2.5 text-[12.5px] leading-relaxed">{result.text}</p> : <ul className="space-y-1" data-testid="ai-task-tree">{rows(result.tree, '').map((r) => <li key={r.key} style={{ paddingLeft: `${r.depth * 16}px` }}><label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[12.5px] leading-snug"><input type="checkbox" aria-label={r.text} checked={!off.has(r.key)} onChange={() => setOff((s) => { const n = new Set(s); if (!n.delete(r.key)) n.add(r.key); return n; })} className="mt-0.5 shrink-0 accent-cyan-300" />{r.depth > 0 && <span className="shrink-0 text-slate-500">↳</span>}{r.text}</label></li>)}</ul>}
         <div className="flex flex-wrap gap-2">
           {result.mode === 'describe' ? <button type="button" className={button} disabled={added.includes('note')} onClick={() => addNote(result.text, 'note')}>{added.includes('note') ? 'Добавлено' : 'Добавить в описание'}</button>
-            : <button type="button" className={button} disabled={added.includes('tasks') || !chosen(result.tasks).length} onClick={() => addTasks(chosen(result.tasks))}>{added.includes('tasks') ? 'Задачи добавлены' : 'Добавить задачи'}</button>}
+            : <button type="button" className={button} disabled={added.includes('tasks') || !keepChecked(result.tree, off).length} onClick={() => { if (result.mode === 'tasks') addTasks(result.tree); }}>{added.includes('tasks') ? 'Задачи добавлены' : 'Добавить задачи'}</button>}
           <button type="button" onClick={added.length ? onClose : drop} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px] font-semibold hover:bg-white/5">{added.length ? 'Готово' : 'Отклонить'}</button>
         </div>
       </div>}
