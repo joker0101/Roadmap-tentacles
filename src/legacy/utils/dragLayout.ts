@@ -175,24 +175,38 @@ export function placeDraggedNode(
     updatedAt: new Date().toISOString(),
   };
   // Смена родителя переносит узел в другую ветку: каскадный сдвиг соседей для такого дропа отключён.
-  if (!motion || reparented) return placed;
+  if (!motion || reparented) return settleAsRendered(placed);
   const final = computeWorkspaceLayout(placed, stats);
   const displaced = resolveCollisions(final, placed, id, motion);
-  if (final === displaced) return placed;
-
+  if (final === displaced) return settleAsRendered(placed);
   // Store the displacement relative to each parent so a push survives release
   // and remains part of the same undoable action as the drag.
-  const shifts = Object.fromEntries(displaced.list.map((n) => [n.id, { x: n.x - final.nodes[n.id].x, y: n.y - final.nodes[n.id].y }]));
-  const nodes = { ...placed.nodes };
+  return settleAsRendered(applyDisplacement(placed, final, displaced));
+}
+
+/** 8.2.0 · этап 1: записывает смещения, которые посчитал `displaced` относительно `from`. */
+function applyDisplacement(doc: MindMapDoc, from: MindLayoutResult, displaced: MindLayoutResult): MindMapDoc {
+  const mode = getLayoutMode(doc);
+  const shifts = Object.fromEntries(displaced.list.map((n) => [n.id, { x: n.x - from.nodes[n.id].x, y: n.y - from.nodes[n.id].y }]));
+  const nodes = { ...doc.nodes };
   for (const n of displaced.list) {
     const node = nodes[n.id];
     const parent = node.parentId ? shifts[node.parentId] : undefined;
     const dx = shifts[n.id].x - (parent?.x ?? 0), dy = shifts[n.id].y - (parent?.y ?? 0);
     if (Math.abs(dx) < .01 && Math.abs(dy) < .01) continue;
     const prev = node.parentId === null && !node.offset
-      ? { x: final.nodes[n.id].x + n.width / 2, y: final.nodes[n.id].y + n.height / 2 }
+      ? { x: from.nodes[n.id].x + n.width / 2, y: from.nodes[n.id].y + n.height / 2 }
       : getNodeOffset(node, mode);
     nodes[n.id] = withNodeOffset(node, mode, { x: prev.x + dx, y: prev.y + dy });
   }
-  return { ...placed, nodes };
+  return { ...doc, nodes };
+}
+
+/** 8.2.0 · этап 1: сохраняем ровно то, что рисует рендер. Рендер разрешает коллизии без закрепления узла;
+ *  если дроп лёг поверх закреплённого (например, корня), без этого узел «прыгал» бы при отпускании и вставал иначе после F5. */
+function settleAsRendered(doc: MindMapDoc): MindMapDoc {
+  const stats = computeWorkspaceStats(doc);
+  const layout = computeWorkspaceLayout(doc, stats);
+  const displaced = resolveCollisions(layout, doc);
+  return displaced === layout ? doc : applyDisplacement(doc, layout, displaced);
 }
