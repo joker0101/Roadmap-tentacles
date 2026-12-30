@@ -111,7 +111,7 @@ import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
 import { addTreeNodes, applyAiActions } from './utils/aiActions';
-import { type AiAction, AI_TEXTS_LIMIT, type TaskTreeItem } from '@/collab/ai-actions';
+import { type AiAction, AI_TEXTS_LIMIT, dropEcho, type TaskTreeItem } from '@/collab/ai-actions';
 import type { Graph } from '@/collab/ai-text';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
 import { addLinks, attachGraph, attachGraphReport, attachList, mapFromGraphReport } from './utils/aiBuild';
@@ -850,6 +850,8 @@ export function App() {
   useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
     setEditingId(null);
+    // 8.2.5: звук только когда есть что отменить.
+    if (historyPast.length) playSound('undo');
     setStore((s) => {
       if (s.past.length === 0) return s;
       const previous = s.past[s.past.length - 1];
@@ -859,10 +861,11 @@ export function App() {
         future: [s.workspace, ...s.future.slice(0, MAX_HISTORY - 1)],
       };
     });
-  }, []);
+  }, [historyPast.length, historyFuture.length]);
 
   const handleRedo = useCallback(() => {
     setEditingId(null);
+    if (historyFuture.length) playSound('redo');
     setStore((s) => {
       if (s.future.length === 0) return s;
       const next = s.future[0];
@@ -872,7 +875,7 @@ export function App() {
         future: s.future.slice(1),
       };
     });
-  }, []);
+  }, [historyPast.length, historyFuture.length]);
 
   // Editing locks: first editor wins until release or expiry.
   const ensureUnlocked = useCallback((id: string): boolean => {
@@ -2087,8 +2090,10 @@ export function App() {
     const parentOfTarget = activeMap.nodes[target].parentId;
     const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;
     // Отчёт применения: сколько узлов не создано из-за предела глубины (считаем по текущей карте, как и применяем).
-    const cutDepth = result.graph ? attachGraphReport(activeMap, attachTo, result.graph).cut : 0;
-    if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
+    // 8.2.5: корень, повторяющий название узла, не создаётся: его ветки становятся ветками узла.
+    const graph = result.graph && result.kind === 'develop' ? dropEcho(result.graph, activeMap.nodes[target].text) : result.graph;
+    const cutDepth = graph ? attachGraphReport(activeMap, attachTo, graph).cut : 0;
+    if (graph) updateActiveMap((m) => attachGraph(m, attachTo, graph));
     // 8.2.4: идеи штурма — дочерние узлы (не пункты чеклиста). Стикер штурма — отдельный шаг.
     if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
     playSound('add'); pinNode(target); setBuildAi(null);

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { offlineCopyPrefix } from './use-original-sync';
 import { store } from './store';
 
@@ -36,13 +37,15 @@ export function SyncBanner() {
   }, []);
 
   const btn = 'rounded-full border border-white/20 px-3 py-1.5 text-[12px] font-semibold hover:bg-white/10';
-  const shell = 'fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+12px)] z-[80] mx-auto flex max-w-[560px] flex-col gap-2 rounded-2xl border p-3 text-[13px] shadow-2xl backdrop-blur';
+  const shell = 'fixed inset-x-2 z-[80] mx-auto flex max-h-[60dvh] max-w-[560px] flex-col gap-2 overflow-y-auto rounded-2xl border p-3 text-[13px] shadow-2xl backdrop-blur';
+  const place = { bottom: 'max(12px, env(safe-area-inset-bottom, 0px))' } as const;
 
+  // 8.2.5: портал в body. Внутри редактора родитель с transform/filter делал fixed-панель относительной — она уезжала вверх.
   if (pause) {
     const send = (name: string) => window.dispatchEvent(new CustomEvent(name, { detail: { projectId: pause.projectId } }));
     const restore = hasCopy(pause.projectId);
-    return (
-      <div role="alert" data-testid="sync-banner" data-kind={pause.kind} className={`${shell} border-amber-400/50 bg-slate-900/95 text-amber-100`}>
+    return createPortal(
+      <div role="alert" data-testid="sync-banner" data-kind={pause.kind} style={place} className={`${shell} border-amber-400/50 bg-slate-900/95 text-amber-100`}>
         <p className="whitespace-pre-line break-words">{pause.message}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={btn} data-testid="sync-retry" onClick={() => { send('tentacles:sync-retry'); }}>Повторить</button>
@@ -50,14 +53,15 @@ export function SyncBanner() {
           <button type="button" className={btn} data-testid="sync-reload" onClick={() => send('tentacles:sync-reload')}>Перечитать сервер (локальные несохранённые правки будут заменены)</button>
           {restore && <button type="button" className={btn} data-testid="sync-restore-copy" onClick={() => send('tentacles:sync-restore-copy')}>Восстановить копию</button>}
         </div>
-      </div>
+      </div>,
+      document.body,
     );
   }
 
   if (copy) {
     const send = (name: string) => window.dispatchEvent(new CustomEvent(name, { detail: { projectId: copy.projectId } }));
-    return (
-      <div role="status" data-testid="sync-copy-banner" className={`${shell} border-sky-400/50 bg-slate-900/95 text-sky-100`}>
+    return createPortal(
+      <div role="status" data-testid="sync-copy-banner" style={place} className={`${shell} border-sky-400/50 bg-slate-900/95 text-sky-100`}>
         <p className="break-words">
           Локальная копия сохранена на этом устройстве ({new Date(copy.savedAt).toLocaleString('ru-RU')}), зашифрована. Перечитка сервера её не удаляет.
           Чтобы вернуть её в карту, нажмите «Восстановить копию».
@@ -66,7 +70,8 @@ export function SyncBanner() {
           <button type="button" className={btn} data-testid="sync-restore-copy" onClick={() => send('tentacles:sync-restore-copy')}>Восстановить копию</button>
           <button type="button" className={btn} onClick={() => setCopy(null)}>Скрыть</button>
         </div>
-      </div>
+      </div>,
+      document.body,
     );
   }
   return null;

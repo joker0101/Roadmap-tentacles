@@ -83,8 +83,10 @@ export const mutationSchema = z.object({
   for (const change of changes) {
     const path = `${change.scope}:${change.key}`;
     const schema = change.scope === 'node' ? nodeSchema.nullable() : MAP_KEYS.includes(change.key as typeof MAP_KEYS[number]) || change.key === 'appearance' ? mapValue[change.key as keyof typeof mapValue] : null;
-    if (seen.has(path) || !schema || !schema.safeParse(change.before).success || !schema.safeParse(change.after).success) {
-      ctx.addIssue({ code: 'custom', message: 'Неподдерживаемая правка карты.' });
+    // 8.2.5: в тексте ошибки — путь изменения и поле (только id/ключ, без содержимого): причину видно без журнала сервера.
+    const bad = seen.has(path) ? 'повтор' : !schema ? 'неизвестный ключ' : !schema.safeParse(change.before).success ? 'before' : !schema.safeParse(change.after).success ? 'after' : '';
+    if (bad) {
+      ctx.addIssue({ code: 'custom', message: `Неподдерживаемая правка карты (${path}: ${bad}).` });
       return;
     }
     seen.add(path);

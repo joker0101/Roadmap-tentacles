@@ -75,6 +75,8 @@ export function looseJson(raw: string): Record<string, unknown> | null {
 }
 /** Лимит текста задачи в открытом виде: совпадает с taskSchema.text (document.ts). Длиннее сервер отклоняет (400). */
 export const TASK_TEXT_MAX = 400;
+/** 8.2.5: максимум пунктов задач из одного ответа ИИ. */
+export const AI_LIST_LIMIT = 100;
 /** Первое предложение не длиннее max; без точки — обрезка по max. */
 export const firstSentence = (s: string, max: number) => {
   const end = /[.!?](?=\s|$)/.exec(s.slice(0, max));
@@ -87,7 +89,8 @@ const SERVICE_LINE = /^(добавлен[аоы]?|создан[аоы]?|вот|�
 export function replyTasks(text: string) {
   const plain = (s: string) => s.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT_MAX);
   const rows = text.split('\n').map((r) => /^\s*(?:[-*•–]|\d+[.)])\s+(.+)$/.exec(r)?.[1]).filter((r): r is string => Boolean(r)).map(plain).filter((r) => r && !SERVICE_LINE.test(r));
-  if (rows.length > 1) return rows.slice(0, 20);
+  // 8.2.5: до 100 пунктов в одном ответе (раньше 20: «создай 50» → 20 предложено/добавлено)
+  if (rows.length > 1) return rows.slice(0, AI_LIST_LIMIT);
   // Ответ без списка — одна задача: первое предложение до 200 символов, полный текст не теряется в ленте задач.
   const one = firstSentence(plain(text), 200);
   return one && !SERVICE_LINE.test(one) ? [one] : [];
@@ -105,7 +108,7 @@ const lines = (value: unknown, max: number) => (Array.isArray(value) ? value : t
   .map((x: unknown) => (typeof x === 'string' ? x : x && typeof x === 'object' ? String((x as Record<string, unknown>).text ?? (x as Record<string, unknown>).title ?? (x as Record<string, unknown>).name ?? '') : ''))
   .map((x) => x.replace(/^\s*(?:[-*•–]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, TASK_TEXT_MAX)).filter((x, i, all) => x && all.indexOf(x) === i).slice(0, max);
 
-export function parseTasks(raw: string) { const data = looseJson(raw); return data ? lines(data.tasks, 30) : null; }
+export function parseTasks(raw: string) { const data = looseJson(raw); return data ? lines(data.tasks, AI_LIST_LIMIT) : null; }
 
 const bare = (s: string) => s.replace(/\uFE0F/g, '');
 /** Берём только то, что есть в галерее: иначе у другого участника значок может не нарисоваться. */

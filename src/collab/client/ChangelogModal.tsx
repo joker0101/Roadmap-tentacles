@@ -1,7 +1,7 @@
 'use client';
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { CHANGELOG_8_2_4, CHANGELOG_RELEASE } from '@/collab/changelog';
+import { CHANGELOG_8_2_5, CHANGELOG_RELEASE } from '@/collab/changelog';
 
 /** Окно «Что нового»: закрывается по Esc, по оверлею и кнопке; прокручивается на телефоне. */
 export function ChangelogModal({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -29,8 +29,8 @@ export function ChangelogModal({ open, onClose }: { open: boolean; onClose: () =
           <button type="button" aria-label="Закрыть" onClick={onClose} className="rounded-full p-2 hover:bg-white/10"><X size={16} /></button>
         </div>
         <div className="space-y-5 overflow-y-auto px-5 py-4">
-          {section('Добавлено', CHANGELOG_8_2_4.added)}
-          {section('Исправлено', CHANGELOG_8_2_4.fixed)}
+          {section('Добавлено', CHANGELOG_8_2_5.added)}
+          {section('Исправлено', CHANGELOG_8_2_5.fixed)}
         </div>
       </div>
     </div>

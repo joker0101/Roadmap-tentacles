@@ -7,7 +7,7 @@
 export type SoundName =
   | 'add' | 'sibling' | 'delete' | 'edit' | 'status' | 'collapse' | 'expand'
   | 'drop' | 'link' | 'unlink' | 'copy' | 'join' | 'leave' | 'save' | 'error'
-  | 'open' | 'toggle' | 'fullscreen' | 'chat' | 'preset';
+  | 'open' | 'toggle' | 'fullscreen' | 'chat' | 'preset' | 'undo' | 'redo';
 
 const KEY = 'tentacles-sound-muted';
 let ctx: AudioContext | null = null;
@@ -62,6 +62,9 @@ const CUES: Record<SoundName, Tone[]> = {
   fullscreen: [{ f: 440, t: 0, d: .10, type: 'sine', g: .30, slide: 680 }],
   chat:       [{ f: 659, t: 0, d: .08, type: 'sine', g: .34 }, { f: 988, t: .07, d: .13, type: 'sine', g: .30 }],
   preset:     [{ f: 440, t: 0, d: .08, type: 'sine', g: .32 }, { f: 554, t: .06, d: .09, type: 'sine', g: .32 }, { f: 659, t: .12, d: .14, type: 'sine', g: .30 }],
+  // 8.2.5: «назад» — нисходящий сигнал, «вперёд» — восходящий.
+  undo:       [{ f: 620, t: 0, d: .12, type: 'triangle', g: .30, slide: 380 }],
+  redo:       [{ f: 380, t: 0, d: .12, type: 'triangle', g: .30, slide: 620 }],
 };
 
 export function playSound(name: SoundName) {

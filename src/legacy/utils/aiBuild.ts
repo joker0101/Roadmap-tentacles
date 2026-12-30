@@ -82,3 +82,4 @@ export function attachList(map: MindMapDoc, parentId: string, texts: string[]): 
   const graph: Graph = { roots: texts.map((text, i) => ({ id: `s${i}`, text, days: null, tasks: [], children: [] })), links: [] };
   return attachGraph(map, parentId, graph);
 }
+

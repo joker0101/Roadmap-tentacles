@@ -8,6 +8,8 @@
  * Неизвестные или некорректные действия отбрасываются. Текст ответа без блока показывается как есть.
  */
 
+import type { Graph, Item } from './ai-text';
+
 export const AI_STATUS_KEYS = ['none', 'todo', 'in_progress', 'blocked', 'done'] as const;
 export type AiStatusKey = (typeof AI_STATUS_KEYS)[number];
 
@@ -21,8 +23,9 @@ export type AiAction =
   | { type: 'open_calendar' }
   | { type: 'create_project'; name: string; description: string };
 
-export const AI_ACTION_LIMIT = 10;
-export const AI_TEXTS_LIMIT = 20;
+export const AI_ACTION_LIMIT = 20;
+/** 8.2.5: до 100 задач за один ответ/действие. */
+export const AI_TEXTS_LIMIT = 100;
 const TEXT_MAX = 400;
 const NAME_MAX = 200;
 
@@ -118,3 +121,20 @@ export function parseTaskTree(data: Record<string, unknown> | null): TaskTreeIte
 }
 
 export const countTree = (items: TaskTreeItem[]): number => items.reduce((n, i) => n + 1 + countTree(i.children), 0);
+
+/** 8.2.5: сравнение названий без регистра, пробелов и знаков препинания. */
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * «Развить с ИИ» не повторяет название выбранного узла или проекта: если корень предложения совпадает с ним,
+ * его дети становятся ветками этого узла. Остальные корни остаются как есть.
+ */
+export function dropEcho(graph: Graph, topic: string): Graph {
+  const t = norm(topic);
+  if (!t) return graph;
+  const roots = graph.roots.flatMap((r) => (norm(r.text) === t ? r.children : [r]));
+  const ids = new Set<string>();
+  const collect = (items: Item[]) => items.forEach((i) => { ids.add(i.id); collect(i.children); });
+  collect(roots);
+  return { roots, links: graph.links.filter((l) => ids.has(l.from) && ids.has(l.to)) };
+}
