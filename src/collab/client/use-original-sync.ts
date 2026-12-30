@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { fitToServerLimits } from '../limits';
+import { guardChanges, notifyGuard, quarantineMessage } from '../send-guard';
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
 import type { Collaborator, PeerDrag, Member, Profile, Project } from '../protocol';
 import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
@@ -254,11 +255,19 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         // this keeps phones smooth instead of deep-comparing 166 nodes every tick.
         const raw = store.getItem(WORKSPACE_KEY) ?? '';
         if (raw !== lastRaw) { lastRaw = raw; lastLocal = mapFromBrowser(projectId); }
-        const current = lastLocal;
+        let current = lastLocal;
         if (!current) return;
+        // 8.2.6 §1: текст длиннее серверного лимита обрезаем в самой карте (а не только в отправке), иначе правка повторялась бы каждый проход.
+        const fit = fitToServerLimits(current);
+        if (fit.changed) {
+          current = fit.doc; lastLocal = fit.doc; replaceBrowserMap(fit.doc);
+          notifyGuard('Текст длиннее лимита сервера обрезан (узел — до 600 символов, заметка — до 14000).', 'info');
+        }
         if (raw === lastDiffRaw && revision === lastDiffRev && !pendingOperation) return;
         lastDiffRaw = raw; lastDiffRev = revision;
-        const changes = diffDocuments(base, current);
+        const guard = guardChanges(diffDocuments(base, current));
+        if (guard.quarantined.length) notifyGuard(quarantineMessage(guard.quarantined));
+        const changes = guard.send;
         if (changes.length) {
           if (remote?.role === 'viewer') {
             replaceBrowserMap(remote.document); base = remote.document; setBase(base);

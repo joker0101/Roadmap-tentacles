@@ -650,7 +650,7 @@ export function MindCanvas(props: MindCanvasProps) {
     </svg>
 
     {/* Native-size editor is positioned in screen pixels, never CSS-scaled. */}
-    {editNode && <textarea ref={inputRef} data-testid="node-editor" value={editDraft} rows={Math.max(1, editNode.lines.length)} onChange={(e) => { setEditDraft(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${e.target.scrollHeight}px`; }} onBlur={() => finishEdit()} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
+    {editNode && <textarea ref={inputRef} data-testid="node-editor" maxLength={600} value={editDraft} rows={Math.max(1, editNode.lines.length)} onChange={(e) => { setEditDraft(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${e.target.scrollHeight}px`; }} onBlur={() => finishEdit()} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
       e.stopPropagation();
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); finishEdit(); }
       if (e.key === 'Escape') { e.preventDefault(); finishEdit(true); }

@@ -215,7 +215,7 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
   const tree = (items: Item[], depth = 0) => items.map((item) => (
     <li key={item.id} style={{ marginLeft: depth * 14 }} data-testid="ai-build-item">
       <div className="flex items-center gap-1.5">
-        <input aria-label="Текст узла" value={edit[item.id] ?? item.text} onChange={(e) => setEdit((x) => ({ ...x, [item.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/25 px-2 py-1 text-[12.5px] outline-none focus:border-cyan-300" />
+        <input aria-label="Текст узла" maxLength={600} value={edit[item.id] ?? item.text} onChange={(e) => setEdit((x) => ({ ...x, [item.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/25 px-2 py-1 text-[12.5px] outline-none focus:border-cyan-300" />
         <button type="button" aria-label={`Убрать ${item.text}`} data-testid="ai-build-remove" onClick={() => setRemoved((r) => new Set(r).add(item.id))} className="rounded p-1 text-slate-400 hover:text-rose-300"><X size={13} /></button>
       </div>
       {item.tasks.length > 0 && <p className="mt-0.5 pl-1 text-[11px] text-slate-400">{item.tasks.map((t) => t.text).join(' · ')}</p>}
