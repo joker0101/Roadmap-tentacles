@@ -22,7 +22,7 @@ for (const id of MUSIC_PRESET_ORDER) {
       for (const e of composeBar(MUSIC_PRESETS[id], seed, bar, intensity)) {
         assert.ok(e.beat >= 0 && e.beat < 4, `${id} bar ${bar}: доля ${e.beat} вне такта`);
         if (e.midi) assert.ok(e.midi >= 30 && e.midi <= 100, `${id}: нота ${e.midi} вне регистра`);
-        assert.ok(e.gain > 0 && e.gain <= 0.35, `${id}: усиление ${e.gain}`);
+        assert.ok(e.gain > 0 && e.gain <= 1, `${id}: усиление ${e.gain}`);
       }
     }
   }

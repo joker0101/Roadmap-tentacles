@@ -4,7 +4,8 @@
  * 8.2.6 §7 · Движок музыки: WebAudio без аудиофайлов. Отдельный канал от sound.ts (свой AudioContext и свой мастер).
  * AudioContext создаётся лениво — только после первого жеста пользователя. Настройки сохраняются в localStorage.
  */
-import { MUSIC_PRESETS, type MusicEvent, type MusicPresetId, barSeconds, composeBar, hashSeed, MUSIC_PRESET_ORDER } from './composer';
+import { MUSIC_PRESETS, type MusicPresetId, barSeconds, composeBar, hashSeed, MUSIC_PRESET_ORDER } from './composer';
+import { type MusicGraph, applyPreset, buildGraph, scheduleEvents } from './synth';
 import { MusicDirector, type ActivityKind } from './director';
 
 export interface MusicSettings { on: boolean; preset: MusicPresetId; volume: number }
@@ -52,9 +53,8 @@ export function getMusicState(): MusicState { return snapshot; }
 
 // --- WebAudio -----------------------------------------------------------------
 let ac: AudioContext | null = null;
-let master: GainNode | null = null;
+let graph: MusicGraph | null = null;
 let analyser: AnalyserNode | null = null;
-let noise: AudioBuffer | null = null;
 let timer: number | null = null;
 let nextBarAt = 0;
 let bar = 0;
@@ -66,14 +66,11 @@ function ensureContext(): AudioContext | null {
   if (!AC) return null;
   if (!ac) {
     ac = new AC();
-    master = ac.createGain();
+    graph = buildGraph(ac, MUSIC_PRESETS[settings.preset], settings.volume * 1.2);
     analyser = ac.createAnalyser();
     analyser.fftSize = 64;
     analyser.smoothingTimeConstant = 0.7;
-    master.connect(analyser).connect(ac.destination);
-    noise = ac.createBuffer(1, ac.sampleRate * 0.5, ac.sampleRate);
-    const data = noise.getChannelData(0);
-    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    graph.out.connect(analyser).connect(ac.destination);
   }
   if (ac.state === 'suspended') void ac.resume();
   return ac;
@@ -88,74 +85,15 @@ export function musicLevels(out: Float32Array): Float32Array {
   return out;
 }
 
-function tone(c: AudioContext, dest: AudioNode, when: number, ev: MusicEvent, bpm: number) {
-  const dur = ev.dur * (60 / bpm);
-  const f = ev.midi ? 440 * Math.pow(2, (ev.midi - 69) / 12) : 0;
-  const env = c.createGain();
-  env.connect(dest);
-  if (ev.kind === 'hat' || ev.kind === 'kick') {
-    if (ev.kind === 'hat') {
-      const src = c.createBufferSource();
-      src.buffer = noise;
-      const hp = c.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 7000;
-      src.connect(hp).connect(env);
-      env.gain.setValueAtTime(ev.gain, when);
-      env.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
-      src.start(when, Math.random() * 0.3);
-      src.stop(when + 0.06);
-    } else {
-      const osc = c.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(120, when);
-      osc.frequency.exponentialRampToValueAtTime(45, when + 0.15);
-      osc.connect(env);
-      env.gain.setValueAtTime(ev.gain, when);
-      env.gain.exponentialRampToValueAtTime(0.0001, when + 0.3);
-      osc.start(when);
-      osc.stop(when + 0.32);
-    }
-    return;
-  }
-  const attack = ev.kind === 'pad' ? 0.6 : 0.02;
-  const release = ev.kind === 'pad' ? Math.max(0.8, dur * 0.4) : Math.max(0.12, dur * 0.6);
-  const oscs: OscillatorNode[] = [];
-  const voices = ev.kind === 'pad' ? [-7, 7] : [0];
-  for (const cents of voices) {
-    const osc = c.createOscillator();
-    osc.type = ev.kind === 'bass' ? 'triangle' : ev.kind === 'pad' ? 'sine' : 'triangle';
-    osc.frequency.value = f;
-    osc.detune.value = cents;
-    osc.connect(env);
-    oscs.push(osc);
-  }
-  if (ev.kind === 'pad') {
-    const lp = c.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 1400;
-    env.disconnect();
-    env.connect(lp).connect(dest);
-  }
-  env.gain.setValueAtTime(0.0001, when);
-  env.gain.exponentialRampToValueAtTime(ev.gain / voices.length, when + attack);
-  env.gain.setValueAtTime(ev.gain / voices.length, when + Math.max(attack, dur));
-  env.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(attack, dur) + release);
-  for (const osc of oscs) {
-    osc.start(when);
-    osc.stop(when + Math.max(attack, dur) + release + 0.05);
-  }
-}
-
 function scheduleBar(c: AudioContext) {
+  if (!graph) return;
   const preset = MUSIC_PRESETS[settings.preset];
-  const bpm = preset.bpm;
   const intensity = director.intensityAt(Date.now());
   const events = composeBar(preset, seed, bar, intensity);
-  const beatS = 60 / bpm;
-  for (const ev of events) tone(c, master!, nextBarAt + ev.beat * beatS, ev, bpm);
-  nextBarAt += barSeconds(bpm);
+  scheduleEvents(graph, events, preset.bpm, nextBarAt);
+  nextBarAt += barSeconds(preset.bpm);
   bar += 1;
+  void c;
 }
 
 function tick() {
@@ -167,11 +105,11 @@ function tick() {
 
 function startScheduler() {
   const c = ensureContext();
-  if (!c || !master) return;
+  if (!c || !graph) return;
   if (timer !== null) return;
-  master.gain.cancelScheduledValues(c.currentTime);
-  master.gain.setValueAtTime(0.0001, c.currentTime);
-  master.gain.exponentialRampToValueAtTime(Math.max(0.0002, settings.volume * 0.6), c.currentTime + 1.5);
+  graph.trim.gain.cancelScheduledValues(c.currentTime);
+  graph.trim.gain.setValueAtTime(0.0001, c.currentTime);
+  graph.trim.gain.exponentialRampToValueAtTime(Math.max(0.0002, settings.volume * 1.2), c.currentTime + 1.5);
   nextBarAt = c.currentTime + 0.1;
   timer = window.setInterval(tick, TICK_MS);
   tick();
@@ -179,10 +117,10 @@ function startScheduler() {
 
 function stopScheduler() {
   if (timer !== null) { window.clearInterval(timer); timer = null; }
-  if (ac && master) {
-    master.gain.cancelScheduledValues(ac.currentTime);
-    master.gain.setValueAtTime(master.gain.value, ac.currentTime);
-    master.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.4);
+  if (ac && graph) {
+    graph.trim.gain.cancelScheduledValues(ac.currentTime);
+    graph.trim.gain.setValueAtTime(graph.trim.gain.value, ac.currentTime);
+    graph.trim.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.4);
   }
 }
 
@@ -206,13 +144,14 @@ export function setMusicOn(on: boolean) {
 export function setMusicPreset(preset: MusicPresetId) {
   settings = { ...settings, preset };
   persist();
+  if (graph && ac) applyPreset(graph, MUSIC_PRESETS[preset], ac.currentTime);
   emit();
 }
 
 export function setMusicVolume(volume: number) {
   settings = { ...settings, volume: Math.min(1, Math.max(0, volume)) };
   persist();
-  if (master && ac && playing) master.gain.setTargetAtTime(settings.volume * 0.6, ac.currentTime, 0.1);
+  if (graph && ac && playing) graph.trim.gain.setTargetAtTime(settings.volume * 1.2, ac.currentTime, 0.1);
   emit();
 }
 

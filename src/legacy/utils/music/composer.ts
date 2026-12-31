@@ -1,7 +1,8 @@
 /**
- * 8.2.6 §7 · Композитор «Tentacles Ambient» (собственная реализация, без кода и файлов из lord-of-shadows).
- * Чистая логика: (пресет, зерно, номер такта, накал 0..1) → ноты такта. Без AudioContext, поэтому тестируется в Node.
- * Одно зерно = одна и та же пьеса; пьеса бесконечна: каждые 8 тактов — новая прогрессия и вариации мелодии.
+ * 8.2.6 §7 · Композитор «Tentacles Pulse» (собственная реализация, без кода и файлов из lord-of-shadows).
+ * Чистая логика: (пресет, зерно, номер такта, накал 0..1) → ноты такта на сетке шестнадцатых.
+ * Одно зерно = одна пьеса. Пьеса бесконечна: каждые 8 тактов — новая прогрессия, басовый рисунок и
+ * мотив; каждые 4 такта — фраза «вопрос-ответ» мелодии.
  */
 
 export type MusicPresetId = 'calm' | 'work' | 'lively';
@@ -12,37 +13,57 @@ export interface MusicPreset {
   bpm: number;
   /** Ступени лада в полутонах от тоники. */
   scale: readonly number[];
-  /** Аккорды — степени лада (0-based), по одному на такт, цикл 4 такта. */
+  /** Степени аккордов, по одной на такт (цикл из 4 тактов). */
   progression: readonly number[];
-  /** Сильная доля ударных: 0 — без ударных. */
+  /** Накал, с которого звучат слои (ниже — тишина в этом слое). */
   drumsFrom: number;
-  /** Накал, ниже которого арпеджио молчит. */
+  bassFrom: number;
   arpFrom: number;
-  /** Верхний предел накала (спокойные пресеты не разгоняются). */
+  leadFrom: number;
+  /** Верхний предел накала (спокойный пресет не разгоняется). */
   maxIntensity: number;
+  /** Доли ревербератора и дилэя в посылах (для движка). */
+  reverb: number;
+  delay: number;
+  /** Громкость слоёв (множитель, для баланса). */
+  level: number;
 }
 
 export const MUSIC_PRESETS: Record<MusicPresetId, MusicPreset> = {
-  calm: { id: 'calm', name: 'Спокойная', bpm: 64, scale: [0, 2, 4, 7, 9], progression: [0, 3, 4, 0], drumsFrom: 9, arpFrom: 0.5, maxIntensity: 0.35 },
-  work: { id: 'work', name: 'Рабочая', bpm: 92, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 5, 3, 4], drumsFrom: 0.55, arpFrom: 0.3, maxIntensity: 0.75 },
-  lively: { id: 'lively', name: 'Бодрая', bpm: 118, scale: [0, 2, 4, 5, 7, 9, 11], progression: [0, 4, 5, 3], drumsFrom: 0.4, arpFrom: 0.2, maxIntensity: 1 },
+  calm: {
+    id: 'calm', name: 'Спокойная', bpm: 84, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 2, 6],
+    drumsFrom: 9, bassFrom: 0.15, arpFrom: 9, leadFrom: 0.25, maxIntensity: 0.35, reverb: 0.45, delay: 0.15, level: 0.8,
+  },
+  work: {
+    id: 'work', name: 'Рабочая', bpm: 104, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 3, 4, 0],
+    drumsFrom: 0.45, bassFrom: 0.2, arpFrom: 0.3, leadFrom: 0.55, maxIntensity: 0.8, reverb: 0.3, delay: 0.3, level: 1,
+  },
+  lively: {
+    id: 'lively', name: 'Бодрая', bpm: 126, scale: [0, 2, 3, 5, 7, 8, 11], progression: [0, 5, 6, 4],
+    drumsFrom: 0.3, bassFrom: 0.2, arpFrom: 0.25, leadFrom: 0.4, maxIntensity: 1, reverb: 0.22, delay: 0.25, level: 1.1,
+  },
 };
 
 export const MUSIC_PRESET_ORDER: MusicPresetId[] = ['calm', 'work', 'lively'];
 
+export type MusicEventKind = 'kick' | 'snare' | 'hat' | 'bass' | 'pad' | 'arp' | 'lead';
+
 export interface MusicEvent {
-  kind: 'pad' | 'bass' | 'arp' | 'hat' | 'kick';
-  /** Смещение от начала такта в долях (1 доля = 1 удар). */
+  kind: MusicEventKind;
+  /** Смещение от начала такта в долях (1 доля = четверть; сетка — шестнадцатые = 0.25). */
   beat: number;
   /** Длительность в долях. */
   dur: number;
-  /** MIDI-нота (для pad/bass/arp) или 0. */
+  /** MIDI-нота (для pad/bass/arp/lead) или 0. */
   midi: number;
+  /** Громкость 0..1 (движок умножает на общий уровень). */
   gain: number;
 }
 
 const BEATS = 4;
+const STEPS = 16;
 const SECTION = 8;
+const PHRASE = 4;
 
 /** Детерминированный хеш строки и чисел (FNV-1a). */
 export function hashSeed(...parts: Array<string | number>): number {
@@ -67,12 +88,11 @@ export function seededRandom(seed: number): () => number {
   };
 }
 
-/** Степень лада → MIDI-нота относительно тоники 57 (A3), с переносом по октавам. */
+/** Степень лада → MIDI-нота (база — ля 2), с переносом по октавам. */
 function degreeMidi(scale: readonly number[], deg: number, base: number): number {
   const n = scale.length;
   const idx = ((deg % n) + n) % n;
-  const octave = Math.floor(deg / n);
-  return base + scale[idx] + 12 * octave;
+  return base + scale[idx] + 12 * Math.floor(deg / n);
 }
 
 /** Длина бара в секундах. */
@@ -80,54 +100,79 @@ export function barSeconds(bpm: number): number {
   return (60 / bpm) * BEATS;
 }
 
-/**
- * Ноты одного такта. `bar` — номер такта с начала пьесы; `intensity` — накал 0..1 от режиссёра.
- * Накал ограничивает пресет (maxIntensity), поэтому спокойные пресеты не звучат как бой.
- */
+const BASS_PATTERNS: Array<Array<[number, number]>> = [
+  [[0, 2], [3, 1], [6, 2], [8, 2], [11, 1], [14, 2]],
+  [[0, 1], [2, 1], [4, 2], [8, 1], [10, 1], [12, 2], [15, 1]],
+  [[0, 3], [6, 1], [8, 2], [12, 2], [14, 1]],
+];
+
+/** Такт: ноты на сетке шестнадцатых. Накал включает слои по порогам пресета. */
 export function composeBar(preset: MusicPreset, seed: number, bar: number, intensity: number): MusicEvent[] {
   const level = Math.max(0, Math.min(preset.maxIntensity, intensity));
   const section = Math.floor(bar / SECTION);
   const sectionRand = seededRandom(hashSeed(seed, 'section', section));
-  // Смещение тоники на каждом круге секции: та же мелодия, но в другом регистре.
-  const shift = sectionRand() < 0.5 ? 0 : 2;
-  const base = 57 + shift;
+  const bassPattern = BASS_PATTERNS[Math.floor(sectionRand() * BASS_PATTERNS.length)];
+  const base = 45 + (sectionRand() < 0.5 ? 0 : 2); // ля 2 или си 2: баса хватает, регистр не «гудит»
   const inBar = bar % preset.progression.length;
   const chordDeg = preset.progression[inBar];
   const r = seededRandom(hashSeed(seed, 'bar', bar));
+  const k = preset.level;
   const events: MusicEvent[] = [];
+  const at = (step: number) => step / 4;
 
-  // Пэд: аккорд из трёх степеней, длинный, мягкий.
+  // Пэд: аккорд из трёх степеней на весь такт — основа звучания.
   for (const step of [0, 2, 4]) {
-    events.push({ kind: 'pad', beat: 0, dur: BEATS, midi: degreeMidi(preset.scale, chordDeg + step, base), gain: 0.16 });
+    events.push({ kind: 'pad', beat: 0, dur: BEATS, midi: degreeMidi(preset.scale, chordDeg + step, base + 12), gain: 0.11 * k });
   }
-  // Бас: корень на сильной доле, полутон-пасс на третьей доле изредка.
-  if (level >= 0.2) {
-    events.push({ kind: 'bass', beat: 0, dur: 1.8, midi: degreeMidi(preset.scale, chordDeg, base - 12), gain: 0.22 });
-    if (level >= 0.5 && r() < 0.5) {
-      events.push({ kind: 'bass', beat: 2, dur: 0.9, midi: degreeMidi(preset.scale, chordDeg + 1, base - 12), gain: 0.16 });
+
+  // Бас: рисунок секции; на высоком накале добавляется октавный «пульс».
+  if (level >= preset.bassFrom) {
+    for (const [step, len] of bassPattern) {
+      const deg = step === 0 || step === 8 ? chordDeg : chordDeg + (r() < 0.5 ? 2 : 4);
+      events.push({ kind: 'bass', beat: at(step), dur: at(len), midi: degreeMidi(preset.scale, deg, base), gain: 0.42 * k });
+    }
+    if (level >= 0.7) {
+      for (const step of [2, 6, 10, 14]) events.push({ kind: 'bass', beat: at(step), dur: 0.22, midi: degreeMidi(preset.scale, chordDeg, base + 12), gain: 0.34 * k });
     }
   }
-  // Арпеджио: восьмые по аккорду; плотность растёт с накалом.
-  if (level >= preset.arpFrom) {
-    const steps = [0, 1, 2, 1, 0, 2, 1, 2];
-    const step = level >= 0.7 ? 0.5 : 1;
-    for (let i = 0; i * step < BEATS; i += 1) {
-      if (level < 0.7 && r() < 0.25) continue;
-      events.push({ kind: 'arp', beat: i * step, dur: step * 0.9, midi: degreeMidi(preset.scale, chordDeg + steps[i % steps.length], base + 12), gain: 0.1 });
-    }
-  }
-  // Мелодия-пауза: одна короткая «фраза» на второй половине такта.
-  if (level >= Math.max(0.3, preset.arpFrom) && r() < 0.6) {
-    const deg = chordDeg + 2 + Math.floor(r() * 3);
-    events.push({ kind: 'arp', beat: 2 + r() * 1.5, dur: 1.2, midi: degreeMidi(preset.scale, deg, base + 12), gain: 0.12 });
-  }
-  // Ударные: только на накале выше порога пресета.
+
+  // Ударные: четыре на пол, рабочий бит, на высоком накале — синкопа и открытые хэты.
   if (level >= preset.drumsFrom) {
-    for (let b = 0; b < BEATS; b += 1) {
-      events.push({ kind: 'hat', beat: b + 0.5, dur: 0.25, midi: 0, gain: 0.05 });
+    for (const step of [0, 4, 8, 12]) events.push({ kind: 'kick', beat: at(step), dur: 0.5, midi: 0, gain: 0.9 });
+    if (level >= preset.drumsFrom + 0.25) events.push({ kind: 'kick', beat: at(14), dur: 0.4, midi: 0, gain: 0.8 });
+    if (level >= 0.85) events.push({ kind: 'kick', beat: at(6), dur: 0.4, midi: 0, gain: 0.6 });
+    for (const step of [4, 12]) events.push({ kind: 'snare', beat: at(step), dur: 0.3, midi: 0, gain: 0.62 });
+    const hatStep = level >= 0.7 ? 1 : 2;
+    for (let s = 0; s < STEPS; s += hatStep) {
+      const accent = s % 4 === 2 ? 0.38 : 0.24;
+      events.push({ kind: 'hat', beat: at(s) + (s % 2 ? 0.04 : 0), dur: 0.1, midi: 0, gain: accent * (0.7 + 0.3 * level) });
     }
-    if (level >= preset.drumsFrom + 0.2) {
-      events.push({ kind: 'kick', beat: 0, dur: 0.4, midi: 0, gain: 0.3 }, { kind: 'kick', beat: 2, dur: 0.4, midi: 0, gain: 0.25 });
+  }
+
+  // Арпеджио: шестнадцатые по аккорду, плотность растёт с накалом.
+  if (level >= preset.arpFrom) {
+    const cells = [0, 1, 2, 1, 0, 2, 1, 2];
+    const every = level >= 0.7 ? 1 : 2;
+    for (let s = 0, i = 0; s < STEPS; s += every, i += 1) {
+      if (level < 0.6 && r() < 0.3) continue;
+      const deg = chordDeg + cells[i % cells.length];
+      events.push({ kind: 'arp', beat: at(s), dur: at(every) * 0.8, midi: degreeMidi(preset.scale, deg, base + 24), gain: 0.14 * k });
+    }
+  }
+
+  // Мелодия: мотив фразы из четырёх тактов; ответ во втором такте фразы.
+  const phraseIndex = Math.floor(bar / PHRASE);
+  if (level >= preset.leadFrom) {
+    const pr = seededRandom(hashSeed(seed, 'phrase', phraseIndex));
+    const posInPhrase = bar % PHRASE;
+    if (posInPhrase === 0 || posInPhrase === 2) {
+      const contour = [0, 2, 1, 3].map((o) => o + Math.floor(pr() * 2));
+      const steps = posInPhrase === 0 ? [0, 6, 10, 12] : [0, 4, 8, 14];
+      steps.forEach((s, i) => {
+        const deg = chordDeg + contour[i] + (posInPhrase === 2 ? 1 : 0);
+        const len = i === steps.length - 1 ? 3 : 2;
+        events.push({ kind: 'lead', beat: at(s), dur: at(len), midi: degreeMidi(preset.scale, deg, base + 24), gain: 0.2 * k });
+      });
     }
   }
   return events;
