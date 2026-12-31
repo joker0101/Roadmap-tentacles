@@ -3,7 +3,7 @@
  * ДО отправки. Непроходящее правило не блокирует остальные: правка уходит в карантин, человек видит тост.
  * Карантин помнит содержимое правки: пока оно не изменилось, та же правка не повторяется каждый проход.
  */
-import { mutationSchema } from './document';
+import { docSchema, mutationSchema } from './document';
 import type { Delta } from './protocol';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { applyChanges, diffDocuments } from './merge';
@@ -41,8 +41,89 @@ export interface GuardResult {
   deferred: number;
 }
 
-/** Проверяет и разбирает набор правок. Нарушения обрезки узла здесь не лечатся: их делает fitDocumentForServer. */
-export function guardChanges(changes: Delta[]): GuardResult {
+/**
+ * Структура карты (8.2.6 §1): итоговый документ целиком должен пройти docSchema до отправки.
+ * Если правки по отдельности корректны, но вместе ломают ветви (например, родитель ссылается на новый узел,
+ * который отброшен карантином), отправлять нельзя: сервер ответил бы конфликтом. Убираем правки узлов,
+ * которые ломают структуру, и проверяем снова. Итоговый критерий — тот же docSchema, что у сервера.
+ */
+function structureHolds(base: MindMapDoc, changes: Delta[]): { ok: boolean; doc: MindMapDoc } {
+  let doc: MindMapDoc;
+  try { doc = applyChanges(base, changes); } catch { return { ok: false, doc: base }; }
+  return { ok: docSchema.safeParse(doc).success, doc };
+}
+
+/**
+ * Что ломает структуру итоговой карты. missing — у узла есть ссылки на детей, которых нет (их правку отбросили):
+ * такие ссылки чинятся — ребёнка убираем из списка, остальные правки уходят. nodes — узлы вне обхода,
+ * с циклом, глубже 55 или с дублями вложений: их правки отбрасываются.
+ */
+function structureCulprits(doc: MindMapDoc): { missing: Map<string, Set<string>>; nodes: Set<string>; links: boolean } {
+  const missing = new Map<string, Set<string>>();
+  const nodes = new Set<string>();
+  for (const [id, n] of Object.entries(doc.nodes)) {
+    const gone = n.children.filter((c) => !doc.nodes[c]);
+    if (gone.length) missing.set(id, new Set(gone));
+    if (n.id !== id) nodes.add(id);
+    const att = n.attachments ?? [];
+    if (new Set(att.map((a) => a.id)).size !== att.length) nodes.add(id);
+  }
+  // Обход как в docSchema: от корня и центров; узел вне обхода, цикл или глубже 55 — виновник.
+  const seen = new Set<string>();
+  const walk = (id: string, parent: string | null, depth: number): void => {
+    const n = doc.nodes[id];
+    if (!n) return;
+    if (depth > 55 || n.parentId !== parent || seen.has(id)) { nodes.add(id); return; }
+    seen.add(id);
+    for (const c of n.children) if (doc.nodes[c]) walk(c, id, depth + 1);
+  };
+  for (const r of [doc.rootId, ...(doc.centers ?? [])]) walk(r, null, 0);
+  for (const id of Object.keys(doc.nodes)) if (!seen.has(id)) nodes.add(id);
+  const links = new Set(doc.links.map((l) => l.id)).size !== doc.links.length
+    || doc.links.some((l) => l.fromId === l.toId || !doc.nodes[l.fromId] || !doc.nodes[l.toId]);
+  return { missing, nodes, links };
+}
+
+/** Убирает из пакета правки, которые ломают структуру, пока итоговая карта не пройдёт проверку. Пусто — значит пакет не отправляем. */
+function structureFilter(base: MindMapDoc, changes: Delta[], quarantined: GuardResult['quarantined']): Delta[] {
+  let current = changes;
+  for (let round = 0; round < 60; round += 1) {
+    const { ok, doc } = structureHolds(base, current);
+    if (ok) return current;
+    const { missing, nodes, links } = structureCulprits(doc);
+    let repaired = false;
+    // Починка: родитель без отброшенного ребёнка — его правка уходит с очищенным списком детей.
+    current = current.map((c) => {
+      const gone = c.scope === 'node' ? missing.get(c.key) : undefined;
+      if (!gone || !c.after || typeof c.after !== 'object') return c;
+      const node = c.after as { children?: string[] };
+      const kids = (node.children ?? []).filter((id) => !gone.has(id));
+      if (kids.length === (node.children ?? []).length) return c;
+      repaired = true;
+      return { ...c, after: { ...node, children: kids } };
+    });
+    if (repaired) continue;
+    const drop = new Set<string>();
+    for (const c of current) {
+      if (c.scope === 'node' && nodes.has(c.key)) drop.add(pathOf(c));
+      if (c.scope === 'map' && c.key === 'links' && links) drop.add(pathOf(c));
+    }
+    if (!drop.size) break;
+    current = current.filter((c) => {
+      if (!drop.has(pathOf(c))) return true;
+      quarantined.push({ path: pathOf(c), reason: 'нарушает структуру ветвей' });
+      return false;
+    });
+  }
+  if (structureHolds(base, current).ok) return current;
+  // Виновника не нашли: ничего из пакета не отправляем, чтобы не слать частичную карту.
+  for (const c of current) quarantined.push({ path: pathOf(c), reason: 'итоговая карта не проходит проверку структуры' });
+  return [];
+}
+
+/** Проверяет и разбирает набор правок. Нарушения обрезки узла здесь не лечатся: их делает fitDocumentForServer.
+ *  base (8.2.6 §1): если задана, итоговый документ проверяется целиком до отправки. */
+export function guardChanges(changes: Delta[], base?: MindMapDoc): GuardResult {
   const stored = load();
   let dirty = false;
   const send: Delta[] = [];
@@ -64,8 +145,9 @@ export function guardChanges(changes: Delta[]): GuardResult {
     send.push(change);
   }
   if (dirty) save(stored);
-  const deferred = Math.max(0, send.length - MAX_CHANGES_PER_REQUEST);
-  return { send: send.slice(0, MAX_CHANGES_PER_REQUEST), quarantined, deferred };
+  const checked = base ? structureFilter(base, send, quarantined) : send;
+  const deferred = Math.max(0, checked.length - MAX_CHANGES_PER_REQUEST);
+  return { send: checked.slice(0, MAX_CHANGES_PER_REQUEST), quarantined, deferred };
 }
 
 /** Текст тоста для карантина: что не ушло и что делать. Без содержимого текста — только путь и причина. */

@@ -265,7 +265,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         }
         if (raw === lastDiffRaw && revision === lastDiffRev && !pendingOperation) return;
         lastDiffRaw = raw; lastDiffRev = revision;
-        const guard = guardChanges(diffDocuments(base, current));
+        const guard = guardChanges(diffDocuments(base, current), base);
         if (guard.quarantined.length) notifyGuard(quarantineMessage(guard.quarantined));
         const changes = guard.send;
         const sentBase = base;

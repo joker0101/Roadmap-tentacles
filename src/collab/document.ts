@@ -1,11 +1,13 @@
 import { z } from 'zod';
-import type { NodeVideo } from '@/legacy/types/mindmap';
+import type { BranchColorId, NodeVideo } from '@/legacy/types/mindmap';
+import { COLOR_ORDER } from '@/legacy/types/mindmap';
 import { isSealed } from './crypto/envelope';
 import { MAP_KEYS, MAX_SEALED_BYTES } from './protocol';
 
 export const uuid = z.uuid();
 export const safeId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).refine((v) => !Object.hasOwn(Object.prototype, v) && v !== 'prototype');
-const hue = z.enum(['cyan', 'fuchsia', 'indigo', 'amber', 'blue', 'emerald', 'coral', 'violet', 'orange', 'slate']);
+// 8.2.6 §1: цвета ветки берём из того же списка, что и клиент (раньше white/silver/graphite/black отвергались сервером — 400/409 при 10+ ветках).
+const hue = z.enum(COLOR_ORDER as [BranchColorId, ...BranchColorId[]]);
 const offset = z.object({ x: z.number().min(-100000).max(100000), y: z.number().min(-100000).max(100000) });
 const hex = z.string().regex(/^#[a-f0-9]{3,8}$/i);
 /** Строка открытая (до max) либо шифртекст { v, alg, nonce, ciphertext } — он длиннее исходного текста. */
