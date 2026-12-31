@@ -4,6 +4,81 @@ import { isDescendant, moveNode } from './mindOps';
 import { getLayoutMode } from './mapAppearance';
 import { resolveCollisions } from './collisionLayout';
 
+/**
+ * 8.2.6 §4: зазор между двумя соседними братьями → цель = их общий родитель (вставка между ветками).
+ * Условие: тело (или точка) лежит между центрами братьев по оси раскладки и касается обоих в пределах порога.
+ * Одна функция для превью и отпускания — цель на отпускании совпадает с последним кадром превью.
+ */
+export function gapParentTarget(
+  map: MindMapDoc,
+  layout: MindLayoutResult,
+  dragId: string,
+  body: { x: number; y: number; width: number; height: number },
+  enterPx: number
+): string | null {
+  const dragged = map.nodes[dragId];
+  if (!dragged) return null;
+  const centre = (x: number, y: number, w: number, h: number) => ({ x: x + w / 2, y: y + h / 2 });
+  const c = centre(body.x, body.y, body.width, body.height);
+  const parents = new Set(Object.values(map.nodes).filter((n) => n.children.length >= 2).map((n) => n.id));
+  for (const pid of parents) {
+    if (isDescendant(map.nodes, dragId, pid) || pid === dragId) continue;
+    const parent = map.nodes[pid];
+    const kids = parent.children.filter((k) => k !== dragId && layout.nodes[k]);
+    if (kids.length < 2) continue;
+    const isRoot = pid === map.rootId;
+    const side = dragged.side ?? 'right';
+    const cands = isRoot ? kids.filter((k) => (map.nodes[k].side ?? 'right') === side) : kids;
+    if (cands.length < 2) continue;
+    const cen = (k: string) => { const n = layout.nodes[k]; return { x: n.x + n.width / 2, y: n.y + n.height / 2 }; };
+    const spread = (axis: 'x' | 'y') => { const v = cands.map((k) => cen(k)[axis]); return Math.max(...v) - Math.min(...v); };
+    const axis: 'x' | 'y' = spread('x') > spread('y') ? 'x' : 'y';
+    const ordered = [...cands].sort((a, b) => cen(a)[axis] - cen(b)[axis]);
+    for (let i = 0; i + 1 < ordered.length; i += 1) {
+      const a = layout.nodes[ordered[i]], b = layout.nodes[ordered[i + 1]];
+      const ca = cen(ordered[i])[axis], cb = cen(ordered[i + 1])[axis];
+      if (c[axis] <= ca || c[axis] >= cb) continue;
+      if (rectGap(body, a) <= enterPx && rectGap(body, b) <= enterPx) return pid;
+    }
+  }
+  return null;
+}
+
+/**
+ * 8.2.6 §4: узел, отпущенный в зазор между братьями, встаёт среди них на свою позицию (а не в конец ветки).
+ * Ось — та, по которой братья разнесены сильнее (вертикальная раскладка — по y, горизонтальная — по x).
+ * Для корня учитывается сторона: порядок считается только среди братьев той же стороны.
+ * Возвращает карту с переставленными детьми родителя.
+ */
+export function insertAtDropPosition(map: MindMapDoc, parentId: string, dragId: string, topLeft: { x: number; y: number }): MindMapDoc {
+  const parent = map.nodes[parentId];
+  if (!parent || !parent.children.includes(dragId)) return map;
+  const layout = computeWorkspaceLayout(map, computeWorkspaceStats(map), undefined, map.appearance);
+  const dragged = layout.nodes[dragId];
+  if (!dragged) return map;
+  const drop = { x: topLeft.x + dragged.width / 2, y: topLeft.y + dragged.height / 2 };
+  const isRoot = parentId === map.rootId;
+  const side = map.nodes[dragId].side ?? 'right';
+  const siblings = parent.children.filter((c) => c !== dragId && layout.nodes[c]);
+  const cands = isRoot ? siblings.filter((c) => (map.nodes[c].side ?? 'right') === side) : siblings;
+  if (!cands.length) return map;
+  const centre = (c: string) => { const n = layout.nodes[c]; return { x: n.x + n.width / 2, y: n.y + n.height / 2 }; };
+  const spread = (axis: 'x' | 'y') => { const v = cands.map((c) => centre(c)[axis]); return Math.max(...v) - Math.min(...v); };
+  const axis: 'x' | 'y' = spread('x') > spread('y') ? 'x' : 'y';
+  const at = (c: string) => centre(c)[axis];
+  const point = drop[axis];
+  const children = parent.children.filter((c) => c !== dragId);
+  const after = cands.filter((c) => at(c) > point).sort((a, b) => at(a) - at(b))[0];
+  let index: number;
+  if (after) index = children.indexOf(after);
+  else index = Math.max(...cands.map((c) => children.indexOf(c))) + 1;
+  if (index < 0) return map;
+  const nextChildren = [...children];
+  nextChildren.splice(index, 0, dragId);
+  if (nextChildren.every((c, i) => c === parent.children[i])) return map;
+  return { ...map, nodes: { ...map.nodes, [parentId]: { ...parent, children: nextChildren } } };
+}
+
 /** 8.1.1: сдвиг узла относительно авто-места не зажимается по UI-порогу (раньше ±260 px «отпрыгивал» узел при переподчинении).
  *  Единственная граница — схема документа (`document.ts`, offset ±100000), чтобы сохранение не отклонялось. */
 const OFFSET_LIMIT = 100000;
@@ -38,6 +113,8 @@ export function findReleaseTarget(
   touch = false
 ): string | null {
   const enterRadius = touch ? 48 : 30;
+  const between = gapParentTarget(map, layout, dragId, body, enterRadius / zoom);
+  if (between) return between;
   let best: string | null = null;
   let bestScore = Infinity;
   for (const n of layout.list) {
@@ -66,6 +143,9 @@ export function findMagnetTarget(
 ): string | null {
   // 8.09 · П2: на касании палец шире курсора — порог захвата и радиус удержания больше (мышь без изменений).
   const enterRadius = touch ? 48 : 30, releaseRadius = touch ? 72 : 52;
+  // 8.2.6 §4: тот же критерий, что на отпускании (точка указателя): превью и отпускание дают одну цель.
+  const between = gapParentTarget(map, layout, dragId, { x: pointer.x, y: pointer.y, width: 0, height: 0 }, enterRadius / zoom);
+  if (between) return between;
   let best: string | null = null;
   let bestScore = Infinity;
   for (const n of layout.list) {
@@ -153,6 +233,8 @@ export function placeDraggedNode(
   if (!isCenter && targetId && targetId !== map.nodes[id].parentId) {
     if (isDescendant(map.nodes, id, targetId)) return map;
     next = moveNode(map, id, targetId, targetId === map.rootId ? side === 'left' ? 'root-left' : 'root-right' : 'inside');
+    // 8.2.6 §4: на позицию отпускания среди братьев, а не в конец ветки.
+    next = insertAtDropPosition(next, targetId, id, position);
   } else if (!isCenter && map.nodes[id].parentId === map.rootId && side && side !== map.nodes[id].side) {
     next = { ...map, nodes: { ...map.nodes, [id]: { ...map.nodes[id], side } } };
   }
@@ -160,7 +242,6 @@ export function placeDraggedNode(
   const stats = computeWorkspaceStats(cleared);
   const auto = computeWorkspaceLayout(cleared, stats, undefined, cleared.appearance).nodes[id];
   if (!auto) return map;
-  const reparented = next.nodes[id]?.parentId !== map.nodes[id].parentId;
   let offset = isCenter
     ? { x: position.x + auto.width / 2, y: position.y + auto.height / 2 }
     : { x: position.x - auto.x, y: position.y - auto.y };
@@ -174,8 +255,8 @@ export function placeDraggedNode(
     nodes: { ...cleared.nodes, [id]: withNodeOffset(cleared.nodes[id], mode, offset) },
     updatedAt: new Date().toISOString(),
   };
-  // Смена родителя переносит узел в другую ветку: каскадный сдвиг соседей для такого дропа отключён.
-  if (!motion || reparented) return settleAsRendered(placed, id);
+  // 8.2.6 §4: при смене родителя соседи тоже остаются там, где их показало превью (иначе они прыгают назад на отпускании).
+  if (!motion) return settleAsRendered(placed, id);
   const final = computeWorkspaceLayout(placed, stats);
   const displaced = resolveCollisions(final, placed, id, motion);
   if (final === displaced) return settleAsRendered(placed, id);

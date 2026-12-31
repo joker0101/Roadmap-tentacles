@@ -4,6 +4,7 @@ import { MapAppearance, MindLink, MindMapDoc, NodeSide, ThemeDef } from '../type
 import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag, findMagnetTarget, findReleaseTarget, previewDragLayout } from '../utils/dragLayout';
+import { useSmoothLayout } from '../utils/dragSmooth';
 import { MapArtwork } from './MapArtwork';
 import { MapBackdrop } from './MapBackgrounds';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
@@ -168,13 +169,15 @@ export function MindCanvas(props: MindCanvasProps) {
   }, [foldAnimation?.token]);
 
   const peerDrags = usePeerDrags(map, Boolean(props.reduceMotion));
-  const liveLayout = useMemo(() => {
+  const liveTarget = useMemo(() => {
     const base = foldAnimation ? buildFoldTransitionLayout(foldAnimation.plan, foldAnimation.progress) : layout;
     if ((!drag && !peerDrags.length) || foldAnimation) return base;
     // Свой узел последним: его положение главнее чужого.
     return [...peerDrags.filter((d) => d.id !== drag?.id && base.nodes[d.id]), ...(drag ? [drag] : [])]
       .reduce((next, d) => resolveCollisions(previewDragLayout(map, next, d), map, d.id, d.motion, next), base);
   }, [map, layout, drag, foldAnimation, peerDrags]);
+  // 8.2.6 §4: соседи раздвигаются по кадрам к цели; при анимации складывания — без сглаживания (там свой прогресс).
+  const liveLayout = useSmoothLayout(liveTarget, drag?.id ?? null, Boolean(props.reduceMotion) || Boolean(foldAnimation));
 
   useEffect(() => {
     const el = containerRef.current;
