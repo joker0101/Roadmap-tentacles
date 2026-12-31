@@ -2058,10 +2058,16 @@ export function App() {
     if (list.length) addAiNodes(aiTarget, list);
   };
   /** 8.2.4: действия из ответа ИИ в чате. Возвращает строки отчёта для ленты. */
-  const runAiActions = (actions: AiAction[]): string[] => {
-    const r = applyAiActions(activeMap, actions, selectedId ?? null, (id) => ensureUnlocked(id));
+  const runAiActions = (actions: AiAction[], ctx: { allowDelete: boolean }): string[] => {
+    // 8.2.6 §2: все действия ответа — одна правка карты (один Ctrl+Z); выделение и разрешение на удаление передаются явно.
+    const r = applyAiActions(activeMap, actions, selectedId ?? null, (id) => ensureUnlocked(id), { selectedIds: multiIds, allowDelete: ctx.allowDelete });
     if (r.map !== activeMap) updateActiveMap(() => r.map, true);
     if (r.calendar) setCalendarOpen(true);
+    for (const view of r.views) {
+      if (view === 'gantt') setGanttOpen(true);
+      else if (view === 'deadlines') setDeadlinesOpen(true);
+      else setStartScreenOpen(true);
+    }
     return r.log;
   };
   /** 8.2.4: проект «с нуля», созданный ИИ по запросу в чате. */

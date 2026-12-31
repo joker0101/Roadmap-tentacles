@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Plus, Square, X } from 'lucide-react';
-import { parseActions, type AiAction } from '@/collab/ai-actions';
+import { AI_ACTION_LIMIT, isDeleteCommand, parseActions, type AiAction } from '@/collab/ai-actions';
 import { CHAT_PROMPT, type Graph, mapContext, nodeContext, PROJECT_PROMPT, parseProject, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
@@ -27,7 +27,7 @@ function loadPos(): { x: number; y: number } {
   } catch { return fallback; }
 }
 
-export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onProject, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode?: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; /** 8.2.4: теги действий; возвращает строки отчёта. */ onActions: (actions: AiAction[]) => string[]; /** 8.2.4: проект «с нуля». */ onProject: (name: string, graph: Graph) => void; onClose: () => void }) {
+export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onProject, onClose }: { map: MindMapDoc; scope: AiScope; target: string; selectedId: string | null; onNode?: (text: string, placement?: 'inside' | 'beside') => void; onTasks: (tasks: string[]) => void; /** 8.2.4: теги действий; возвращает строки отчёта. */ onActions: (actions: AiAction[], ctx: { allowDelete: boolean }) => string[]; /** 8.2.4: проект «с нуля». */ onProject: (name: string, graph: Graph) => void; onClose: () => void }) {
   const { status, check } = useAiStatus();
   const consent = useConsent(scope);
   const [turns, setTurns] = useState<Turn[]>(() => talks.get(scope.id) ?? []);
@@ -76,10 +76,12 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
     const note = (line: string) => setTurns((t) => [...t, { id: next++, role: 'assistant', content: line, secret: false }]);
     const keep = () => {
       if (!got.trim()) return;
-      const parsed = opts.summary ? { text: got.trim(), actions: [] as AiAction[] } : parseActions(got.trim());
+      const parsed = opts.summary ? { text: got.trim(), actions: [] as AiAction[], dropped: 0 } : parseActions(got.trim());
       const shown = parsed.text;
       // Теги действий применяем сразу; создание проекта — отдельным запросом, после ответа.
-      const done = parsed.actions.length ? handlers.current.onActions(parsed.actions.filter((a) => a.type !== 'create_project')) : [];
+      // 8.2.6 §2: удаление — только если пользователь в этом сообщении прямо его попросил.
+      const done = parsed.actions.length ? handlers.current.onActions(parsed.actions.filter((a) => a.type !== 'create_project'), { allowDelete: isDeleteCommand(ask.content) }) : [];
+      if (parsed.dropped) done.push(`Не применено: ${parsed.dropped} (неизвестное действие или сверх лимита ${AI_ACTION_LIMIT} действий)`);
       const projects = parsed.actions.filter((a): a is Extract<AiAction, { type: 'create_project' }> => a.type === 'create_project');
       const items = !opts.summary && !parsed.actions.length ? replyTasks(shown) : [];
       if (shown || done.length) setTurns((t) => [...t, { id: next++, role: 'assistant', content: shown, secret: consent, offer: items.length ? { items, state: 'open' } : undefined, done: done.length ? done : undefined }]);
@@ -88,7 +90,7 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
     try {
       const today = new Date().toLocaleDateString('ru-RU');
       // 8.2.4: ассистент всегда видит всю карту; «О выбранном» добавляет подробности выбранного узла сверху.
-      const context = (about && selectedId ? `Вопрос о выбранном узле:\n${nodeContext(map, selectedId, consent)}\n\n` : '') + mapContext(map, consent, today);
+      const context = (about && selectedId ? `Вопрос о выбранном узле:\n${nodeContext(map, selectedId, consent)}\n\n` : '') + mapContext(map, consent, today, undefined, selectedId);
       await askAi({ kind: 'chat', purpose: opts.summary ? 'summary' : 'chat', scope, content: consent, signal: ctl.signal, onText: (all) => { got = all; setLive(all); },
         messages: [{ role: 'system', content: `${CHAT_PROMPT}\n\n${context}` }, ...past.map((t) => ({ role: t.role, content: t.prompt ?? t.content })), { role: 'user', content: opts.prompt ?? (opts.summary ? SUMMARY_PROMPT : ask.content) }] });
       if (!got.trim()) throw new Error('ИИ вернул пустой ответ. Повторите вопрос.');
