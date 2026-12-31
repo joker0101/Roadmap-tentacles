@@ -166,7 +166,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     >
       {item(touch ? 'Редактировать' : 'Изменить текст', <Pencil className="h-3.5 w-3.5" />, onEdit, touch ? undefined : 'Пробел')}
       {onAddTask && item('Добавить задачу', <CheckSquare className="h-3.5 w-3.5" />, onAddTask)}
-      {item('Добавить ветку', <GitBranchPlus className="h-3.5 w-3.5" />, onAddChild, 'Tab')}
+      {node.kind !== 'sticker' && item('Добавить ветку', <GitBranchPlus className="h-3.5 w-3.5" />, onAddChild, 'Tab')}
       {!isRoot && <>
         {item('Добавить сверху', <ArrowUp className="h-3.5 w-3.5" />, onAddSiblingBefore, 'Shift+Enter')}
         {item('Добавить снизу', <ArrowDown className="h-3.5 w-3.5" />, onAddSibling, 'Enter')}
@@ -242,7 +242,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       {sep}
       {item('🧠 Развить с ИИ', <Brain className="h-3.5 w-3.5" />, onAi)}
-      {onAiBuild && item('Мозговой штурм', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('brainstorm'))}
+      {onAiBuild && node.kind !== 'sticker' && item('Мозговой штурм', <Brain className="h-3.5 w-3.5" />, () => onAiBuild('brainstorm'))}
       {onDescribe && item('Описание и задачи с ИИ', <Brain className="h-3.5 w-3.5" />, onDescribe)}
       {item('🎨 Иконка', <Palette className="h-3.5 w-3.5" />, onIcon)}
       {item('Перевести узел', <Globe className="h-3.5 w-3.5" />, () => onTranslate('node'))}

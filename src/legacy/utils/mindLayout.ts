@@ -332,12 +332,26 @@ function getTypography(depth: number, device: LayoutDevice = 'desktop') {
   return { fontSize: 12.5, fontWeight: 400, lineHeight: 16.5, maxWidth: 235, underlineWidth: 1.5 };
 }
 
-/** 8.2.6 §8: высота блока предложений стикера (показываются первые 6 строк и счётчик «ещё N»). */
+/** 8.2.6 §8: стикер. Текст переносится по ширине записки (как у узлов), видно до STICKER_MAX_LINES строк, дальше «ещё N». */
+export const STICKER_FONT_SIZE = 11;
 export const STICKER_LINE_H = 14;
-export const STICKER_SHOWN = 6;
-export function stickerBlockHeight(items?: string[]): number {
-  if (!items?.length) return 0;
-  return 10 + Math.min(items.length, STICKER_SHOWN) * STICKER_LINE_H + (items.length > STICKER_SHOWN ? STICKER_LINE_H : 0);
+export const STICKER_MAX_LINES = 9;
+export const STICKER_MIN_W = 240;
+export const STICKER_PAD = 12;
+
+/** Строки записки: каждое предложение переносится по доступной ширине. Детерминировано для раскладки и отрисовки. */
+export function stickerLines(items: string[] | undefined, width: number): string[] {
+  if (!items?.length) return [];
+  const maxWidth = Math.max(40, width - 2 * STICKER_PAD);
+  const out: string[] = [];
+  for (const item of items) out.push(...measureWrappedText(item, STICKER_FONT_SIZE, 500, maxWidth).lines);
+  return out;
+}
+
+/** Высота блока записки по числу строк (включая строку «ещё N»). */
+export function stickerBlockHeight(lineCount: number): number {
+  if (lineCount <= 0) return 0;
+  return 12 + Math.min(lineCount, STICKER_MAX_LINES) * STICKER_LINE_H + (lineCount > STICKER_MAX_LINES ? STICKER_LINE_H : 0);
 }
 
 function computeMetrics(
@@ -384,12 +398,13 @@ function computeMetrics(
   const padTop = depth === 1 ? 6 : 4;
   const padBottom = depth === 1 ? 8 : 6;
   // 8.08: на телефоне и планшете узел всегда не ниже минимума (60 / 48), даже с кольцом.
-  const stickerH = node.kind === 'sticker' ? stickerBlockHeight(node.stickerItems) : 0;
+  // Стикер: записка шириной не меньше STICKER_MIN_W; предложения переносятся по этой ширине.
+  const isSticker = node.kind === 'sticker';
+  const finalWidth = isSticker ? Math.max(width, STICKER_MIN_W) : width;
+  const stickerH = isSticker ? stickerBlockHeight(stickerLines(node.stickerItems, finalWidth).length) : 0;
   const height = Math.max(device === 'desktop' ? (ring ? ringSize + 8 : minH) : Math.max(minH, ring ? ringSize + 8 : 0), measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight + stickerH;
-  // Стикер шире своих строк: иначе предложения обрезаются.
-  const stickerW = stickerH ? 200 : 0;
 
-  return { ...typo, lines: measured.lines, width: Math.max(width, stickerW), height, thumbHeight };
+  return { ...typo, lines: measured.lines, width: finalWidth, height, thumbHeight };
 }
 
 function getHorizontalGap(parentDepth: number): number {

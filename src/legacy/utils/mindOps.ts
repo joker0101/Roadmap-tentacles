@@ -42,8 +42,11 @@ export function getNodeDepth(nodes: Record<string, MindNode>, id: string): numbe
 export const getNodeLevel = (nodes: Record<string, MindNode>, id: string): number => getNodeDepth(nodes, id) + 1;
 
 /** Можно ли создать ветку под узлом: узел существует и его уровень ниже MAX_DEPTH. */
+/** 8.2.6 §8: стикер — лист; к нему не добавляются ветки, подзадачи и штурм. */
+export const isStickerNode = (node: MindNode | undefined) => node?.kind === 'sticker';
+
 export function canAddChild(nodes: Record<string, MindNode>, parentId: string): boolean {
-  return Boolean(nodes[parentId]) && getNodeLevel(nodes, parentId) < MAX_DEPTH;
+  return Boolean(nodes[parentId]) && !isStickerNode(nodes[parentId]) && getNodeLevel(nodes, parentId) < MAX_DEPTH;
 }
 
 function pickNextRootColor(map: MindMapDoc, id = map.rootId): BranchColorId {

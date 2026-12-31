@@ -76,6 +76,7 @@ import {
   duplicateNodeSubtree,
   reorderSibling,
   setBranchCollapsedDeep,
+  isStickerNode,
 } from './utils/mindOps';
 import {
   computeWorkspaceLayout,
@@ -2096,6 +2097,8 @@ export function App() {
       showToast(`Карта создана: ${made.map.title}${made.cut ? ` · обрезано по глубине ${MAX_DEPTH}: ${made.cut} узл.` : ''}`, 'success'); return;
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
+    // 8.2.6 §8: к стикеру ИИ-результат не прикрепляется (стикер — лист).
+    if (isStickerNode(activeMap.nodes[target]) && !result.placement) { showToast('К стикеру ветки не прикрепляются', 'error'); setBuildAi(null); return; }
     // 8.08 (п.4): «От ветки» — корни графа становятся соседями узла под его родителем; у центра родителя нет — ветви центра.
     const parentOfTarget = activeMap.nodes[target].parentId;
     const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;

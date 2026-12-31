@@ -27,6 +27,33 @@ assert.equal(s[0].n, 2, 'в стикере только отмеченные и�
 assert.ok(!(await nodeTexts()).some((t) => t.includes('\n')), 'текст узла не склеен');
 assert.ok((await nodeTexts()).includes('Стикер · 2'), 'подпись узла — краткая');
 
+// 1б) Текст записки помещается: каждая строка внутри жёлтого прямоугольника (по BBox в SVG).
+const fit = await page.evaluate(() => {
+  const g = document.querySelector('[data-sticker-items]');
+  const rect = g.querySelector('rect');
+  const R = rect.getBBox();
+  const texts = [...g.querySelectorAll('text')].map((t) => t.getBBox());
+  return { right: R.x + R.width, bottom: R.y + R.height, worst: Math.max(...texts.map((b) => b.x + b.width)), bottomText: Math.max(...texts.map((b) => b.y + b.height)), n: texts.length };
+});
+assert.ok(fit.worst <= fit.right + 0.5, `текст не выходит за записку: ${fit.worst.toFixed(1)} > ${fit.right.toFixed(1)}`);
+assert.ok(fit.bottomText <= fit.bottom + 0.5, `строки не выходят снизу: ${fit.bottomText.toFixed(1)} > ${fit.bottom.toFixed(1)}`);
+
+// 1в) У стикера нет «+» для подзадач и нет пунктов «Добавить ветку» / «Мозговой штурм» в меню.
+const hasPlus = await page.evaluate(() => {
+  const g = document.querySelector('[data-sticker-items]').closest('[data-node-id]');
+  return [...g.querySelectorAll('[aria-label]')].some((e) => /Добавить/.test(e.getAttribute('aria-label')));
+});
+assert.equal(hasPlus, false, 'у стикера нет кнопки «+»');
+await page.evaluate(() => document.querySelector('[data-sticker-items]').closest('[data-node-id]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 })));
+await pause(300);
+const menuText = await page.evaluate(() => [...document.querySelectorAll('[role="menu"], [role="menuitem"], button')].map((b) => b.innerText).join('|'));
+assert.ok(!menuText.includes('Добавить ветку') && !menuText.includes('Мозговой штурм'), 'в меню стикера нет веток и штурма');
+await page.keyboard.press('Escape'); await pause(200);
+// Tab (добавить ветку) у выбранного стикера не создаёт узла.
+await d.selectNode('Стикер · 2'); const countBefore = (await nodeTexts()).length;
+await page.keyboard.press('Tab'); await pause(400);
+assert.equal((await nodeTexts()).length, countBefore, 'Tab не добавляет ветку к стикеру');
+
 // 2) Драг: стикер перемещается (узел — обычный, перетаскиваемый).
 const pos = () => page.evaluate(() => { const g = document.querySelector('[data-sticker-items]').closest('[data-node-id]'); return { x: +g.dataset.nodeX, y: +g.dataset.nodeY, id: g.dataset.nodeId }; });
 const before = await pos();

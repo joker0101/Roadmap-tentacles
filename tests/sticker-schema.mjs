@@ -5,7 +5,9 @@ register();
 const env = await import('../src/collab/crypto/envelope.ts');
 const { docSchema, mutationSchema } = await import('../src/collab/document.ts');
 const { attachSticker, stickerItemsFrom, STICKER_MAX_ITEMS, STICKER_MAX_ITEM } = await import('../src/legacy/utils/aiBuild.ts');
-const { stickerBlockHeight } = await import('../src/legacy/utils/mindLayout.ts');
+const { stickerBlockHeight, stickerLines, STICKER_MAX_LINES, STICKER_LINE_H } = await import('../src/legacy/utils/mindLayout.ts');
+const { canAddChild, isStickerNode } = await import('../src/legacy/utils/mindOps.ts');
+const { findMagnetTarget } = await import('../src/legacy/utils/dragLayout.ts');
 await env.cryptoReady();
 
 const key = crypto.getRandomValues(new Uint8Array(32));
@@ -67,10 +69,27 @@ assert.equal(added.kind, 'sticker'); assert.deepEqual(added.stickerItems, items)
 assert.equal(added.text, 'Стикер · 5', 'подпись узла — краткая, без списка');
 assert.equal(attachSticker(map, 'r', []), map, 'без предложений стикер не создаётся');
 
-// 6) Высота блока: 6 строк показываются, дальше «ещё N».
-assert.equal(stickerBlockHeight(undefined), 0);
-assert.equal(stickerBlockHeight(['a']), 10 + 14);
-assert.equal(stickerBlockHeight(Array(6).fill('a')), 10 + 6 * 14);
-assert.equal(stickerBlockHeight(Array(7).fill('a')), 10 + 6 * 14 + 14);
+// 6) Высота блока: по числу строк; больше STICKER_MAX_LINES — строка «ещё N».
+assert.equal(stickerBlockHeight(0), 0);
+assert.equal(stickerBlockHeight(1), 12 + STICKER_LINE_H);
+assert.equal(stickerBlockHeight(STICKER_MAX_LINES), 12 + STICKER_MAX_LINES * STICKER_LINE_H);
+assert.equal(stickerBlockHeight(STICKER_MAX_LINES + 1), 12 + (STICKER_MAX_LINES + 1) * STICKER_LINE_H);
+// Перенос: длинное предложение даёт несколько строк, ни одна не шире записки (проверка по ширине шрифта).
+const longLines = stickerLines(['Внедрение многоязычной поддержки интерфейса и документации для всех регионов работы'], 240);
+assert.ok(longLines.length >= 2, `длинное предложение переносится: ${longLines.length} стр.`);
+
+// 7) Стикер — лист: к нему нельзя добавить ветку, и магнит его не выбирает целью.
+const leafNodes = { r: { id: 'r', parentId: null, text: 'Штурм', children: ['s'], status: 'none' }, s: { id: 's', parentId: 'r', text: 'Стикер · 2', children: [], status: 'none', kind: 'sticker', stickerItems: items.slice(0, 2) } };
+assert.equal(isStickerNode(leafNodes.s), true);
+assert.equal(canAddChild(leafNodes, 's'), false, 'к стикеру ветки не добавляются');
+assert.equal(canAddChild(leafNodes, 'r'), true, 'к обычному узлу — можно');
+const dragNode = { id: 'x', parentId: 'r', text: 'Ветка', children: [], status: 'none' };
+const leafMap = { id: 'm', title: 'Штурм', rootId: 'r', layout: 'balanced', links: [], updatedAt: '', nodes: { ...leafNodes, x: dragNode } };
+leafMap.nodes.r = { ...leafMap.nodes.r, children: ['s', 'x'] };
+const box = (id, x) => ({ id, x, y: 0, width: 200, height: 60, depth: 1, parentId: 'r' });
+const layout = { list: [box('s', 0), box('x', 600)], nodes: {} };
+for (const n of layout.list) layout.nodes[n.id] = n;
+const inside = { x: 100, y: 30 }; // указатель строго на теле стикера
+assert.equal(findMagnetTarget(leafMap, layout, 'x', inside, 1, null, false), null, 'магнит не выбирает стикер целью, даже с указателем на теле');
 
 console.log('OK: стикер — схема (лимиты 100×400), шифрование и открытие, мутации, создание, высота блока');
