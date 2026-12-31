@@ -25,6 +25,7 @@ import { CalendarView, type CalendarSource } from './CalendarView';
 import { MAP_TEMPLATES, templateBranches, type TemplateId } from '../data/mapTemplates';
 import { TentaclesLogo } from './EuropaLogo';
 import { playSound } from '../utils/sound';
+import { MusicControl } from './MusicControl';
 import { mapBadge } from '@/collab/map-status';
 import { claimInviteKey } from '@/collab/client/invite-key';
 import { api, sendJson } from '@/collab/client/api';
@@ -998,6 +999,11 @@ export function StartScreen({
                 Интерактивное пространство для ваших идей
               </p>
             </div>
+          </div>
+
+          {/* 8.2.6 §7: кнопка музыки с эквалайзером и подписью */}
+          <div className="flex shrink-0 items-center justify-center">
+            <MusicControl variant="start" accent="#38bdf8" textColor="#dbeafe" textMuted="#9cc2e8" surface="rgba(16,31,59,0.85)" />
           </div>
 
           {/* Right: Coming soon / future updates */}

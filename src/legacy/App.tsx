@@ -45,6 +45,8 @@ import {
   Grid3x3,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
+import { initMusic, musicPulse } from './utils/music/engine';
+import { MusicControl } from './components/MusicControl';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
 import {
   BRANCH_COLORS,
@@ -114,7 +116,7 @@ import { addTreeNodes, applyAiActions } from './utils/aiActions';
 import { type AiAction, AI_TEXTS_LIMIT, dropEcho, type TaskTreeItem } from '@/collab/ai-actions';
 import type { Graph } from '@/collab/ai-text';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
-import { addLinks, attachGraph, attachGraphReport, attachList, mapFromGraphReport } from './utils/aiBuild';
+import { addLinks, attachGraph, attachGraphReport, attachList, attachSticker, mapFromGraphReport, stickerItemsFrom } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
 import { requestNewTaskFocus } from './components/NodeTasks';
 import { IconDialog } from './components/IconPicker';
@@ -424,6 +426,8 @@ export function App() {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+  // 8.2.6 §7: музыка — отдельный канал; подписка на активность один раз.
+  useEffect(() => { initMusic(); }, []);
   const toggleSound = useCallback(() => {
     setSoundMutedState((m) => { const next = !m; setSoundMuted(next); if (!next) playSound('toggle'); return next; });
   }, []);
@@ -435,8 +439,8 @@ export function App() {
 
   const showToast = useCallback(
     (message: string, tone: ToastState['tone'] = 'info', canUndo = false) => {
-      if (tone === 'error') playSound('error');
-      else if (tone === 'success') playSound('save');
+      if (tone === 'error') { playSound('error'); musicPulse('error'); }
+      else if (tone === 'success') { playSound('save'); musicPulse('edit'); }
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       const id = Date.now();
       setToast({ id, message, tone, canUndo });
@@ -2101,10 +2105,13 @@ export function App() {
     const cutDepth = graph ? attachGraphReport(activeMap, attachTo, graph).cut : 0;
     if (graph) updateActiveMap((m) => attachGraph(m, attachTo, graph));
     // 8.2.4: идеи штурма — дочерние узлы (не пункты чеклиста). Стикер штурма — отдельный шаг.
-    if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
+    if (result.texts && result.asSticker) updateActiveMap((m) => attachSticker(m, target, result.texts!));
+    else if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
     playSound('add'); pinNode(target); setBuildAi(null);
     // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
-    showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
+    // 8.2.6 §8: стикер — отдельный тост, отмена (Ctrl+Z) доступна.
+    if (result.asSticker) showToast(`Стикер создан: ${stickerItemsFrom(result.texts ?? []).length} предложений`, 'success', true);
+    else showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
@@ -2809,6 +2816,8 @@ export function App() {
         >
           {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
         </button>
+
+        <MusicControl variant="pill" accent={theme.accent} textColor={theme.text} textMuted={theme.textMuted} surface={theme.surface} />
 
         <button
           type="button"
