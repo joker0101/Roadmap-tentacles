@@ -123,7 +123,9 @@ export interface MindNode {
   /** Optional estimate in hours */
   hours?: number;
   /** Semantic category tag for lightweight filtering (e.g. "3d", "texturing") */
-  kind?: '3d' | 'texturing' | 'spec' | 'conflict' | 'evolution' | 'group';
+  kind?: '3d' | 'texturing' | 'spec' | 'conflict' | 'evolution' | 'group' | 'sticker';
+  /** 8.2.6 §8: предложения стикера штурма (≤100 строк, каждая ≤400 символов). Только у kind === 'sticker'. */
+  stickerItems?: string[];
 }
 
 export interface MindLink {

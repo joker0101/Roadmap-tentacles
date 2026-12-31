@@ -36,7 +36,9 @@ const nodeSchema = z.looseObject({
   tasks: z.array(taskSchema).max(200).optional(), dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), assigneeId: z.uuid().optional(),
   collapsed: z.boolean().optional(), offset: offset.optional(), layoutOffsets: z.partialRecord(directional, offset).optional(), note: secret(14000).optional(),
   meta: secret(240).optional(), hours: z.number().min(0).max(100000).optional(),
-  kind: z.enum(['3d', 'texturing', 'spec', 'conflict', 'evolution', 'group']).optional(),
+  kind: z.enum(['3d', 'texturing', 'spec', 'conflict', 'evolution', 'group', 'sticker']).optional(),
+  // 8.2.6 §8: стикер штурма. Открыто — массив строк (≤100 по ≤400); зашифровано — шифртекст всего массива.
+  stickerItems: (z.union([z.array(z.string().max(400)).max(100), sealed(120_000)]) as unknown as z.ZodType<string[]>).optional(),
 });
 const links = z.array(z.object({ id: safeId, fromId: safeId, toId: safeId, label: secret(140).optional(), color: hue.optional() })).max(2000);
 export const appearanceSchema = z.looseObject({

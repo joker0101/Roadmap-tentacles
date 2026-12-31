@@ -85,6 +85,28 @@ export function mapFromGraph(name: string, graph: Graph, center = false): MindMa
   return mapFromGraphReport(name, graph, center).map;
 }
 
+/** 8.2.6 §8: стикер штурма — один дочерний узел kind 'sticker' со списком предложений (не склеивается в text). */
+export const STICKER_MAX_ITEMS = 100;
+export const STICKER_MAX_ITEM = 400;
+export function stickerItemsFrom(texts: string[]): string[] {
+  return texts.map((t) => t.trim().slice(0, STICKER_MAX_ITEM)).filter(Boolean).slice(0, STICKER_MAX_ITEMS);
+}
+export function attachSticker(map: MindMapDoc, parentId: string, texts: string[]): MindMapDoc {
+  const items = stickerItemsFrom(texts);
+  const parent = map.nodes[parentId];
+  if (!parent || !items.length) return map;
+  const id = newId();
+  return {
+    ...map,
+    updatedAt: new Date().toISOString(),
+    nodes: {
+      ...map.nodes,
+      [parentId]: { ...parent, children: [...parent.children, id] },
+      [id]: { id, parentId, text: `Стикер · ${items.length}`, children: [], status: 'none', kind: 'sticker', stickerItems: items },
+    },
+  };
+}
+
 /** Плоский список веток под узлом (мозговой штурм). */
 export function attachList(map: MindMapDoc, parentId: string, texts: string[]): MindMapDoc {
   const graph: Graph = { roots: texts.map((text, i) => ({ id: `s${i}`, text, days: null, tasks: [], children: [] })), links: [] };

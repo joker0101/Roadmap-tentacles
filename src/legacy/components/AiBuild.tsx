@@ -14,7 +14,7 @@ import { AiState, ConsentSwitch } from './AiParts';
 export type BuildKind = 'develop' | 'project' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
-export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean; placement?: Placement };
+export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean; asSticker?: boolean; placement?: Placement };
 /** 8.08 (п.4): inside — корни графа подзадачами выбранного узла; beside — соседями узла под его родителем. */
 export type Placement = 'inside' | 'beside';
 
@@ -286,6 +286,7 @@ export function AiBuild({ kind, node, map, initial = '', scope, auto = false, on
           {kind === 'names' && <button type="button" data-testid="ai-build-more" disabled={busy} onClick={() => { void run(); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px] hover:bg-white/5 disabled:opacity-40">Ещё варианты</button>}
           {kind !== 'names' && <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={picked.size === 0} onClick={apply}>{apply2} ({picked.size})</button>
+            {kind === 'brainstorm' && <button type="button" data-testid="ai-build-sticker" className="rounded-xl border border-amber-300/50 bg-amber-300/10 px-3 py-2 text-[12.5px] font-semibold text-amber-100 hover:bg-amber-300/20 disabled:opacity-40" disabled={parsed.items.length === 0} title={picked.size ? 'Стикер из отмеченных идей' : 'Отметок нет — в стикер попадут все показанные идеи'} onClick={() => onApply({ kind, texts: picked.size ? [...picked].map((i) => parsed.items[i]).filter(Boolean) : parsed.items, asSticker: true })}>Создать стикер с предложениями</button>}
             <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px] font-semibold hover:bg-white/5">Отменить</button>
           </div>}
         </div>}

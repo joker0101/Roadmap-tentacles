@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
-import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
+import { LayoutEdge, LayoutNode, MindLayoutResult, STICKER_LINE_H, STICKER_SHOWN, stickerBlockHeight, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
 import { buildOrthogonalBranch } from '../utils/blueprintRoute';
@@ -311,6 +311,23 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
                 {n.lines.map((line, i) => <div key={i}>{line}</div>)}
               </div>
             </foreignObject>}
+          {/* 8.2.6 §8: стикер — жёлтая записка с предложениями внизу узла (высота уже в раскладке). */}
+          {!editing && n.node.kind === 'sticker' && n.node.stickerItems?.length ? (() => {
+            const items = n.node.stickerItems;
+            const h = stickerBlockHeight(items);
+            const top = n.y + n.height - h + 4;
+            const shown = items.slice(0, STICKER_SHOWN).map((t) => (t.length > 34 ? `${t.slice(0, 33)}…` : t));
+            return (
+              <g pointerEvents="none" data-sticker-items={items.length}>
+                <title>{items.join('\n')}</title>
+                <rect x={n.x + 6} y={top} width={n.width - 12} height={h - 8} rx={6} fill="#fde68a" stroke="#ca8a04" strokeOpacity={0.6} />
+                {shown.map((t, i) => (
+                  <text key={i} x={n.x + 12} y={top + 14 + i * STICKER_LINE_H} fontSize={11} fill="#422006">{t}</text>
+                ))}
+                {items.length > STICKER_SHOWN && <text x={n.x + 12} y={top + 14 + STICKER_SHOWN * STICKER_LINE_H} fontSize={11} fill="#713f12">ещё {items.length - STICKER_SHOWN}</text>}
+              </g>
+            );
+          })() : null}
             {events && (hidden || controls) && n.node.children.length > 0 && <SvgControl x={n.outX + (n.side === 'left' ? -11 : 11)} y={controlY} r={10} label={hidden ? `Развернуть: ${n.node.text}` : `Свернуть: ${n.node.text}`} onClick={() => events.onCollapse(n.id)} color={color} fill={hidden ? color : theme.canvasBg}>
               {hidden ? <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="600" fill={theme.isDark ? '#0b1420' : '#ffffff'} stroke="none">{n.hiddenDescendants}</text> : <g transform="translate(-5 -5)"><Minus size={10} /></g>}
             </SvgControl>}
