@@ -37,7 +37,7 @@ assert.match(subtasksSent.body.messages[0].content, /\[id [^\],]+/, 'в конт
 // 2. Неясный запрос: уточняющий вопрос, карта не меняется.
 const before = names.length;
 await ask('добавь подзадачи');
-assert.match(await lastReply(), /Какие подзадачи/, 'нет уточняющего вопроса');
+{ const lr = await lastReply(); assert.match(lr, /Какие подзадачи/, `нет уточняющего вопроса: ${lr.slice(0,200)}`); }
 assert.equal((await nodeTexts()).length, before, 'карта изменилась по неясному запросу');
 
 // 3. Переименование, статус, срок, календарь.

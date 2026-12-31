@@ -17,6 +17,16 @@ function answer(path, b) {
     const selId = sysCtx.match(/Вопрос о выбранном узле:\nУзел: [^\n]*?\[id ([^,\]]+)/)?.[1];
     const act = (actions, text = '') => `${text}\n\`\`\`json\n${JSON.stringify({ actions })}\n\`\`\``;
     if (/^Создай проект:/.test(lastUserText.trim())) return act([{ type: 'create_project', name: 'Сайт выставки', description: 'Лендинг и заявки' }], 'Создаю проект.');
+    // 8.2.6 приёмка §1: «создай N задач» — режимы прозы, битого блока и повтора (tests/ai-create-retry-ui.mjs).
+    const retryAsk = /Повтори ответ СТРОГО/.test(lastUserText);
+    const origUser = [...b.messages].filter((m) => m.role === 'user').at(retryAsk ? -2 : -1)?.content ?? '';
+    if (/созда/i.test(origUser) && /^создай \d+ задач/i.test(origUser) && /^(prose-retry|prose-always|broken-first)$/.test(state.mode)) {
+      const nums = origUser.match(/\d+/g) ?? [];
+      if (retryAsk && state.mode !== 'prose-always') return act([{ type: 'add_subtasks', parentId: selId, texts: nums.map((n) => `Задача ${n}`) }], 'Добавляю задачи.');
+      if (state.mode === 'broken-first' && !retryAsk) return 'Добавляю задачи.\n```json\n{"actions":[{"type":"add_subtasks","parentId":"' + (selId ?? '') + '","texts":["Задача 1"\n```';
+      // Прозовый ответ: вводные и нумерованные мета-строки, без блока действий.
+      return 'Вы правы, я ошибся в формате ответа. Давайте исправимся.\n\n1. Я подготовил план из ' + nums.length + ' задач, разбитых на блоки.\n2. Понял, сейчас создам.\n3. Подготовить площадку для сборки\n4. Разработать конвейер сборки';
+    }
     if (/добавь подзадачи/i.test(lastUserText)) {
       const nums = lastUserText.match(/\d+/g);
       if (!selId) return 'К какой задаче добавить подзадачи? Выберите задачу на карте.';

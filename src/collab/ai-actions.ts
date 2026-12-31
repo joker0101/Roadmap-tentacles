@@ -139,22 +139,29 @@ export function validAction(raw: unknown): AiAction | null {
 const BLOCK = /```(?:json|actions)?\s*\n?([\s\S]*?)```/gi;
 
 /** Разбор ответа: текст без блока действий и список корректных действий. */
-export function parseActions(raw: string): { text: string; actions: AiAction[]; invalid: number; dropped: number } {
+export function parseActions(raw: string): { text: string; actions: AiAction[]; invalid: number; dropped: number; broken: number } {
   const actions: AiAction[] = [];
-  let invalid = 0, text = raw;
+  let invalid = 0, broken = 0, text = raw;
   for (const m of raw.matchAll(BLOCK)) {
-    if (!/"actions"\s*:/.test(m[1])) continue;
+    const body = m[1];
+    // 8.2.6 приёмка §1: блок, похожий на действия, но не разбираемый, — отброшен и посчитан (не молча).
+    const looksLikeActions = /"actions"\s*:/.test(body) || /"type"\s*:\s*"(create_|add_|rename|set_|move_|delete_|open_|add_link)/.test(body);
+    if (!looksLikeActions) continue;
     text = text.replace(m[0], '');
     let data: unknown = null;
-    try { data = JSON.parse(m[1].trim()); } catch { data = null; }
-    const list = data && typeof data === 'object' && Array.isArray((data as { actions?: unknown }).actions) ? (data as { actions: unknown[] }).actions : [];
+    try { data = JSON.parse(body.trim()); } catch { data = null; }
+    // Объекты-действия без обёртки {"actions":[…]} тоже принимаем.
+    const list: unknown[] | null = Array.isArray(data) ? data
+      : data && typeof data === 'object' && Array.isArray((data as { actions?: unknown }).actions) ? (data as { actions: unknown[] }).actions
+      : data && typeof data === 'object' && typeof (data as { type?: unknown }).type === 'string' ? [data] : null;
+    if (!list) { broken += 1; continue; }
     for (const item of list) {
       const ok = validAction(item);
       if (ok) actions.push(ok); else invalid += 1;
     }
   }
   // 8.2.6 §2: отброшенное — и неизвестное, и сверх лимита. Пользователь видит число в отчёте, а не молчаливую обрезку.
-  return { text: text.replace(/\n{3,}/g, '\n\n').trim(), actions: actions.slice(0, AI_ACTION_LIMIT), invalid, dropped: invalid + Math.max(0, actions.length - AI_ACTION_LIMIT) };
+  return { text: text.replace(/\n{3,}/g, '\n\n').trim(), actions: actions.slice(0, AI_ACTION_LIMIT), invalid, dropped: invalid + Math.max(0, actions.length - AI_ACTION_LIMIT), broken };
 }
 
 /** Дерево задач от ИИ: задача → подзадачи 1 ур. → подзадачи 2 ур. Глубже двух не берём. */

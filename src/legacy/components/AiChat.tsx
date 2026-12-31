@@ -10,7 +10,7 @@ function CreatorIcon({ id }: { id: 'mail' | 'youtube' | 'rutube' | 'vk' }) {
   if (id === 'rutube') return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="#00b2ff" /><text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fill="#fff" fontFamily="Arial">R</text></svg>;
   return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="#0077ff" /><text x="12" y="16" textAnchor="middle" fontSize="9" fontWeight="700" fill="#fff" fontFamily="Arial">VK</text></svg>;
 }
-import { CHAT_PROMPT, type Graph, mapContext, nodeContext, PROJECT_PROMPT, parseProject, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
+import { ACTIONS_ONLY_PROMPT, CHAT_PROMPT, CREATE_INTENT, type Graph, mapContext, nodeContext, PROJECT_PROMPT, parseProject, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
 import { rawApi } from '@/collab/client/raw-api';
@@ -86,19 +86,23 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
     const past = turns.filter((t) => consent || !t.secret).slice(-30);
     const ask: Turn = { id: next++, role: 'user', content: text.trim(), secret: false, prompt: opts.prompt };
     const ctl = new AbortController(); stop.current = ctl; setTurns((t) => [...t, ask]); setDraft(''); setError(''); setLive('');
+    // 8.2.6 приёмка §1: запрос на создание без блока действий — один повтор только за блоком; без результата — честное сообщение.
+    const creating = !opts.summary && !opts.prompt && CREATE_INTENT.test(ask.content);
     let got = '';
     // 8.2.4: строка без вопроса — отчёт в ленту (только для ответов, не для сводки).
     const note = (line: string) => setTurns((t) => [...t, { id: next++, role: 'assistant', content: line, secret: false }]);
-    const keep = () => {
-      if (!got.trim()) return;
-      const parsed = opts.summary ? { text: got.trim(), actions: [] as AiAction[], dropped: 0 } : parseActions(got.trim());
-      const shown = parsed.text;
+    const keep = (answer: string, failedCreate: boolean, lostBlocks = 0) => {
+      const parsed = opts.summary ? { text: answer, actions: [] as AiAction[], dropped: 0, broken: 0 } : parseActions(answer);
       // Теги действий применяем сразу; создание проекта — отдельным запросом, после ответа.
       // 8.2.6 §2: удаление — только если пользователь в этом сообщении прямо его попросил.
       const done = parsed.actions.length ? handlers.current.onActions(parsed.actions.filter((a) => a.type !== 'create_project'), { allowDelete: isDeleteCommand(ask.content) }) : [];
       if (parsed.dropped) done.push(`Не применено: ${parsed.dropped} (неизвестное действие или сверх лимита ${AI_ACTION_LIMIT} действий)`);
+      const broken = parsed.broken + lostBlocks;
+      if (broken) done.push(`Не распознано блоков действий: ${broken} — отброшены, карта не изменена этими блоками`);
       const projects = parsed.actions.filter((a): a is Extract<AiAction, { type: 'create_project' }> => a.type === 'create_project');
-      const items = !opts.summary && !parsed.actions.length ? replyTasks(shown) : [];
+      // Кнопка из прозы — только для явного списка и без применённых действий.
+      const items = !opts.summary && !failedCreate && !parsed.actions.length ? replyTasks(parsed.text) : [];
+      const shown = failedCreate ? 'Не получилось создать задачи: ИИ не вернул действия. Попробуйте ещё раз.' : parsed.text;
       if (shown || done.length) setTurns((t) => [...t, { id: next++, role: 'assistant', content: shown, secret: consent, offer: items.length ? { items, state: 'open' } : undefined, done: done.length ? done : undefined }]);
       for (const p of projects) void makeProject(p, ctl.signal, note);
     };
@@ -106,11 +110,29 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
       const today = new Date().toLocaleDateString('ru-RU');
       // 8.2.4: ассистент всегда видит всю карту; «О выбранном» добавляет подробности выбранного узла сверху.
       const context = (about && selectedId ? `Вопрос о выбранном узле:\n${nodeContext(map, selectedId, consent)}\n\n` : '') + mapContext(map, consent, today, undefined, selectedId);
-      await askAi({ kind: 'chat', purpose: opts.summary ? 'summary' : 'chat', scope, content: consent, signal: ctl.signal, onText: (all) => { got = all; setLive(all); },
-        messages: [{ role: 'system', content: `${CHAT_PROMPT}\n\n${context}` }, ...past.map((t) => ({ role: t.role, content: t.prompt ?? t.content })), { role: 'user', content: opts.prompt ?? (opts.summary ? SUMMARY_PROMPT : ask.content) }] });
-      if (!got.trim()) throw new Error('ИИ вернул пустой ответ. Повторите вопрос.');
-      keep();
-    } catch (e) { keep(); if (!isStopped(e)) { setError(e instanceof Error ? e.message : 'ИИ не ответил.'); void check(); } }
+      const system = { role: 'system' as const, content: `${CHAT_PROMPT}\n\n${context}` };
+      const history = past.map((t) => ({ role: t.role, content: t.prompt ?? t.content }));
+      const userTurn = { role: 'user' as const, content: opts.prompt ?? (opts.summary ? SUMMARY_PROMPT : ask.content) };
+      const call = async (extra: Array<{ role: 'assistant' | 'user'; content: string }> = []) => {
+        got = '';
+        await askAi({ kind: 'chat', purpose: opts.summary ? 'summary' : 'chat', scope, content: consent, signal: ctl.signal, onText: (all) => { got = all; setLive(all); },
+          messages: [system, ...history, userTurn, ...extra] });
+        return got.trim();
+      };
+      let answer = await call();
+      if (!answer) throw new Error('ИИ вернул пустой ответ. Повторите вопрос.');
+      let failedCreate = false;
+      // Битый блок первого ответа не теряем: он попадает в отчёт, даже если повтор прошёл.
+      const firstBroken = opts.summary ? 0 : parseActions(answer).broken;
+      // Уточняющий вопрос (есть «?») — не повторяем и не подменяем его сообщением об ошибке.
+      if (creating && !parseActions(answer).actions.length && !answer.includes('?')) {
+        // Один повтор: только блок действий, без прозы.
+        const retry = await call([{ role: 'assistant', content: answer }, { role: 'user', content: ACTIONS_ONLY_PROMPT }]);
+        if (retry && parseActions(retry).actions.length) answer = retry;
+        else failedCreate = true;
+      }
+      keep(answer, failedCreate, firstBroken);
+    } catch (e) { if (!isStopped(e)) { setError(e instanceof Error ? e.message : 'ИИ не ответил.'); void check(); } }
     finally { setLive(null); }
   };
 
