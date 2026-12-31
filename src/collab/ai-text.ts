@@ -230,7 +230,9 @@ export const NAMES_PROMPT = 'Предложи 10 вариантов назван
 
 /** Элемент предложенного дерева. id нужен для связей и правки в превью. */
 export interface Item { id: string; text: string; icon?: string; note?: string; days: number | null; tasks: Array<{ text: string; days: number | null }>; children: Item[] }
-export interface Graph { roots: Item[]; links: Array<{ from: string; to: string }> }
+/** Связь графа: label — текстовая причина; без неё связь не создаётся (8.2.6 §1, пункт 4). */
+export interface Graph { roots: Item[]; links: Array<{ from: string; to: string; label?: string }> }
+const linkLabel = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
 
 const one = (v: unknown) => (typeof v === 'string' ? v : v && typeof v === 'object' ? String((v as Record<string, unknown>).text ?? (v as Record<string, unknown>).title ?? (v as Record<string, unknown>).name ?? '') : '');
 const title = (v: unknown, max = 200) => one(v).replace(/^\s*(?:[-*•–]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -273,8 +275,8 @@ export function parseProject(raw: string): Graph | null {
   if (!top.children.length) return null;
   const idOf = new Map<string, string>();
   for (const [ref, item] of byRef) idOf.set(ref, item.id);
-  const links = arr(data.links).map((l) => ({ from: idOf.get(String(obj(l).from).trim()), to: idOf.get(String(obj(l).to).trim()) }))
-    .filter((l): l is { from: string; to: string } => Boolean(l.from && l.to && l.from !== l.to)).slice(0, 20);
+  const links = arr(data.links).map((l) => ({ from: idOf.get(String(obj(l).from).trim()), to: idOf.get(String(obj(l).to).trim()), label: linkLabel(obj(l).label) }))
+    .filter((l): l is { from: string; to: string; label: string } => Boolean(l.from && l.to && l.from !== l.to)).slice(0, 20);
   return { roots: [top], links };
 }
 
@@ -307,11 +309,11 @@ export function parseTree(raw: string): Graph | null {
   // Узлы, оставшиеся без места (цикл ссылок), не теряем: ставим корнями.
   for (const ref of byRef.keys()) if (!placed.has(ref)) { const it = build(ref, 1); if (it) roots.push(it); }
   if (!roots.length) return null;
-  const seen = new Set<string>(), links: Array<{ from: string; to: string }> = [];
+  const seen = new Set<string>(), links: Array<{ from: string; to: string; label?: string }> = [];
   for (const l of arr(data.links).map(obj)) {
     const from = idOf.get(String(l.from ?? '').trim()), to = idOf.get(String(l.to ?? '').trim());
     if (!from || !to || from === to || seen.has(`${from}>${to}`)) continue;
-    seen.add(`${from}>${to}`); links.push({ from, to });
+    seen.add(`${from}>${to}`); links.push({ from, to, label: linkLabel(l.label) });
   }
   return { roots: roots.slice(0, 8), links: links.slice(0, 30) };
 }

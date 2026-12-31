@@ -6,7 +6,7 @@
 import type { AiAction, AddScope, TaskTreeItem } from '../../collab/ai-actions';
 import { AI_BULK_NODES } from '../../collab/ai-actions';
 import { type MindMapDoc, type MindNode, MAX_DEPTH, uid } from '../types/mindmap';
-import { addChildNode, canAddChild, deleteNodeSubtree, getNodeDepth } from './mindOps';
+import { addChildNode, canAddChild, deleteNodeSubtree, getNodeDepth, isDescendant } from './mindOps';
 
 /** Верхняя граница узлов за одно действие: защита от лишнего объёма ответа модели. */
 export const AI_NODES_PER_ACTION = 200;
@@ -173,6 +173,8 @@ export function applyAiActions(map: MindMapDoc, actions: AiAction[], selectedId:
         const from = exists(a.fromId), to = exists(a.toId);
         if (!from || !to || from === to) { log.push('Связь: узел не найден или связь с самим собой — пропущено'); break; }
         if (!canEdit(from)) { log.push(`«${label(next.nodes[from])}» нельзя изменить`); break; }
+        // 8.2.6 §1 (пункт 4): предок и потомок уже связаны деревом — вторая линия не нужна.
+        if (isDescendant(next.nodes, from, to) || isDescendant(next.nodes, to, from)) { log.push(`Связь не нужна: «${label(next.nodes[from])}» и «${label(next.nodes[to])}» уже связаны деревом`); break; }
         if (next.links.some((l) => (l.fromId === from && l.toId === to) || (l.fromId === to && l.toId === from))) { log.push('Связь уже есть'); break; }
         next = { ...next, links: [...next.links, { id: uid('l'), fromId: from, toId: to, ...(a.label ? { label: a.label } : {}) }], updatedAt: new Date().toISOString() };
         log.push(`Связь: «${label(next.nodes[from])}» — «${label(next.nodes[to])}»`);

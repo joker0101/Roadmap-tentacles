@@ -4,7 +4,7 @@ import { today } from '../../collab/deadlines';
 import { newId } from '../../collab/protocol';
 import type { Graph, Item } from '../../collab/ai-text';
 import { type MindLink, type MindMapDoc, type MindNode, uid } from '../types/mindmap';
-import { addChildNode, canAddChild } from './mindOps';
+import { addChildNode, canAddChild, isDescendant } from './mindOps';
 
 const due = (days: number | null) => (days ? addDays(today(), days) : undefined);
 
@@ -36,13 +36,21 @@ function addItem(map: MindMapDoc, parentId: string, item: Item, ids: Map<string,
 
 const countItems = (item: Item): number => 1 + item.children.reduce((sum, child) => sum + countItems(child), 0) + item.tasks.length;
 
-/** Связи добавляются только по одной паре: повтор не создаёт вторую линию. */
-export function addLinks(map: MindMapDoc, pairs: Array<{ from: string; to: string }>, ids: Map<string, string>): MindMapDoc {
+/**
+ * Связи от ИИ-графа (8.2.6 §1, пункт 4). Создаём только: с текстовой причиной (label), между разными ветками,
+ * не между предком и потомком (их и так связывает дерево), без дублей (в любом направлении), без самоссылок и
+ * ссылок на отсутствующие узлы. Существующие связи карты не трогаем.
+ */
+export function addLinks(map: MindMapDoc, pairs: Array<{ from: string; to: string; label?: string }>, ids: Map<string, string>): MindMapDoc {
   const links: MindLink[] = [...map.links];
   for (const p of pairs) {
     const fromId = ids.get(p.from), toId = ids.get(p.to);
-    if (!fromId || !toId || links.some((l) => l.fromId === fromId && l.toId === toId)) continue;
-    links.push({ id: uid('l'), fromId, toId });
+    const label = (p.label ?? '').trim();
+    if (!fromId || !toId || fromId === toId || !label) continue;
+    if (!map.nodes[fromId] || !map.nodes[toId]) continue;
+    if (isDescendant(map.nodes, fromId, toId) || isDescendant(map.nodes, toId, fromId)) continue;
+    if (links.some((l) => (l.fromId === fromId && l.toId === toId) || (l.fromId === toId && l.toId === fromId))) continue;
+    links.push({ id: uid('l'), fromId, toId, label: label.slice(0, 140) });
   }
   return { ...map, links, updatedAt: new Date().toISOString() };
 }
