@@ -1,7 +1,7 @@
 /**
- * 8.2.6 §4: плавное раздвигание соседей при перетаскивании.
- * Цель раскладки (куда соседи должны встать) сглаживается по кадрам экспоненциально: соседи не телепортируются за кадр
- * и не качаются туда-обратно. Перетаскиваемый узел и его поддерево следуют за указателем точно (без задержки).
+ * 8.2.6 §4 (приёмка, §1 пункт 2–3): плавное раздвигание ОСТАЛЬНЫХ соседей при перетаскивании.
+ * Цель раскладки сглаживается по кадрам экспоненциально: соседи не телепортируются за кадр и не качаются.
+ * Закреплённые узлы — перетаскиваемый узел со всем поддеревом и корень/центры — идут за указателем 1:1, без задержки.
  * Визуальные смещения живут только в памяти вида: в документ они не пишутся.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,8 +14,24 @@ const SETTLE_PX = 0.25;
 
 export type Pos = { x: number; y: number };
 
+/**
+ * Закреплённые узлы: перетаскиваемый узел, всё его поддерево, корень и центры. Они не сглаживаются:
+ * поддерево едет за указателем вместе с узлом, относительная геометрия внутри него не меняется.
+ */
+export function pinnedSet(nodes: Record<string, { children: string[] }>, draggedId: string | null, roots: string[]): Set<string> | null {
+  if (!draggedId || !nodes[draggedId]) return null;
+  const pinned = new Set<string>(roots);
+  const walk = (id: string) => {
+    if (pinned.has(id) && id !== draggedId) return;
+    pinned.add(id);
+    for (const c of nodes[id]?.children ?? []) if (nodes[c]) walk(c);
+  };
+  walk(draggedId);
+  return pinned;
+}
+
 /** Один шаг сглаживания: current → target по экспоненте. Новые узлы появляются сразу в цели, исчезнувшие удаляются. */
-export function smoothStep(current: Record<string, Pos>, target: Record<string, Pos>, dtMs: number, exact: Set<string>, tauMs = SMOOTH_TAU_MS): { next: Record<string, Pos>; settled: boolean } {
+export function smoothStep(current: Record<string, Pos>, target: Record<string, Pos>, dtMs: number, exact: ReadonlySet<string>, tauMs = SMOOTH_TAU_MS): { next: Record<string, Pos>; settled: boolean } {
   const k = 1 - Math.exp(-Math.max(0, dtMs) / tauMs);
   const next: Record<string, Pos> = {};
   let settled = true;
@@ -55,14 +71,14 @@ export function shiftLayout(target: MindLayoutResult, displaced: Record<string, 
  * по кадрам; первый кадр после смены цели рисуется от старой позиции, а не сразу в новой (нет телепорта).
  * reduceMotion — без анимации: сразу цель.
  */
-export function useSmoothLayout(target: MindLayoutResult, draggedId: string | null, reduceMotion: boolean): MindLayoutResult {
+export function useSmoothLayout(target: MindLayoutResult, pinned: ReadonlySet<string> | null, reduceMotion: boolean): MindLayoutResult {
   // Сглаживание — только пока узел тянут. Отпускание, отмена и внешние изменения — сразу в цель (как раньше).
-  const active = !reduceMotion && draggedId !== null;
+  const active = !reduceMotion && pinned !== null && pinned.size > 0;
   const current = useRef<Record<string, Pos> | null>(null); // сглаживание в процессе
   const base = useRef<Record<string, Pos> | null>(null);    // последняя устоявшаяся цель (по ссылке — тот же объект)
   const [, setFrame] = useState(0);
   const targetPos = useMemo(() => Object.fromEntries(target.list.map((n) => [n.id, { x: n.x, y: n.y }])), [target]);
-  const exact = useMemo(() => new Set(draggedId ? [draggedId] : []), [draggedId]);
+  const exact = useMemo(() => pinned ?? new Set<string>(), [pinned]);
   const latest = useRef({ targetPos, exact });
   latest.current = { targetPos, exact };
 
@@ -89,7 +105,9 @@ export function useSmoothLayout(target: MindLayoutResult, draggedId: string | nu
   }, [targetPos, active]);
 
   if (!active) return target;
-  const positions = current.current ?? base.current;
-  if (!positions || (!current.current && base.current === targetPos)) return target;
+  if (!current.current && base.current === targetPos) return target;
+  // Закреплённые узлы (поддерево, корень, центры) — из текущей цели в этом же рендере: без задержки кадра.
+  const positions = { ...(current.current ?? base.current ?? targetPos) };
+  for (const id of exact) { const t = targetPos[id]; if (t) positions[id] = t; }
   return shiftLayout(target, positions);
 }
