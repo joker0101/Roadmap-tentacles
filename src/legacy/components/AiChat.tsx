@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Plus, Square, X } from 'lucide-react';
 import { AI_ACTION_LIMIT, isDeleteCommand, parseActions, type AiAction } from '@/collab/ai-actions';
+import { CREATOR_ANSWER, CREATOR_LINKS, isCreatorQuestion } from '@/collab/ai-text';
+
+/** Логотипы контактов — inline SVG, без внешних картинок. */
+function CreatorIcon({ id }: { id: 'mail' | 'youtube' | 'rutube' | 'vk' }) {
+  if (id === 'mail') return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>;
+  if (id === 'youtube') return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4" fill="#ff0033" /><path d="M10 9l5 3-5 3z" fill="#fff" /></svg>;
+  if (id === 'rutube') return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="#00b2ff" /><text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fill="#fff" fontFamily="Arial">R</text></svg>;
+  return <svg aria-hidden width="14" height="14" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="5" fill="#0077ff" /><text x="12" y="16" textAnchor="middle" fontSize="9" fontWeight="700" fill="#fff" fontFamily="Arial">VK</text></svg>;
+}
 import { CHAT_PROMPT, type Graph, mapContext, nodeContext, PROJECT_PROMPT, parseProject, replyTasks, SUMMARY_PROMPT } from '@/collab/ai-text';
 import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { api } from '@/collab/client/api';
@@ -10,7 +19,7 @@ import { AiState, ConsentSwitch, ForeignText } from './AiParts';
 
 /** 8.09 П4: предложение списком ждёт решения. open — ждёт; done — добавлено; replaced — заменено «Ещё подумай»; dismissed — «Нет». */
 type OfferState = 'open' | 'done' | 'replaced' | 'dismissed';
-interface Turn { id: number; role: 'user' | 'assistant'; content: string; /** Ответ построен по тексту карты. */ secret: boolean; /** Что ушло модели, если отличается от показанного текста. */ prompt?: string; offer?: { items: string[]; state: OfferState }; /** 8.2.4: что сделано по тегам действий в этом ответе. */ done?: string[] }
+interface Turn { id: number; role: 'user' | 'assistant'; content: string; /** 8.2.6 §3: ответ о создателе — с кнопками контактов. */ contacts?: boolean; /** Ответ построен по тексту карты. */ secret: boolean; /** Что ушло модели, если отличается от показанного текста. */ prompt?: string; offer?: { items: string[]; state: OfferState }; /** 8.2.4: что сделано по тегам действий в этом ответе. */ done?: string[] }
 /** Диалоги живут в памяти вкладки: закрыли панель — разговор остался, перезагрузили страницу — исчез. */
 const talks = new Map<string, Turn[]>();
 let next = 1;
@@ -67,6 +76,12 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
 
   const send = async (text: string, opts: { summary?: boolean; prompt?: string } = {}) => {
     if (!text.trim() || live !== null) return;
+    // 8.2.6 §3: вопрос о создателе — детерминированный ответ без обращения к модели.
+    if (!opts.summary && !opts.prompt && isCreatorQuestion(text)) {
+      setTurns((t) => [...t, { id: next++, role: 'user', content: text.trim(), secret: false }, { id: next++, role: 'assistant', content: CREATOR_ANSWER, secret: false, contacts: true }]);
+      setDraft(''); setError('');
+      return;
+    }
     // Разрешение отозвали: ответы, построенные по тексту карты, модели больше не показываем.
     const past = turns.filter((t) => consent || !t.secret).slice(-30);
     const ask: Turn = { id: next++, role: 'user', content: text.trim(), secret: false, prompt: opts.prompt };
@@ -172,6 +187,9 @@ export function AiChat({ map, scope, target, selectedId, onTasks, onActions, onP
       </div>}
       {turns.map((t) => <div key={t.id} data-testid={`ai-${t.role}`} className={t.role === 'user' ? 'ml-8 rounded-2xl bg-indigo-400/20 px-3 py-2 text-[12.5px]' : 'text-[12.5px] leading-relaxed'}>
         <p className="whitespace-pre-wrap break-words">{t.role === 'user' ? t.content : <ForeignText id={`ai:${t.id}`} text={t.content} />}</p>
+        {t.contacts && <div className="mt-2 flex flex-wrap gap-1.5" data-testid="ai-creator-links">{CREATOR_LINKS.map((c) => (
+          <a key={c.id} href={c.href} target="_blank" rel="noopener noreferrer" data-testid={`ai-creator-${c.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-2 py-1 text-[11.5px] text-slate-100 hover:border-indigo-300/60"><CreatorIcon id={c.id} />{c.label}</a>
+        ))}</div>}
         {t.role === 'assistant' && t.offer?.state === 'done' && <p className="mt-1 text-[11px] text-emerald-300" data-testid="ai-offer-done">Добавлено задач: {t.offer.items.length}</p>}
         {t.done?.map((line) => <p key={line} className="mt-1 text-[11px] text-emerald-300" data-testid="ai-action-done">✓ {line}</p>)}
       </div>)}
