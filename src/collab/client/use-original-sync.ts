@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
 import { fitToServerLimits } from '../limits';
-import { guardChanges, notifyGuard, quarantineMessage } from '../send-guard';
+import { guardChanges, mergeAfterSend, notifyGuard, quarantineMessage } from '../send-guard';
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
 import type { Collaborator, PeerDrag, Member, Profile, Project } from '../protocol';
 import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
@@ -268,6 +268,9 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         const guard = guardChanges(diffDocuments(base, current));
         if (guard.quarantined.length) notifyGuard(quarantineMessage(guard.quarantined));
         const changes = guard.send;
+        const sentBase = base;
+        // 8.2.6 §1: часть правок не ушла (карантин или остаток сверх 900) — локальную карту нельзя затереть ответом сервера.
+        const leftover = guard.quarantined.length > 0 || guard.deferred > 0;
         if (changes.length) {
           if (remote?.role === 'viewer') {
             replaceBrowserMap(remote.document); base = remote.document; setBase(base);
@@ -284,11 +287,18 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           pendingOperation = '';
           // Пока запрос шёл, пользователь мог править дальше: переносим эти правки на ответ сервера, их отправит следующий проход.
           const now = mapFromBrowser(projectId) ?? current;
-          const next = applyChanges(saved.document, diffDocuments(current, now));
+          // Неотправленное тоже остаётся в next: разница от базы отправки покрывает и его.
+          const next = mergeAfterSend(saved.document, sentBase, current, now, leftover);
           revision = saved.revision; base = saved.document; setBase(base);
           if (!equal(next, now)) replaceBrowserMap(next);
-          store.removeItem(offlineKey(projectId));
-          statusRef.current('Все изменения сохранены на сервере');
+          if (leftover) {
+            // Следующий проход должен заново посчитать разницу: иначе кэш diff скроет отложенные правки.
+            lastDiffRaw = '';
+            statusRef.current('Часть изменений отправлена; остальное уйдёт при следующем проходе.');
+          } else {
+            store.removeItem(offlineKey(projectId));
+            statusRef.current('Все изменения сохранены на сервере');
+          }
         }
       } catch (error) {
         if (!alive) return;

@@ -5,6 +5,8 @@
  */
 import { mutationSchema } from './document';
 import type { Delta } from './protocol';
+import type { MindMapDoc } from '@/legacy/types/mindmap';
+import { applyChanges, diffDocuments } from './merge';
 
 /** Лимит числа правок в одном запросе (сервер принимает до 910). */
 export const MAX_CHANGES_PER_REQUEST = 900;
@@ -74,4 +76,13 @@ export function quarantineMessage(items: GuardResult['quarantined']): string {
 
 export function notifyGuard(message: string, tone: 'info' | 'error' = 'error') {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('tentacles:notice', { detail: { message, tone } }));
+}
+
+/**
+ * Карта после ответа сервера на частичную отправку (8.2.6 §1).
+ * leftover=true: часть правок не ушла (карантин или остаток сверх лимита) — берём разницу от базы отправки,
+ * чтобы неотправленное не пропало. Иначе — только правки, сделанные во время запроса (прежнее поведение).
+ */
+export function mergeAfterSend(saved: MindMapDoc, sentBase: MindMapDoc, current: MindMapDoc, now: MindMapDoc, leftover: boolean): MindMapDoc {
+  return applyChanges(saved, leftover ? diffDocuments(sentBase, now) : diffDocuments(current, now));
 }
