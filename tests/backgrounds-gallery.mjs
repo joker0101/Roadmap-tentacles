@@ -1,8 +1,12 @@
 // 8.07 · 2.1. Галерея фонов: выбор меняет фон у обоих, хранится в карте открыто и переживает F5.
 import { assert, done, owner, rows, user } from './lib-807.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
-const u = await user(await owner(), 'bg'), a = await device(); await a.login(u); await a.create('Фон'); await pause(2500);
-const b = await device(); await b.login(u); await b.card('Фон'); await b.openCard('Фон'); await b.onMap('Этап 1'); await pause(1500);
+// Анкета показывается один раз на устройство через 30 с после загрузки: в этом тесте она не нужна.
+// Отмечаем её показанной и перезагружаем страницу, чтобы таймер показа не стартовал без отметки.
+const markSurveySeen = async (d) => { await d.page.evaluate(() => { try { localStorage.setItem('tentacles-survey-v1', '1'); } catch { /* нет хранилища */ } }); await d.page.reload(); await pause(500); };
+const u = await user(await owner(), 'bg'), a = await device(); await markSurveySeen(a); await a.login(u); await a.create('Фон'); await pause(2500);
+const b = await device(); await markSurveySeen(b); await b.login(u); await b.card('Фон'); await b.openCard('Фон'); await b.onMap('Этап 1'); await pause(1500);
+// Анкета (один показ на пользователя) может открыться поверх карты у нового клиента: закрываем её штатной кнопкой.
 const now = (d) => d.page.evaluate(() => document.querySelector('[data-testid="map-svg"] [data-background]')?.dataset.background ?? null);
 const doc = async () => (await rows('select p.document from board_projects p join board_members m on m.project_id=p.id where m.profile_id=$1 order by p.revision desc limit 1', [u.id]))[0].document;
 assert.equal(await now(a), 'dots'); await a.press('Оформление').catch(() => a.page.click('button[title*="формление"]')); await a.tid('background-gallery');

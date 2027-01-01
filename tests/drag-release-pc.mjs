@@ -11,6 +11,9 @@ for (let i = 1; i <= 8; i++) { const id = `n${i}`; nodes[id] = { id, parentId: '
 await u.go('import', { maps: [{ id: randomUUID(), title: 'Драг ПК', rootId: 'r', layout: 'balanced', links: [], updatedAt: new Date().toISOString(), nodes }] });
 
 const d = await device({ viewport: { width: 1400, height: 900 } }); const page = d.page;
+// Анкета открывается один раз на устройство через 30 с и перекрывает верхнюю панель и холст (драг уходил в модальное окно).
+// Отмечаем её показанной до входа и перезагружаем, чтобы таймер не стартовал без отметки.
+await page.evaluate(() => { try { localStorage.setItem('tentacles-survey-v1', '1'); } catch { /* нет хранилища */ } }); await page.reload(); await pause(500);
 await d.login(u); await pause(800);
 await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Это я'), { polling: 200, timeout: 5000 }).catch(() => {});
 await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Это я')?.click()); await pause(300);
@@ -64,11 +67,17 @@ const configs = [
   { grid: true, zoom: 'out', grab: 'center' },
   { grid: false, zoom: 'deep', grab: 'center' },
 ];
+// Переключатель сетки: клик по видимому элементу и подтверждение aria-pressed (а не «клик прошёл»).
+async function setGrid(on) {
+  await d.tap('snap-toggle');
+  await page.waitForFunction((v) => document.querySelector('[data-testid="snap-toggle"]')?.getAttribute('aria-pressed') === v, { timeout: 5000, polling: 100 }, String(on));
+  await pause(200);
+}
 const rows = [];
 let gridOn = false;
 for (const cfg of configs) {
   // Состояние: сетка по конфигурации, масштаб — от «вписать» (F) и шагами кнопок.
-  if (cfg.grid !== gridOn) { await d.tap('snap-toggle'); gridOn = cfg.grid; await pause(200); }
+  if (cfg.grid !== gridOn) { await setGrid(cfg.grid); gridOn = cfg.grid; }
   await page.keyboard.press('KeyF'); await pause(900);
   if (cfg.zoom === 'out') for (let i = 0; i < 6; i++) { await page.evaluate(() => document.querySelector('button[title="Отдалить"]').click()); await pause(100); }
   if (cfg.zoom === 'deep') for (let i = 0; i < 6; i++) { await page.evaluate(() => document.querySelector('button[title="Приблизить"]').click()); await pause(100); }
@@ -114,7 +123,7 @@ for (const cfg of configs) {
 
 // 8.2.0 · этап 1 (правка владельца): отпускание на «пустом» месте рядом с корнем (5 px от его края, внутри зазора коллизий).
 // Раньше узел съезжал от коллизии с корнем. Теперь — ровно в точке отпускания, сразу и после F5, мышь и касание одинаково.
-if (gridOn) { await d.tap('snap-toggle'); gridOn = false; await pause(200); }
+if (gridOn) { await setGrid(false); gridOn = false; }
 await page.keyboard.press('KeyF'); await pause(900);
 const nearLanding = async (id) => {
   const all = await bodies(), vp = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
