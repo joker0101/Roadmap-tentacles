@@ -15,15 +15,11 @@ export function equal(a: unknown, b: unknown): boolean {
 
 const json = (value: unknown): unknown => value === undefined ? null : JSON.parse(JSON.stringify(value));
 const backgroundOf = (doc: MindMapDoc) => doc.appearance?.background ?? 'dots';
-// 8.2.7 §3: шевеление ветвей — общие поля карты (синхронизируются, как фон).
-const SWAY_KEYS = ['branchSwaySpeed', 'branchSwayAmp', 'branchSwayAlways'] as const;
-const swayOf = (doc: MindMapDoc) => Object.fromEntries(SWAY_KEYS.map((k) => [k, doc.appearance?.[k] ?? null]));
 export function diffDocuments(before: MindMapDoc, after: MindMapDoc): Delta[] {
   const diff: Delta[] = [];
   for (const key of MAP_KEYS) if (!equal(before[key], after[key])) diff.push({ scope: 'map', key, before: json(before[key]), after: json(after[key]) });
   // Из оформления общий только фон: стиль и палитра у каждого свои.
   if (backgroundOf(before) !== backgroundOf(after)) diff.push({ scope: 'map', key: 'appearance', before: { background: backgroundOf(before) }, after: { background: backgroundOf(after) } });
-  if (!equal(swayOf(before), swayOf(after))) diff.push({ scope: 'map', key: 'appearance', before: swayOf(before), after: swayOf(after) });
   for (const key of new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])) {
     if (!equal(before.nodes[key], after.nodes[key])) diff.push({ scope: 'node', key, before: json(before.nodes[key]), after: json(after.nodes[key]) });
   }
@@ -88,11 +84,6 @@ export function applyChanges(doc: MindMapDoc, changes: Delta[]): MindMapDoc {
     // Фон выбирают из списка: побеждает последний выбор, конфликта быть не может.
     if (scope === 'map' && key === 'appearance') {
       if (object(after) && typeof after.background === 'string') next.appearance = { ...next.appearance, background: after.background } as MindMapDoc['appearance'];
-      if (object(after) && SWAY_KEYS.some((k) => after[k] !== undefined && after[k] !== null)) {
-        const sway: Obj = {};
-        for (const k of SWAY_KEYS) if (after[k] !== undefined && after[k] !== null) sway[k] = after[k];
-        next.appearance = { ...next.appearance, ...sway } as MindMapDoc['appearance'];
-      }
       continue;
     }
     const target = (scope === 'node' ? next.nodes : next) as Obj;

@@ -3,7 +3,6 @@ import { BRANCH_COLORS, LayoutMode, MapAppearance, MapStyleId, MindMapDoc, Theme
 export const DEFAULT_APPEARANCE: MapAppearance = {
   style: 'organic', palette: 'color', background: 'dots', branchWidth: 1, fontScale: 1,
   animate: true, magnetic: true, thumbnails: true, gradient: null,
-  branchSwaySpeed: 1, branchSwayAmp: 1, branchSwayAlways: false,
 };
 
 export const MAP_PALETTES: Array<{ id: MapAppearance['palette']; label: string; swatch: string }> = [

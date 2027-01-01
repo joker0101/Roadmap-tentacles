@@ -68,6 +68,12 @@ export function isValidWorkspace(obj: unknown): obj is MindWorkspace {
   });
 }
 
+/** 8.2.7: шевеление ветвей — личная настройка (личный стиль), в карте её быть не должно. Старые записи вырезаем. */
+export function withoutSway<T extends object>(appearance: T): T {
+  const { branchSwaySpeed: _s, branchSwayAmp: _a, branchSwayAlways: _w, ...rest } = appearance as T & { branchSwaySpeed?: unknown; branchSwayAmp?: unknown; branchSwayAlways?: unknown };
+  return rest as T;
+}
+
 export function normalizeWorkspace(ws: MindWorkspace): MindWorkspace {
   return {
     ...ws,
@@ -77,7 +83,7 @@ export function normalizeWorkspace(ws: MindWorkspace): MindWorkspace {
     maps: ws.maps.map((m) => ({
       ...m,
       layout: ({ topDown: 'down', bottomUp: 'up', fishLeft: 'fish-left', fishRight: 'fish-right' } as Record<string, typeof m.layout>)[m.appearance?.style ?? ''] ?? m.layout,
-      appearance: getAppearance(m),
+      appearance: withoutSway(getAppearance(m)),
       nodes: Object.fromEntries(Object.entries(m.nodes).map(([id, n]) => [id, {
         ...n,
         offset: n.offset && Number.isFinite(n.offset.x) && Number.isFinite(n.offset.y) ? n.offset : undefined,

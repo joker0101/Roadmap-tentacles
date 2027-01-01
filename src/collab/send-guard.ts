@@ -132,8 +132,16 @@ export function guardChanges(changes: Delta[], base?: MindMapDoc): GuardResult {
     const path = pathOf(change);
     const afterHash = hash(JSON.stringify(change.after ?? null));
     if (stored[path] === afterHash) continue; // та же отложенная правка: ждём, пока человек её поменяет
-    const probe = { operationId: PROBE_ID, label: 'проверка', changes: [{ ...change, before: probeValue(change.scope, change.before), after: probeValue(change.scope, change.after) }] };
-    const result = mutationSchema.safeParse(JSON.parse(JSON.stringify(probe)));
+    const probeWith = (c: Delta) => mutationSchema.safeParse(JSON.parse(JSON.stringify({ operationId: PROBE_ID, label: 'проверка', changes: [{ ...c, before: probeValue(c.scope, c.before), after: probeValue(c.scope, c.after) }] })));
+    let effective = change;
+    let result = probeWith(effective);
+    // Прежнее значение (before) — служебное: у старых карт в нём бывают пустые ключи (null), которых схема не принимает.
+    // Если после нормализации before проходит, а after валиден — отправляем с очищенным before, а не карантиним навсегда.
+    if (!result.success && change.scope === 'map' && change.key === 'appearance' && change.before && typeof change.before === 'object') {
+      const cleaned = Object.fromEntries(Object.entries(change.before as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
+      const retry = probeWith({ ...change, before: cleaned });
+      if (retry.success) { effective = { ...change, before: cleaned }; result = retry; }
+    }
     if (!result.success) {
       const why = result.error.issues[0]?.message ?? '';
       stored[path] = afterHash; dirty = true;
@@ -142,7 +150,7 @@ export function guardChanges(changes: Delta[], base?: MindMapDoc): GuardResult {
       continue;
     }
     if (stored[path] !== undefined) { delete stored[path]; dirty = true; }
-    send.push(change);
+    send.push(effective);
   }
   if (dirty) save(stored);
   const checked = base ? structureFilter(base, send, quarantined) : send;
