@@ -4,6 +4,7 @@ import { DEFAULT_APPEARANCE, MAP_LAYOUTS, MAP_PALETTES, MAP_STYLES } from '../ut
 import { BackgroundPicker } from './BackgroundPicker';
 import { MAP_BACKGROUNDS, BackgroundGallery } from './MapBackgrounds';
 import { StylePreview } from './StylePreview';
+import { isPhoneUi } from '../utils/branchSway';
 
 interface Props {
   theme: ThemeDef;
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export function StylePanel({ theme, appearance, personalBackground = null, sharedBackground, onPersonalBackground, layoutMode, onTheme, onChange, onLayout, onResetPositions, onClose }: Props) {
+  const phone = isPhoneUi();
   return (
     <aside data-testid="style-panel" className="animate-pop-in thin-scroll fixed bottom-16 right-4 top-[104px] z-40 w-[292px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border p-4 shadow-2xl max-[767px]:inset-x-2 max-[767px]:bottom-2 max-[767px]:top-auto max-[767px]:w-auto max-[767px]:max-h-[60vh] max-[767px]:max-w-none" style={{ background: theme.isDark ? theme.canvasBg : '#ffffff', borderColor: theme.borderStrong, color: theme.text }} onPointerDown={(e) => e.stopPropagation()}>
       <header className="mb-5 flex items-start justify-between">
@@ -83,6 +85,12 @@ export function StylePanel({ theme, appearance, personalBackground = null, share
       </div>
       <div className="space-y-3 border-t pt-3" style={{ borderColor: theme.border }}>
         <label className="flex items-center justify-between text-[11px]"><span className="flex items-center gap-1.5"><Sparkles size={12} />Живое выбранное щупальце</span><input type="checkbox" checked={appearance.animate} onChange={(e) => onChange({ animate: e.target.checked })} className="accent-sky-400" /></label>
+        {/* 8.2.7 §3: шевеление ветвей — только на ПК. На телефоне контролов нет, настройки в данных игнорируются. */}
+        {!phone && <>
+          <label className="block text-[11px]"><span className="flex justify-between"><span>Скорость шевеления</span><span className="font-mono" style={{ color: theme.textMuted }}>{Math.round((appearance.branchSwaySpeed ?? 1) * 100)}%</span></span><input aria-label="Скорость шевеления ветвей" type="range" min={0} max={200} step={10} value={Math.round((appearance.branchSwaySpeed ?? 1) * 100)} onChange={(e) => onChange({ branchSwaySpeed: Number(e.target.value) / 100 })} className="w-full accent-sky-400" /></label>
+          <label className="block text-[11px]"><span className="flex justify-between"><span>Амплитуда шевеления</span><span className="font-mono" style={{ color: theme.textMuted }}>{Math.round((appearance.branchSwayAmp ?? 1) * 100)}%</span></span><input aria-label="Амплитуда шевеления ветвей" type="range" min={0} max={200} step={10} value={Math.round((appearance.branchSwayAmp ?? 1) * 100)} onChange={(e) => onChange({ branchSwayAmp: Number(e.target.value) / 100 })} className="w-full accent-sky-400" /></label>
+          <label className="flex items-center justify-between text-[11px]"><span>Шевеление всегда</span><input aria-label="Шевеление всегда" type="checkbox" checked={appearance.branchSwayAlways === true} onChange={(e) => onChange({ branchSwayAlways: e.target.checked })} className="accent-sky-400" /></label>
+        </>}
         <label className="flex items-center justify-between text-[11px]"><span>Магнитное присоединение</span><input type="checkbox" checked={appearance.magnetic} onChange={(e) => onChange({ magnetic: e.target.checked })} className="accent-sky-400" /></label>
         <label className="flex items-center justify-between text-[11px]"><span>Миниатюры вложений над задачей</span><input aria-label="Миниатюры вложений над задачей" type="checkbox" checked={appearance.thumbnails} onChange={(e) => onChange({ thumbnails: e.target.checked })} className="accent-sky-400" /></label>
       </div>

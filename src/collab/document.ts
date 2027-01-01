@@ -51,6 +51,8 @@ export const appearanceSchema = z.looseObject({
   background: z.enum(['dots', 'grid', 'plain', 'blueprint', 'space', 'organic', 'circuit', 'paper', 'dark-plain']).optional(),
   branchWidth: z.number().min(.25).max(3).optional(), fontScale: z.number().min(.5).max(2).optional(),
   animate: z.boolean().optional(), magnetic: z.boolean().optional(), thumbnails: z.boolean().optional(),
+  // 8.2.7 §3: шевеление ветвей (множители 0–2; на телефоне игнорируются).
+  branchSwaySpeed: z.number().min(0).max(2).optional(), branchSwayAmp: z.number().min(0).max(2).optional(), branchSwayAlways: z.boolean().optional(),
 });
 export const titleSchema = z.string().trim().min(1).refine((v) => v.length <= 120 || (isSealed(v) && v.length <= 1200), 'Название слишком длинное.');
 export const docSchema = z.object({

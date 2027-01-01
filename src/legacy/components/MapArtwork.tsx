@@ -14,6 +14,7 @@ import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
 import type { Collaborator, NodeLock } from '@/collab/protocol';
 import { sizedSvg } from './CustomSvgIcon';
+import { swayParams } from '../utils/branchSway';
 
 export interface ArtworkEvents {
   onNodeDown: (event: ReactPointerEvent<SVGGElement>, node: LayoutNode) => void;
@@ -50,18 +51,22 @@ export interface ArtworkUI {
   textLayer?: boolean;
 }
 
-function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0, orthogonal = false, signal = false }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; orthogonal?: boolean; signal?: boolean; join?: number }) {
+function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0, orthogonal = false, signal = false, swaySpeed = 1, swayAmp = 1, swayFloor = false }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; orthogonal?: boolean; signal?: boolean; join?: number; /** 8.2.7 §3: множители из настроек ПК (1 — прежнее поведение). */ swaySpeed?: number; swayAmp?: number; /** 8.2.7 §3: «всегда» — база амплитуды не ниже 4 px, иначе короткие ветви (<64 px) не шевелятся. */ swayFloor?: boolean }) {
   const ref = useRef<SVGPathElement>(null);
   const reveal = Math.max(0, Math.min(1, edge.reveal ?? 1));
   const w = width * (edge.visualWidth ?? 1);
+  // Штатная амплитуда (как в sampleTentacle) × множитель настроек ПК. Без настроек и без «всегда» — как раньше.
+  // sampleTentacle всё равно режет амплитуду безопасным максимумом (maxSafeAmp).
+  const baseAmp = Math.min(11, Math.max(0, Math.hypot(edge.x1 - edge.x0, edge.y1 - edge.y0) - 64) * .055);
+  const ampOverride = swayFloor || swayAmp !== 1 ? (amplitudeOverride ?? Math.max(baseAmp, 4)) * swayAmp : amplitudeOverride;
   const make = (sway = 0) => orthogonal ? buildOrthogonalBranch(edge.x0, edge.y0, edge.x1, edge.y1, edge.route, reveal) : thin
-    ? buildSmoothBranchLine(edge.x0, edge.y0, edge.x1, edge.y1, sway, reveal, amplitudeOverride, edge.route)
-    : buildTaperedBranchPath(edge.x0, edge.y0, edge.x1, edge.y1, edge.r0 * w, edge.r1 * w, sway, reveal, amplitudeOverride, edge.route, join * w);
+    ? buildSmoothBranchLine(edge.x0, edge.y0, edge.x1, edge.y1, sway, reveal, ampOverride, edge.route)
+    : buildTaperedBranchPath(edge.x0, edge.y0, edge.x1, edge.y1, edge.r0 * w, edge.r1 * w, sway, reveal, ampOverride, edge.route, join * w);
   const { x0, y0, x1, y1, r0, r1, route, phase } = edge;
-  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, amplitudeOverride, join]);
-  const latest = useRef({ make, path, phaseOffset });
+  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, ampOverride, join]);
+  const latest = useRef({ make, path, phaseOffset, swaySpeed });
   // 8.2.6: обновляем ссылку после рендера, а не во время него (правило React; старая ошибка линтера).
-  useEffect(() => { latest.current = { make, path, phaseOffset }; });
+  useEffect(() => { latest.current = { make, path, phaseOffset, swaySpeed }; });
   useEffect(() => {
     const el = ref.current;
     if (!el || !animate) return;
@@ -72,7 +77,7 @@ function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0,
       if (!document.hidden) {
         const age = (time - started) / 1000;
         const current = latest.current;
-        el.setAttribute('d', current.make(age * 2.25 + current.phaseOffset));
+        el.setAttribute('d', current.make(age * 2.25 * current.swaySpeed + current.phaseOffset));
       }
       frame = requestAnimationFrame(tick);
     };
@@ -121,6 +126,9 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
 }) {
   const preset = MAP_STYLES.find((s) => s.id === appearance.style) ?? MAP_STYLES[0];
   const reduceMotion = usePrefersReducedMotion();
+  // 8.2.7 §3: шевеление всегда — только на ПК, при включённом «Живом щупальце» и без reduceMotion; амплитуда 0 — статично.
+  const sway = swayParams(appearance);
+  const alwaysSway = sway.always && appearance.animate && !reduceMotion && sway.amp > 0;
   const layoutMode = getLayoutMode(map);
   const font = appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT;
   const rootPaint = getRootPaint(theme, appearance.style);
@@ -177,7 +185,7 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
         // 8.09 П6: чертёж — ортогональные ветки без качания; сигнал бежит по выбранной ветке.
         const blueprint = appearance.style === 'blueprint';
         const live = Boolean(ui && appearance.animate && !ui.editingId && !ui.folding);
-        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} animate={!blueprint && Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding)} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
+        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} swaySpeed={sway.speed} swayAmp={sway.amp} swayFloor={alwaysSway} animate={!blueprint && (alwaysSway || Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding))} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
       })}
     </g>
     <g data-layer="nodes">

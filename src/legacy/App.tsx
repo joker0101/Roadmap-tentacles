@@ -2888,8 +2888,11 @@ export function App() {
           onChange={(patch) => {
             if (patch.fontScale !== undefined) pinNode(activeMap.rootId);
             playSound('toggle');
-            const { background, ...own } = patch;
+            const { background, branchSwaySpeed, branchSwayAmp, branchSwayAlways, ...own } = patch;
             if (background) updateActiveMap((m) => (getAppearance(m).background === background ? m : { ...m, appearance: { ...getAppearance(m), background }, updatedAt: new Date().toISOString() }), true);
+            // 8.2.7 §3: шевеление ветвей — поля карты (синхронизация, F5), а не личный стиль.
+            const sway = { ...(branchSwaySpeed !== undefined ? { branchSwaySpeed } : {}), ...(branchSwayAmp !== undefined ? { branchSwayAmp } : {}), ...(branchSwayAlways !== undefined ? { branchSwayAlways } : {}) };
+            if (Object.keys(sway).length) updateActiveMap((m) => ({ ...m, appearance: { ...getAppearance(m), ...sway }, updatedAt: new Date().toISOString() }), true);
             if (Object.keys(own).length) setStyle(own);
           }}
           onResetPositions={alignTasksAuto}
