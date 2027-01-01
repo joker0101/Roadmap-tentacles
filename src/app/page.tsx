@@ -8,6 +8,7 @@ import { EmailConfirmationHost } from '@/collab/client/EmailConfirmationHost';
 import { bootStore } from '@/collab/client/store';
 import { KeysHost } from '@/collab/client/KeysHost';
 import { NoticeHost } from '@/collab/client/NoticeHost';
+import { SurveyHost } from '@/collab/client/SurveyModal';
 import { LinkHost } from '@/collab/client/LinkHost';
 
 const OriginalEditor = dynamic(async () => {
@@ -25,6 +26,7 @@ export default function HomePage() {
     <EmailConfirmationHost />
     <KeysHost />
     <NoticeHost />
+    <SurveyHost />
     <LinkHost />
   </>;
 }

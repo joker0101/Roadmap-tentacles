@@ -10,6 +10,8 @@ const translated = (text, to) => {
   return /английский/.test(to) ? `EN(${text})` : /китайский/.test(to) ? `中文(${text.length})` : `RU(${text})`;
 };
 function answer(path, b) {
+  // 8.2.7: сводка анкет (tests/survey-api.mjs): в запросе тексты анкет «Анкета 1: …».
+  if (path === '/api/generate' && /Анкета 1:/.test(b.prompt ?? '')) return 'СВОДКА АНКЕТ: чаще просят тёмную тему и шаблоны; первым шагом — ускорить вход.';
   // 8.2.4: теги действий в чате. Узел выбирается по id из контекста «О выбранном» (как у настоящей модели).
   if (path === '/api/chat') {
     const lastUserText = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';

@@ -8,7 +8,7 @@ export const hasCjk = (text: string) => CJK_RE.test(text);
 export const AI_PURPOSES = {
   develop: 'развитие узла (дерево)', chat: 'вопрос ассистенту', translate: 'перевод', icon: 'подбор иконки',
   summary: 'резюме карты', tasks: 'задачи из текста', describe: 'описание узла',
-  project: 'проект с ИИ', gdd: 'GDD',
+  project: 'проект с ИИ', gdd: 'GDD', survey: 'анализ анкет',
   brainstorm: 'мозговой штурм', protocol: 'протокол встречи', names: 'подбор названия',
 } as const;
 export type AiPurpose = keyof typeof AI_PURPOSES;

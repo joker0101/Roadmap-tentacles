@@ -375,6 +375,21 @@ export const chatFiles = pgTable('board_chat_files', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [index().on(t.groupId)]);
 
+/**
+ * 8.2.7 · Анкета «Помогите автору улучшить проект». Анонимная анкета не хранит имя, почту и profileId.
+ * Почта — в шифрованном виде (как у профиля). Текст — до 2000 знаков, видит только владелец сервера.
+ */
+export const surveyResponses = pgTable('board_survey_responses', {
+  id: uuid().primaryKey().defaultRandom(),
+  mode: varchar({ length: 12 }).$type<'named' | 'anonymous'>().notNull(),
+  profileId: uuid('profile_id').references(() => profiles.id, { onDelete: 'set null' }),
+  name: varchar({ length: 60 }),
+  emailEnc: varchar('email_enc', { length: 400 }),
+  text: varchar({ length: 2000 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  seenByOwner: boolean('seen_by_owner').notNull().default(false),
+}, (t) => [index().on(t.createdAt), index().on(t.profileId)]);
+
 /** Messages to the server owner (support). The owner (is_admin) sees all of them and can reply. */
 export const supportTickets = pgTable('board_support_tickets', {
   id: uuid().primaryKey().defaultRandom(),
@@ -401,7 +416,7 @@ export const resetCodes = pgTable('board_reset_codes', {
 /* =========================== Mail queue (Stage 1) =========================== */
 
 /** What the letter is about — grows with new mail types in later stages. */
-export const mailTypeEnum = pgEnum('email_mail_type', ['recoveryCode', 'mailConnected', 'test', 'chatMention', 'invite', 'emailConfirm', 'securityAlert', 'recovery', 'commentMention']);
+export const mailTypeEnum = pgEnum('email_mail_type', ['recoveryCode', 'mailConnected', 'test', 'chatMention', 'invite', 'emailConfirm', 'securityAlert', 'recovery', 'commentMention', 'survey', 'surveyOwner']);
 /** Delivery state: queued → sent, or queued → failed after 3 attempts. */
 export const mailStatusEnum = pgEnum('email_mail_status', ['queued', 'sent', 'failed']);
 

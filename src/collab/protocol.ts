@@ -222,10 +222,12 @@ export const AVATAR_MASCOTS: AvatarMascot[] = [
 /* =========================== Mail queue (Stage 1) =========================== */
 
 /** Тип письма — растёт вместе с новыми типами на следующих этапах. */
-export type MailType = 'recoveryCode' | 'mailConnected' | 'test' | 'chatMention' | 'invite' | 'emailConfirm' | 'securityAlert' | 'recovery' | 'commentMention';
+export type MailType = 'recoveryCode' | 'mailConnected' | 'test' | 'chatMention' | 'invite' | 'emailConfirm' | 'securityAlert' | 'recovery' | 'commentMention' | 'survey' | 'surveyOwner';
 export type MailStatus = 'queued' | 'sent' | 'failed';
 
 export const MAIL_TYPE_LABEL: Record<MailType, string> = {
+  survey: 'Открытка после анкеты',
+  surveyOwner: 'Новая анкета (владельцу)',
   recoveryCode: 'Код восстановления',
   mailConnected: 'Почта подключена',
   test: 'Тестовое письмо',

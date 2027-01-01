@@ -17,8 +17,8 @@ export function AccountChip({ compact = false, className = '' }: { compact?: boo
       const data = await api<Directory>('directory');
       setDir(data);
       if (data.profile) {
-        const b = await api<{ unreadReplies: number; openForAdmin: number; recoveries: number }>('support/badge').catch(() => null);
-        setBadge(b ? b.unreadReplies + b.openForAdmin + b.recoveries : 0); setRecoveries(b?.recoveries ?? 0);
+        const b = await api<{ unreadReplies: number; openForAdmin: number; recoveries: number; surveys: number }>('support/badge').catch(() => null);
+        setBadge(b ? b.unreadReplies + b.openForAdmin + b.surveys + b.recoveries : 0); setRecoveries(b?.recoveries ?? 0);
       } else { setBadge(0); setRecoveries(0); }
     } catch { /* offline */ }
   }, []);
