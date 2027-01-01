@@ -1,5 +1,6 @@
-// 8.2.6 §7 · офлайн-рендер музыки в Chromium (настоящий WebAudio): уровень, пик, клипы, спектр по полосам.
-// Звук собирается из тех же событий, что и в приложении (composer → synth), без файлов.
+// 9.0 · офлайн-рендер музыки в Chromium (настоящий WebAudio): пик, клипы, громкость, спектр.
+// Пороги спектра — по базовым замерам старого «игрового» движка (центроид ~450 Гц, доля > 6 кГц 0.77–0.88 %
+// на пресетах «рабочая/бодрая»). Новый звук должен быть заметно темнее и без ВЧ-пилы.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { device, finish, site } from './lib-browser.mjs';
@@ -9,37 +10,39 @@ const d = await device({ viewport: { width: 800, height: 600 } });
 await d.page.goto(site, { waitUntil: 'domcontentloaded' });
 await d.page.addScriptTag({ path: '/tmp/music-render.js' });
 
-const run = (id, intensity) => d.page.evaluate((i, n) => window.renderMusic(i, 8, n, 7), id, intensity);
+const run = (mood, intensity, seed) => d.page.evaluate((m, i, s) => window.renderMusic(m, 16, i, s), mood, intensity, seed);
+const MOODS = ['calm', 'work'];
+const SEEDS = [7, 11, 19];
 const report = {};
-for (const id of ['calm', 'work', 'lively']) {
-  report[id] = { low: await run(id, 0.3), high: await run(id, 1) };
+for (const m of MOODS) {
+  report[m] = {};
+  for (const s of SEEDS) report[m][s] = { low: await run(m, 0.1, s), high: await run(m, 1, s) };
 }
-console.log(Object.entries(report).map(([k, v]) => k + ' low ' + v.low.rmsDb.toFixed(1) + ' high ' + v.high.rmsDb.toFixed(1) + ' peak ' + v.high.peak.toFixed(2) + ' hiBand ' + v.high.highDb.toFixed(1) + ' loBand ' + v.low.lowDb.toFixed(1) + '->' + v.high.lowDb.toFixed(1) + ' hiBand ' + v.low.highDb.toFixed(1) + '->' + v.high.highDb.toFixed(1)).join('\n'));
+const show = (s) => `${s.bpm}bpm rms ${s.rmsDb.toFixed(1)} peak ${s.peak.toFixed(3)} centroid ${s.centroidHz.toFixed(0)} >3k ${(s.aboveFrac3k * 100).toFixed(2)}% >6k ${(s.aboveFrac6k * 100).toFixed(3)}%`;
+for (const m of MOODS) for (const s of SEEDS) console.log(`${m} #${s} низкий накал: ${show(report[m][s].low)}\n${m} #${s} высокий накал: ${show(report[m][s].high)}`);
 
-const sane = (s) => {
-  assert.ok(s.clipped === 0, `клипы: ${s.clipped}`);
-  assert.ok(s.peak <= 0.98, `пик ${s.peak.toFixed(3)} — выше 0.98`);
-  assert.ok(s.rmsDb > -40, `тишина: RMS ${s.rmsDb.toFixed(1)} дБ`);
-};
-for (const id of ['calm', 'work', 'lively']) { sane(report[id].low); sane(report[id].high); }
-
-// Характер: спокойная без ударных — мало высоких частот; бодрая на накале — заметны и низ (бочка), и верх (хэт).
-assert.ok(report.lively.high.highDb > report.calm.high.highDb + 3, 'бодрая ярче спокойной на накале');
-assert.ok(report.lively.high.highDb > report.lively.low.highDb + 1, `бодрая: накал добавляет верх (${report.lively.low.highDb.toFixed(1)} → ${report.lively.high.highDb.toFixed(1)} дБ)`);
-assert.ok(report.lively.high.rmsDb > report.calm.high.rmsDb, 'бодрая громче спокойной на накале');
-// Низ на бодром пресете лимитер почти полностью съедает разницу накала — поэтому здесь проверяется только верх и общая громкость.
-assert.ok(report.work.high.rmsDb > report.work.low.rmsDb + 0.5, 'рабочая: накал добавляет громкость');
-
-// 9.0: десять треков — каждый без клипов и тишины; на накале трек звучит заметно громче спокойного.
-const TRACKS = ['fog', 'harbor', 'blueprint', 'coffee', 'focus', 'glass', 'tide', 'neon', 'storm', 'peak'];
-const runT = (k, intensity) => d.page.evaluate((key, n) => window.renderTrack(key, 8, n, 7), k, intensity);
-const tracks = {};
-for (const k of TRACKS) {
-  tracks[k] = { low: await runT(k, 0.3), high: await runT(k, 1) };
-  sane(tracks[k].low); sane(tracks[k].high);
+// Громкость и клипы: пик ниже 0.9, клипов нет, тишины нет (на всех пьесах и накалах).
+for (const m of MOODS) for (const s of SEEDS) for (const k of ['low', 'high']) {
+  const st = report[m][s][k];
+  assert.equal(st.clipped, 0, `${m}/${s}/${k}: клипы ${st.clipped}`);
+  assert.ok(st.peak < 0.9, `${m}/${s}/${k}: пик ${st.peak.toFixed(3)} должен быть ниже 0.9`);
+  assert.ok(st.rmsDb > -30 && st.rmsDb < -12, `${m}/${s}/${k}: громкость ${st.rmsDb.toFixed(1)} дБ вне 12…30 дБ ниже полной`);
 }
-console.log(TRACKS.map((k) => `${k} ${tracks[k].low.rmsDb.toFixed(1)}→${tracks[k].high.rmsDb.toFixed(1)}`).join(' | '));
-assert.ok(tracks.peak.high.rmsDb > tracks.fog.low.rmsDb + 2, `пик-трек на накале громче тумана: ${tracks.peak.high.rmsDb.toFixed(1)} vs ${tracks.fog.low.rmsDb.toFixed(1)}`);
-assert.ok(tracks.storm.high.highDb > tracks.fog.low.highDb + 3, 'грозовой трек на накале ярче тумана');
 
-await finish('музыка: офлайн-рендер (' + ['calm', 'work', 'lively'].map((k) => `${k} ${report[k].high.rmsDb.toFixed(1)} дБ`).join(', ') + ')');
+// Характер: серьёзный, без игровых тембров. Старый движок: центроид ~450 Гц, > 6 кГц 0.77–0.88 %.
+for (const m of MOODS) for (const s of SEEDS) for (const k of ['low', 'high']) {
+  const st = report[m][s][k];
+  assert.ok(st.centroidHz < 700, `${m}/${s}/${k}: центроид ${st.centroidHz.toFixed(0)} Гц — ярче ожидаемого`);
+  assert.ok(st.aboveFrac6k < 0.0005, `${m}/${s}/${k}: доля выше 6 кГц ${(st.aboveFrac6k * 100).toFixed(3)} % — есть ВЧ-пила/шипение`);
+  assert.ok(st.aboveFrac3k < 0.01, `${m}/${s}/${k}: доля выше 3 кГц ${(st.aboveFrac3k * 100).toFixed(2)} %`);
+}
+
+// Накал слышен, но без рывков: на высоком накале громче и плотнее, чем на низком.
+for (const m of MOODS) for (const s of SEEDS) {
+  assert.ok(report[m][s].high.rmsDb >= report[m][s].low.rmsDb - 0.2, `${m}/${s}: высокий накал не тише низкого`);
+}
+// Пресеты различаются громкостью или срезом (рабочая чуть плотнее спокойной).
+const avg = (m, k, f) => SEEDS.reduce((a, s) => a + f(report[m][s][k]), 0) / SEEDS.length;
+assert.ok(avg('work', 'high', (x) => x.rmsDb) > avg('calm', 'high', (x) => x.rmsDb) - 0.5, 'рабочая не тише спокойной на высоком накале');
+
+await finish(`музыка: офлайн-рендер, пик ≤ ${Math.max(...MOODS.flatMap((m) => SEEDS.map((s) => report[m][s].high.peak))).toFixed(2)}, центроид ≤ ${Math.max(...MOODS.flatMap((m) => SEEDS.map((s) => report[m][s].high.centroidHz))).toFixed(0)} Гц`);

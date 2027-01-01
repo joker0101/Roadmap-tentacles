@@ -1,109 +1,140 @@
-// 8.2.6 §7 · собственный композитор и режиссёр музыки (без файлов и без кода lord-of-shadows).
+// 9.0 · тесты музыки без браузера: детерминизм, диапазоны, голосоведение, гармония, накал.
 import assert from 'node:assert/strict';
 import { register } from 'tsx/esm/api';
 register();
-const { MUSIC_PRESETS, composeBar, barSeconds, hashSeed, seededRandom, presetCaption, MUSIC_PRESET_ORDER, MUSIC_TRACKS, pickTrack } = await import('../src/legacy/utils/music/composer.ts');
-const { MusicDirector } = await import('../src/legacy/utils/music/director.ts');
+const T = await import('../src/legacy/utils/music/theory.ts');
+const { MUSIC_PRESETS, MUSIC_PRESET_ORDER, MoodTracker, hashSeed, planBar, planPiece, clampIntensity } = T;
 
-const seed = hashSeed('test', 1);
-const count = (ev, kind) => ev.filter((e) => e.kind === kind).length;
-
-// 1. Детерминизм: одно зерно — одна пьеса.
-for (const id of MUSIC_PRESET_ORDER) {
-  const a = JSON.stringify(composeBar(MUSIC_PRESETS[id], seed, 5, 0.6));
-  const b = JSON.stringify(composeBar(MUSIC_PRESETS[id], seed, 5, 0.6));
-  assert.equal(a, b, `${id}: повтор того же такта должен совпадать`);
+// 1. Детерминизм: одно зерно — одна пьеса и один такт.
+for (const mood of MUSIC_PRESET_ORDER) {
+  const a = JSON.stringify(planPiece(42, mood));
+  assert.equal(a, JSON.stringify(planPiece(42, mood)), `${mood}: пьеса по зерну повторяется`);
+  assert.notEqual(a, JSON.stringify(planPiece(43, mood)), `${mood}: разные зерна дают разные пьесы`);
+  const p = planPiece(42, mood);
+  assert.equal(JSON.stringify(planBar(p, 5, 0.6)), JSON.stringify(planBar(p, 5, 0.6)), `${mood}: такт повторяется`);
 }
 
-// 2. Диапазоны: доли внутри такта, ноты в разумном регистре, усиление ограничено.
-for (const id of MUSIC_PRESET_ORDER) {
-  for (let bar = 0; bar < 40; bar += 1) {
-    for (const intensity of [0, 0.4, 0.8, 1]) {
-      for (const e of composeBar(MUSIC_PRESETS[id], seed, bar, intensity)) {
-        assert.ok(e.beat >= 0 && e.beat < 4, `${id} bar ${bar}: доля ${e.beat} вне такта`);
-        if (e.midi) assert.ok(e.midi >= 30 && e.midi <= 100, `${id}: нота ${e.midi} вне регистра`);
-        assert.ok(e.gain > 0 && e.gain <= 0.9, `${id}: усиление ${e.gain} (максимум композитора — бочка 0.9)`);
+// 2. Темп и структура пьесы.
+for (const mood of MUSIC_PRESET_ORDER) {
+  const [lo, hi] = MUSIC_PRESETS[mood].tempo;
+  for (let seed = 0; seed < 60; seed += 1) {
+    const p = planPiece(seed, mood);
+    assert.ok(p.bpm >= lo && p.bpm <= hi, `${mood}/${seed}: темп ${p.bpm} вне ${lo}…${hi}`);
+    assert.ok(p.bpm >= 60 && p.bpm <= 90, `${mood}: темп ${p.bpm} вне ориентира 60–90`);
+    assert.equal(p.chords.length, 8, 'восемь аккордов (прогрессия дважды)');
+    assert.equal(p.bars, 16, 'шестнадцать тактов на пьесу');
+    for (const c of p.chords) {
+      assert.equal(c.midi.length, 4, 'четыре голоса в аккорде');
+      assert.ok(c.midi.every((m) => m >= 48 && m <= 72), `голос вне 48…72: ${c.midi}`);
+      assert.deepEqual([...c.midi].sort((x, y) => x - y), c.midi, 'голоса по возрастанию');
+    }
+  }
+}
+assert.ok(MUSIC_PRESETS.calm.tempo[1] <= MUSIC_PRESETS.work.tempo[0], 'спокойная не быстрее рабочей');
+
+// 3. Голосоведение: каждый голос сдвигается не дальше тритона (6 полутонов — это предел ближайшего тона в октаве),
+// в среднем около 2 полутонов. Перебор назначений тонов гарантирует минимальное суммарное движение.
+for (const mood of MUSIC_PRESET_ORDER) {
+  for (let seed = 0; seed < 60; seed += 1) {
+    const p = planPiece(seed, mood);
+    let total = 0, n = 0, worst = 0;
+    for (let i = 1; i < p.chords.length; i += 1) {
+      const a = p.chords[i - 1].midi, b = p.chords[i].midi;
+      for (let v = 0; v < 4; v += 1) {
+        // Ближайший тон голоса в следующем аккорде (голоса могут переставляться на один октавный сдвиг).
+        const d = Math.min(...b.map((m) => Math.abs(m - a[v])));
+        total += d; n += 1; worst = Math.max(worst, d);
       }
+    }
+    assert.ok(worst <= 6, `${mood}/${seed}: скачок голоса ${worst} полутонов (больше тритона)`);
+    assert.ok(total / n <= 2.6, `${mood}/${seed}: среднее движение голоса ${(total / n).toFixed(2)}`);
+  }
+}
+
+// 4. Гармония: нет доминантового созвучия (большая терция + малая септима) — значит, нет тяготения V7→I.
+for (const mood of MUSIC_PRESET_ORDER) {
+  for (let seed = 0; seed < 60; seed += 1) {
+    const p = planPiece(seed, mood);
+    for (const c of p.chords) {
+      const pcs = new Set(c.midi.map((m) => m % 12));
+      const root = [...pcs].find((r) => pcs.has((r + 4) % 12) && pcs.has((r + 7) % 12) && pcs.has((r + 10) % 12));
+      assert.ok(root === undefined, `${c.name}: доминантовое созвучие (есть большая терция и малая септима)`);
     }
   }
 }
 
-// 3. Спокойный пресет: накал ограничен 0.35 — ни ударных, ни арпеджио, даже при накале 1.
-const calmHigh = composeBar(MUSIC_PRESETS.calm, seed, 3, 1);
-assert.equal(count(calmHigh, 'hat') + count(calmHigh, 'kick'), 0, 'спокойная: ударных быть не должно');
-assert.equal(count(calmHigh, 'arp'), 0, 'спокойная: арпеджио не звучит');
-assert.ok(count(calmHigh, 'pad') === 3, 'спокойная: пэд звучит всегда');
-
-// 4. Накал растёт — слоёв больше: рабочая на 0.8 с ударными, на 0.1 без них.
-const workLow = composeBar(MUSIC_PRESETS.work, seed, 2, 0.1);
-const workHigh = composeBar(MUSIC_PRESETS.work, seed, 2, 0.8);
-assert.equal(count(workLow, 'hat'), 0, 'рабочая на низком накале: без ударных');
-assert.ok(count(workHigh, 'hat') >= 4 && count(workHigh, 'kick') >= 1, 'рабочая на накале 0.8: ударные есть');
-assert.ok(workHigh.length > workLow.length, 'накал добавляет слои');
-
-// 5. Пьеса меняется по секциям, но не по каждому такту (мелодия связная).
-const sameSection = composeBar(MUSIC_PRESETS.lively, seed, 1, 0.9).map((e) => e.midi).join();
-const nextSection = composeBar(MUSIC_PRESETS.lively, seed, 9, 0.9).map((e) => e.midi).join();
-assert.notEqual(sameSection, nextSection, 'разные секции должны различаться');
-
-// 6. Темп и длина такта.
-assert.equal(barSeconds(64), 4 * 60 / 64);
-assert.ok(MUSIC_PRESETS.calm.bpm < MUSIC_PRESETS.work.bpm && MUSIC_PRESETS.work.bpm < MUSIC_PRESETS.lively.bpm, 'темп: спокойная < рабочая < бодрая');
-
-// 7. Генератор случайных чисел с зерном детерминирован и в [0,1).
-const r1 = seededRandom(42), r2 = seededRandom(42);
-for (let i = 0; i < 100; i += 1) { const v = r1(); assert.equal(v, r2()); assert.ok(v >= 0 && v < 1); }
-
-// 8. Подпись пресета — как в ТЗ.
-assert.equal(presetCaption('work'), 'Рабочая · интеллектуальное звуковое сопровождение');
-
-// 9. Режиссёр: без старта — тишина; после старта накал от активности, спадает, не выше 1.
-const d = new MusicDirector();
-d.pulse('edit', 0);
-assert.equal(d.intensityAt(1000), 0, 'до первого взаимодействия импульсы не копятся');
-d.markStarted(0);
-assert.equal(d.intensityAt(0), 0, 'сразу после старта без активности накал 0');
-d.pulse('edit', 0);
-const i0 = d.intensityAt(0);
-assert.ok(Math.abs(i0 - 0.25) < 1e-9, `правка даёт импульс 0.25, получили ${i0}`);
-assert.ok(Math.abs(d.intensityAt(6000) - 0.125) < 1e-6, 'полураспад 6 с');
-for (let t = 0; t < 50; t += 1) d.pulse('error', 0);
-assert.equal(d.intensityAt(0), 1, 'накал ограничен 1');
-assert.ok(d.intensityAt(60000) < 0.02, 'через минуту без активности накал почти 0');
-
-// 10. Движение указателя слабее правки (не «будит» пьесу без повода).
-const m = new MusicDirector(); m.markStarted(0); m.pulse('move', 0);
-assert.ok(m.intensityAt(0) < 0.05, 'движение указателя — слабый импульс');
-
-// 9.0. Десять треков: уникальные ключи, настроение по порядку и в 0..1, темп в разумном диапазоне.
-assert.equal(MUSIC_TRACKS.length, 10, 'десять треков');
-assert.equal(new Set(MUSIC_TRACKS.map((t) => t.key)).size, 10, 'ключи треков уникальны');
-assert.equal(new Set(MUSIC_TRACKS.map((t) => t.name)).size, 10, 'названия треков уникальны');
-for (let i = 0; i < MUSIC_TRACKS.length; i += 1) {
-  const t = MUSIC_TRACKS[i];
-  assert.ok(t.mood >= 0 && t.mood <= 1, `${t.key}: настроение 0..1`);
-  if (i > 0) assert.ok(t.mood > MUSIC_TRACKS[i - 1].mood, `${t.key}: настроение растёт по порядку`);
-  assert.ok(t.bpm >= 60 && t.bpm <= 130, `${t.key}: темп ${t.bpm}`);
-  // Бесконечность: далёкий такт тоже валиден и даёт события.
-  for (const bar of [0, 97, 5000]) {
-    const ev = composeBar(t, hashSeed('track', t.key), bar, 1);
-    assert.ok(ev.length > 0, `${t.key}: такт ${bar} пуст`);
-    assert.ok(ev.every((e) => e.beat >= 0 && e.beat < 4 && e.gain > 0 && e.gain <= 0.9), `${t.key}: такт ${bar} вне диапазона`);
+// 5. Такт: только пэды, суб, пианино. Ударных и быстрых арпеджио нет.
+const KINDS = new Set(['pad', 'piano', 'sub']);
+let pianoNotes = 0;
+for (const mood of MUSIC_PRESET_ORDER) {
+  for (let seed = 0; seed < 12; seed += 1) {
+    const p = planPiece(seed, mood);
+    for (let bar = 0; bar < p.bars; bar += 1) {
+      for (const intensity of [0, 0.3, 0.7, 1]) {
+        const plan = planBar(p, bar, intensity);
+        assert.ok(plan.events.every((e) => KINDS.has(e.kind)), `неизвестный слой: ${plan.events.map((e) => e.kind)}`);
+        const piano = plan.events.filter((e) => e.kind === 'piano');
+        pianoNotes += piano.length;
+        assert.ok(piano.length >= 1 && piano.length <= 3, `${mood}/${seed}/${bar}: нот пианино ${piano.length}`);
+        const beats = piano.map((e) => e.beat).sort((x, y) => x - y);
+        for (let i = 1; i < beats.length; i += 1) assert.ok(beats[i] - beats[i - 1] >= 1, `нота пианино ближе удара к соседней: ${beats}`);
+        for (const e of piano) {
+          assert.ok(e.midi >= 62 && e.midi <= 79, `пианино вне регистра: ${e.midi}`);
+          assert.ok(p.melodyPcs.includes(e.midi % 12), `нота ${e.midi} не из ладового набора пьесы`);
+        }
+        for (const e of plan.events) assert.ok(e.beat >= 0 && e.beat < 4, `доля ${e.beat} вне такта`);
+        assert.ok(plan.events.every((e) => e.level >= 0 && e.level <= 1), 'громкость ноты 0..1');
+        assert.ok(plan.padLevel >= 0.2 && plan.padLevel <= 0.25, `слой пэдов ${plan.padLevel}`);
+        assert.ok(plan.cutoffHz >= 650 && plan.cutoffHz <= 1250, `срез ${plan.cutoffHz}`);
+        assert.ok(plan.airLevel > 0 && plan.airLevel < 0.02, `воздух ${plan.airLevel}`);
+      }
+    }
   }
-  // Спокойные треки на максимуме накала не разгоняются сверх своего предела.
-  const hi = composeBar(t, hashSeed('track', t.key), 3, 1).filter((e) => e.kind === 'kick').length;
-  if (t.maxIntensity <= 0.4) assert.equal(hi, 0, `${t.key}: спокойный трек без ударных на максимуме`);
 }
-// Микс по активности: накал → трек монотонно растёт по настроению; пресет сдвигает выбор.
-let last = -1;
-for (let k = 0; k <= 20; k += 1) {
-  const t = pickTrack(k / 20, 'work');
-  assert.ok(MUSIC_TRACKS.indexOf(t) >= last, `накал ${k / 20}: выбор не откатывается назад`);
-  last = MUSIC_TRACKS.indexOf(t);
+assert.ok(pianoNotes > 0, 'пианино звучит');
+
+// 6. Накал: больше нот и громче слой при высоком накале, но в пределах; значения зажаты в 0..1.
+{
+  const p = planPiece(7, 'work');
+  const lowNotes = planBar(p, 1, 0).events.filter((e) => e.kind === 'piano').length;
+  const highNotes = planBar(p, 1, 1).events.filter((e) => e.kind === 'piano').length;
+  assert.ok(highNotes >= lowNotes, 'на высоком накале нот не меньше');
+  assert.ok(planBar(p, 1, 1).cutoffHz > planBar(p, 1, 0).cutoffHz, 'на высоком накале срез фильтра выше (ярче)');
+  assert.equal(clampIntensity(5), 1);
+  assert.equal(clampIntensity(-3), 0);
+  assert.equal(clampIntensity(NaN), 0);
 }
-assert.equal(pickTrack(0, 'work').key, MUSIC_TRACKS[0].key, 'тишина → самый спокойный трек');
-assert.equal(pickTrack(1, 'work').key, MUSIC_TRACKS.at(-1).key, 'полный накал → самый бодрый трек');
-assert.ok(MUSIC_TRACKS.indexOf(pickTrack(0.5, 'lively')) > MUSIC_TRACKS.indexOf(pickTrack(0.5, 'calm')), 'бодрая выбирает более энергичный трек, чем спокойная');
-// Уникальные треки: на одном накале трек не повторяется подряд по ключам в соседних точках микса (сетка выбора).
-assert.ok(new Set(Array.from({ length: 21 }, (_, k) => pickTrack(k / 20, 'work').key)).size >= 8, 'микс использует не меньше 8 треков');
-console.log('OK: композитор (детерминизм, диапазоны, пресеты, слои, секции) и режиссёр (старт, спад, предел)');
+
+// 7. Трекер активности: покой — тихо; действия поднимают накал; затухает за несколько минут; чтение слабее правок.
+{
+  const t = new MoodTracker();
+  const t0 = 1_000_000;
+  assert.equal(t.intensityAt(t0), 0, 'без действий накал 0');
+  let prev = 0;
+  for (let i = 0; i < 20; i += 1) {
+    t.pulse('edit', t0 + i * 500);
+    const v = t.intensityAt(t0 + i * 500);
+    assert.ok(v >= prev, 'накал растёт с правками');
+    prev = v;
+  }
+  // Затухание: три правки (сумма 3) → накал 1−e^(−3/4) ≈ 0.53; через 25 с сумма 1.5 → ≈ 0.31 (период полураспада).
+  const s3 = new MoodTracker();
+  for (let i = 0; i < 3; i += 1) s3.pulse('edit', t0);
+  const at0 = s3.intensityAt(t0), at25 = s3.intensityAt(t0 + 25_000);
+  assert.ok(Math.abs(at0 - (1 - Math.exp(-3 / 4))) < 1e-9, `накал сразу после трёх правок ${at0}`);
+  assert.ok(Math.abs(at25 - (1 - Math.exp(-1.5 / 4))) < 1e-6, `через 25 с накал ${at25}`);
+  const peak = t.intensityAt(t0 + 10_000);
+  assert.ok(t.intensityAt(t0 + 10_000 + 400_000) < 0.01, 'через несколько минут покоя накал почти 0');
+  assert.ok(prev > 0.9 && prev <= 1, `после серии правок накал ${prev.toFixed(2)}`);
+  // Чтение (движение мыши, прокрутка) — слабее правок.
+  const r = new MoodTracker(), w = new MoodTracker();
+  for (let i = 0; i < 30; i += 1) { r.pulse('move', t0 + i * 300); r.pulse('wheel', t0 + i * 300); w.pulse('edit', t0 + i * 300); }
+  assert.ok(r.intensityAt(t0 + 9000) < w.intensityAt(t0 + 9000), 'чтение спокойнее правок');
+}
+
+// 8. Пресеты: «спокойная» тише по накалу, «рабочая» плотнее; порядок кнопок — спокойная, рабочая.
+assert.deepEqual(MUSIC_PRESET_ORDER, ['calm', 'work']);
+assert.ok(MUSIC_PRESETS.calm.offset < MUSIC_PRESETS.work.offset, 'спокойная ниже по накалу');
+assert.equal(typeof hashSeed('x'), 'number');
+
+console.log(`OK: ${MUSIC_PRESET_ORDER.length} пресета, 60 пьес на пресет, голоса и гармония в норме, накал по активности`);

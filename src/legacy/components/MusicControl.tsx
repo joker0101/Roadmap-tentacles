@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
-import { MUSIC_PRESETS, MUSIC_PRESET_ORDER, type MusicPresetId, presetCaption } from '../utils/music/composer';
+import { MUSIC_PRESETS, MUSIC_PRESET_ORDER, type MusicPresetId, presetCaption } from '../utils/music/theory';
 import { getMusicState, musicLevels, setMusicOn, setMusicPreset, subscribeMusic } from '../utils/music/engine';
 
 const BARS = 5;
@@ -56,7 +56,8 @@ export function MusicControl({ accent, textColor, textMuted, surface, variant }:
   const state = useMusic();
   const [open, setOpen] = useState(false);
   const preset = MUSIC_PRESETS[state.preset];
-  const caption = state.track ? `${state.track} · интеллектуальное звуковое сопровождение` : presetCaption(state.preset);
+  // Пока пьеса не начата — название пресета; дальше — тональность и темп текущей пьесы.
+  const caption = state.track ? `${state.track} · ${MUSIC_PRESETS[state.preset].name} · интеллектуальное звуковое сопровождение` : presetCaption(state.preset);
   const on = state.on;
 
   if (variant === 'start') {
@@ -98,8 +99,8 @@ export function MusicControl({ accent, textColor, textMuted, surface, variant }:
         <div className="relative w-[120px] overflow-hidden whitespace-nowrap text-[11px]" title={caption}>
           {/* Текст дублируется: прокрутка на -50% даёт бесшовный цикл. */}
           <span className="inline-flex" style={{ animation: on ? 'music-marquee 14s linear infinite' : 'none' }}>
-            <span className="pr-6">{caption} · {preset.bpm} BPM</span>
-            <span className="pr-6" aria-hidden="true">{caption} · {preset.bpm} BPM</span>
+            <span className="pr-6">{caption}</span>
+            <span className="pr-6" aria-hidden="true">{caption}</span>
           </span>
         </div>
         <button

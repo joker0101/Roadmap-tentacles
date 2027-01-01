@@ -1,225 +1,197 @@
+'use client';
 /**
- * 8.2.6 §7 · Синтезатор Tentacles Pulse (WebAudio, без файлов). Работает и в реальном AudioContext,
- * и в OfflineAudioContext — поэтому звучание проверяется офлайн-рендером (tests/music-render.mjs).
+ * 9.0 · Звук: WebAudio без файлов. Тёплые пэды (два треугольных осциллятора с расстройкой ±5 центов,
+ * октавный синус, медленная атака, общий низкий фильтр), мягкое пианино (аддитивный синус с затуханием
+ * и срезом), редкий суб-бас, тихий «воздух» (низкочастотный шум) и реверберация (свёртка с шумовым
+ * импульсом). Ударных, арпеджио и пилы нет. Цепочка: сумма → компрессор → лимитер (пик ниже 0.9).
  */
-import type { MusicEvent, TrackSound } from './composer';
-
-type Ctx = BaseAudioContext;
+import { type BarPlan, type NoteEvent, type Piece, midiToHz, planBar } from './theory';
 
 export interface MusicGraph {
-  ac: Ctx;
-  /** Вход для всех голосов. */
-  bus: GainNode;
-  /** Выход на динамики. */
-  out: GainNode;
-  /** Общий уровень (меняет громкость без клипов). */
-  trim: GainNode;
-  reverbSend: GainNode;
-  delaySend: GainNode;
-  delay: DelayNode;
-  reverbWet: GainNode;
-  delayWet: GainNode;
-  noise: AudioBuffer;
+  ac: BaseAudioContext;
+  /** Общая шина для слоёв: сюда подключается реверберация и лимитер. */
+  chainIn: GainNode;
+  padBus: GainNode;
+  padFilter: BiquadFilterNode;
+  pianoBus: GainNode;
+  airGain: GainNode;
 }
 
-/** Пресет меняет только глубину ревербератора и дилэя (звучание голосов остаётся). */
-export function applyPreset(g: MusicGraph, preset: TrackSound, at: number) {
-  g.reverbWet.gain.setTargetAtTime(preset.reverb, at, 0.2);
-  g.delayWet.gain.setTargetAtTime(preset.delay, at, 0.2);
-}
+const PAD_NOTE_LEVEL = 0.2;
+const PAD_ATTACK_S = 3.2;
+const PAD_RELEASE_S = 3;
 
-/** Импульсный отклик «зала»: шумовой хвост с экспоненциальным спадом, стерео. */
-function impulse(ac: Ctx, seconds: number, decay: number): AudioBuffer {
-  const len = Math.floor(ac.sampleRate * seconds);
+/** Импульс реверберации: шум с экспоненциальным спадом, 3.2 с, без внешних файлов. */
+function makeImpulse(ac: BaseAudioContext): AudioBuffer {
+  const len = Math.floor(ac.sampleRate * 3.2);
   const buf = ac.createBuffer(2, len, ac.sampleRate);
   for (let ch = 0; ch < 2; ch += 1) {
     const d = buf.getChannelData(ch);
-    for (let i = 0; i < len; i += 1) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    let a = 12345 + ch * 977;
+    for (let i = 0; i < len; i += 1) {
+      a = (a * 1664525 + 1013904223) >>> 0;
+      const noise = a / 4294967296 * 2 - 1;
+      d[i] = noise * Math.exp((-3.5 * i) / len);
+    }
   }
   return buf;
 }
 
-/** Общая цепочка: голоса → сухой тракт и посылы → компрессор (плотность) → лимитер-компрессор → выход. */
-export function buildGraph(ac: Ctx, preset: TrackSound, volume: number): MusicGraph {
-  // Цепочка: голоса → склейка → уровень (volume) → лимитер → выход. Лимитер стоит после уровня, иначе пики клипуют.
-  const out = ac.createGain();
-  out.gain.value = 1;
-  const trim = ac.createGain();
-  trim.gain.value = volume;
+/** Построить граф музыки. dest — куда выводить (мастер-громкость или выход браузера). */
+export function buildMusicGraph(ac: BaseAudioContext, dest: AudioNode): MusicGraph {
+  const chainIn = ac.createGain();
+  chainIn.gain.value = 1;
+
+  // Сухой и влажный пути.
+  const dry = ac.createGain();
+  dry.gain.value = 0.8;
+  const conv = ac.createConvolver();
+  conv.buffer = makeImpulse(ac);
+  const wet = ac.createGain();
+  wet.gain.value = 0.4;
+  chainIn.connect(dry);
+  chainIn.connect(conv).connect(wet);
+
+  // Компрессор мягко сводит слои; лимитер не даёт пику выйти за порог (около −2 дБ).
+  const comp = ac.createDynamicsCompressor();
+  comp.threshold.value = -16;
+  comp.knee.value = 12;
+  comp.ratio.value = 2.5;
+  comp.attack.value = 0.03;
+  comp.release.value = 0.3;
   const limiter = ac.createDynamicsCompressor();
-  limiter.threshold.value = -3;
-  limiter.knee.value = 4;
+  limiter.threshold.value = -4;
+  limiter.knee.value = 0;
   limiter.ratio.value = 20;
   limiter.attack.value = 0.002;
-  limiter.release.value = 0.12;
-  const glue = ac.createDynamicsCompressor();
-  glue.threshold.value = -24;
-  glue.knee.value = 8;
-  glue.ratio.value = 2.2;
-  glue.attack.value = 0.01;
-  glue.release.value = 0.2;
-  glue.connect(trim).connect(limiter).connect(out);
+  limiter.release.value = 0.08;
+  dry.connect(comp);
+  wet.connect(comp);
+  comp.connect(limiter).connect(dest);
 
-  const bus = ac.createGain();
-  bus.connect(glue);
+  const padBus = ac.createGain();
+  padBus.gain.value = 0.2;
+  const padFilter = ac.createBiquadFilter();
+  padFilter.type = 'lowpass';
+  padFilter.frequency.value = 650;
+  padFilter.Q.value = 0.4;
+  padBus.connect(padFilter).connect(chainIn);
 
-  const reverb = ac.createConvolver();
-  reverb.buffer = impulse(ac, 2.6, 2.6);
-  const reverbWet = ac.createGain();
-  reverbWet.gain.value = preset.reverb;
-  const reverbSend = ac.createGain();
-  reverbSend.connect(reverb).connect(reverbWet).connect(glue);
+  const pianoBus = ac.createGain();
+  pianoBus.gain.value = 1;
+  const pianoFilter = ac.createBiquadFilter();
+  pianoFilter.type = 'lowpass';
+  pianoFilter.frequency.value = 2600;
+  pianoFilter.Q.value = 0.3;
+  pianoBus.connect(pianoFilter).connect(chainIn);
 
-  const delay = ac.createDelay(2);
-  delay.delayTime.value = 0.36;
-  const feedback = ac.createGain();
-  feedback.gain.value = 0.34;
-  const damp = ac.createBiquadFilter();
-  damp.type = 'lowpass';
-  damp.frequency.value = 2600;
-  const delayWet = ac.createGain();
-  delayWet.gain.value = preset.delay;
-  const delaySend = ac.createGain();
-  delaySend.connect(delay);
-  delay.connect(damp).connect(feedback).connect(delay);
-  damp.connect(delayWet).connect(glue);
-
-  const noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+  // Воздух: белый шум, отфильтрованный до 280 Гц, зацикленный.
+  const noiseLen = Math.floor(ac.sampleRate * 2);
+  const noise = ac.createBuffer(1, noiseLen, ac.sampleRate);
   const nd = noise.getChannelData(0);
-  for (let i = 0; i < nd.length; i += 1) nd[i] = Math.random() * 2 - 1;
-  return { ac, bus, out, trim, reverbSend, delaySend, delay, reverbWet, delayWet, noise };
-}
-
-const hz = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
-
-function kick(g: MusicGraph, t: number, gain: number) {
-  const { ac, bus } = g;
-  const osc = ac.createOscillator();
-  const env = ac.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(150, t);
-  osc.frequency.exponentialRampToValueAtTime(42, t + 0.12);
-  env.gain.setValueAtTime(gain, t);
-  env.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-  osc.connect(env).connect(bus);
-  osc.start(t);
-  osc.stop(t + 0.45);
-  // щелчок атаки
-  const click = ac.createBufferSource();
-  click.buffer = g.noise;
-  const hp = ac.createBiquadFilter();
-  hp.type = 'bandpass';
-  hp.frequency.value = 3200;
-  const ce = ac.createGain();
-  ce.gain.setValueAtTime(gain * 0.25, t);
-  ce.gain.exponentialRampToValueAtTime(0.001, t + 0.012);
-  click.connect(hp).connect(ce).connect(bus);
-  click.start(t, Math.random() * 0.5);
-  click.stop(t + 0.02);
-}
-
-function snare(g: MusicGraph, t: number, gain: number) {
-  const { ac, bus } = g;
+  let a = 777;
+  for (let i = 0; i < noiseLen; i += 1) { a = (a * 1664525 + 1013904223) >>> 0; nd[i] = a / 4294967296 * 2 - 1; }
   const src = ac.createBufferSource();
-  src.buffer = g.noise;
-  const bp = ac.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.frequency.value = 1900;
-  bp.Q.value = 0.9;
-  const env = ac.createGain();
-  env.gain.setValueAtTime(gain, t);
-  env.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-  src.connect(bp).connect(env).connect(bus);
-  src.start(t, Math.random() * 0.4);
-  src.stop(t + 0.25);
-  const tone = ac.createOscillator();
-  const te = ac.createGain();
-  tone.type = 'triangle';
-  tone.frequency.setValueAtTime(190, t);
-  tone.frequency.exponentialRampToValueAtTime(120, t + 0.1);
-  te.gain.setValueAtTime(gain * 0.6, t);
-  te.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-  tone.connect(te).connect(bus);
-  tone.start(t);
-  tone.stop(t + 0.18);
+  src.buffer = noise;
+  src.loop = true;
+  const airLp = ac.createBiquadFilter();
+  airLp.type = 'lowpass';
+  airLp.frequency.value = 280;
+  const airGain = ac.createGain();
+  airGain.gain.value = 0.012;
+  src.connect(airLp).connect(airGain).connect(chainIn);
+  src.start();
+
+  return { ac, chainIn, padBus, padFilter, pianoBus, airGain };
 }
 
-function hat(g: MusicGraph, t: number, gain: number, dur: number) {
-  const { ac, bus } = g;
-  const src = ac.createBufferSource();
-  src.buffer = g.noise;
-  const hp = ac.createBiquadFilter();
-  hp.type = 'highpass';
-  hp.frequency.value = 7800;
-  const env = ac.createGain();
-  env.gain.setValueAtTime(gain, t);
-  env.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  src.connect(hp).connect(env).connect(bus);
-  src.start(t, Math.random() * 0.5);
-  src.stop(t + dur + 0.02);
-}
-
-/** Пильообразный голос с фильтром: кривая фильтра задаёт «щелчок» атаки. */
-function saw(
-  g: MusicGraph,
-  t: number,
-  dur: number,
-  midi: number,
-  gain: number,
-  opts: { cutoff: number; env: number; attack: number; release: number; detune: number[]; send: 'delay' | 'reverb' | 'both' | 'none'; wave?: OscillatorType },
-) {
+function playPad(g: MusicGraph, ev: NoteEvent, t: number, dur: number) {
   const { ac } = g;
-  const f = hz(midi);
-  const filter = ac.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = 3;
-  // Фильтр открывается в атаке (cutoff + env) и спадает к cutoff·0.35: «щелчок» звука.
-  filter.frequency.setValueAtTime(opts.cutoff + opts.env, t);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(60, opts.cutoff * 0.35), t + Math.max(0.08, dur));
-  const amp = ac.createGain();
+  const f = midiToHz(ev.midi);
   const end = t + dur;
-  amp.gain.setValueAtTime(0.0001, t);
-  amp.gain.exponentialRampToValueAtTime(gain, t + opts.attack);
-  amp.gain.setValueAtTime(gain, end);
-  amp.gain.exponentialRampToValueAtTime(0.0001, end + opts.release);
-  filter.connect(amp);
-  if (opts.send === 'both' || opts.send === 'reverb') amp.connect(g.reverbSend);
-  if (opts.send === 'both' || opts.send === 'delay') amp.connect(g.delaySend);
-  amp.connect(g.bus);
-  for (const cents of opts.detune) {
-    const osc = ac.createOscillator();
-    osc.type = opts.wave ?? 'sawtooth';
-    osc.frequency.value = f;
-    osc.detune.value = cents;
-    osc.connect(filter);
-    osc.start(t);
-    osc.stop(end + opts.release + 0.05);
+  const env = ac.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.setTargetAtTime(PAD_NOTE_LEVEL * ev.level, t, PAD_ATTACK_S / 3.5);
+  env.gain.setTargetAtTime(0, end, PAD_RELEASE_S / 3.5);
+  env.connect(g.padBus);
+  const stopAt = end + PAD_RELEASE_S * 4;
+  const oscs: OscillatorNode[] = [];
+  for (const cents of [-5, 5]) {
+    const o = ac.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    o.detune.value = cents;
+    const g2 = ac.createGain();
+    g2.gain.value = 0.5;
+    o.connect(g2).connect(env);
+    oscs.push(o);
   }
+  // Октава ниже: тёплое основание, синус.
+  const sub = ac.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.value = f / 2;
+  const subGain = ac.createGain();
+  subGain.gain.value = 0.3;
+  sub.connect(subGain).connect(env);
+  oscs.push(sub);
+  for (const o of oscs) { o.start(t); o.stop(stopAt); }
+  sub.onended = () => { env.disconnect(); subGain.disconnect(); };
 }
 
-/** Выполнить события такта, начиная с `start` (секунды шкалы контекста). */
-export function scheduleEvents(g: MusicGraph, events: MusicEvent[], bpm: number, start: number, delayBeat = 0.75) {
-  const beat = 60 / bpm;
-  g.delay.delayTime.setValueAtTime(Math.min(1.9, delayBeat * beat), start);
-  for (const ev of events) {
-    const t = start + ev.beat * beat;
-    const dur = Math.max(0.05, ev.dur * beat);
-    switch (ev.kind) {
-      case 'kick': kick(g, t, ev.gain); break;
-      case 'snare': snare(g, t, ev.gain); break;
-      case 'hat': hat(g, t, ev.gain, 0.06); break;
-      case 'bass':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 900, env: 1400, attack: 0.005, release: 0.06, detune: [0], send: 'none' });
-        break;
-      case 'pad':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1100, env: 500, attack: 0.5, release: 1.2, detune: [-9, 9], send: 'reverb' });
-        break;
-      case 'arp':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1300, env: 700, attack: 0.006, release: 0.08, detune: [0], send: 'delay', wave: 'sawtooth' });
-        break;
-      case 'lead':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1500, env: 900, attack: 0.03, release: 0.3, detune: [-9, 0, 9], send: 'both' });
-        break;
-    }
+/** Мягкое пианино: синусы гармоник с разным затуханием (верхние гаснут быстрее). */
+function playPiano(g: MusicGraph, ev: NoteEvent, t: number) {
+  const { ac } = g;
+  const f = midiToHz(ev.midi);
+  const out = ac.createGain();
+  out.gain.value = ev.level;
+  out.connect(g.pianoBus);
+  const partials: Array<[number, number, number]> = [[1, 1, 2.6], [2, 0.3, 1.4], [3, 0.1, 0.8], [4, 0.04, 0.5]];
+  const parts: Array<{ o: OscillatorNode; e: GainNode }> = [];
+  for (const [ratio, amp, tau] of partials) {
+    const o = ac.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = f * ratio;
+    const e = ac.createGain();
+    e.gain.setValueAtTime(0, t);
+    e.gain.linearRampToValueAtTime(amp, t + 0.012);
+    e.gain.setTargetAtTime(0, t + 0.012, tau);
+    o.connect(e).connect(out);
+    o.start(t);
+    o.stop(t + 0.012 + tau * 6);
+    parts.push({ o, e });
   }
+  // Первая гармоника звучит дольше всех: по её окончании узлы отключаются (без таймеров — офлайн-рендер тоже верен).
+  parts[0].o.onended = () => { for (const p of parts) p.e.disconnect(); out.disconnect(); };
+}
+
+function playSub(g: MusicGraph, ev: NoteEvent, t: number, dur: number) {
+  const { ac } = g;
+  const o = ac.createOscillator();
+  o.type = 'sine';
+  o.frequency.value = midiToHz(ev.midi);
+  const env = ac.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(0.16 * ev.level, t + 1.5);
+  env.gain.setTargetAtTime(0, t + dur, 0.9);
+  o.connect(env).connect(g.chainIn);
+  o.start(t);
+  o.stop(t + dur + 4);
+  o.onended = () => env.disconnect();
+}
+
+/** Запланировать один такт. t0 — абсолютное время начала такта (сек. контекста). */
+export function scheduleBar(g: MusicGraph, piece: Piece, bar: number, intensity: number, t0: number): BarPlan {
+  const plan = planBar(piece, bar, intensity);
+  const beat = 60 / piece.bpm;
+  // Параметры меняются плавно: постоянные времени 1–2 с, без скачков между тактами.
+  g.padBus.gain.setTargetAtTime(plan.padLevel, t0, 1.2);
+  g.padFilter.frequency.setTargetAtTime(plan.cutoffHz, t0, 1.5);
+  g.airGain.gain.setTargetAtTime(plan.airLevel, t0, 2);
+  for (const ev of plan.events) {
+    const t = t0 + ev.beat * beat;
+    if (ev.kind === 'pad') playPad(g, ev, t, ev.beats * beat);
+    else if (ev.kind === 'piano') playPiano(g, ev, t);
+    else playSub(g, ev, t, ev.beats * beat);
+  }
+  return plan;
 }

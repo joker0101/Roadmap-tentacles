@@ -30,10 +30,10 @@ assert.ok(await page.evaluate(() => window.__acCount) >= 1, 'AudioContext соз
 await page.click('[data-testid="music-start"] button');
 await page.waitForFunction(() => document.querySelector('[data-testid="music-start"]')?.dataset.playing === '0', { polling: 200, timeout: 5000 });
 
-// Настройки сохраняются: пресет «Бодрая» и выключенная музыка переживают перезагрузку.
+// Настройки сохраняются: пресет «Рабочая» и выключенная музыка переживают перезагрузку.
 const saved = await page.evaluate(() => localStorage.getItem('tentacles-music-v1'));
 assert.ok(saved && JSON.parse(saved).on === false, 'выключение сохранено');
-await page.evaluate(() => localStorage.setItem('tentacles-music-v1', JSON.stringify({ on: true, preset: 'lively', volume: 0.5 })));
+await page.evaluate(() => localStorage.setItem('tentacles-music-v1', JSON.stringify({ on: true, preset: 'work', volume: 0.5 })));
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.waitForSelector('[data-testid="music-start"]', { visible: true, polling: 200 });
 await page.mouse.click(700, 400);
@@ -52,6 +52,8 @@ const pill = await page.waitForSelector('[data-testid="music-pill"]', { visible:
   await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find((b) => b.innerText.includes('Спокойная')).click());
   const preset = await page.evaluate(() => JSON.parse(localStorage.getItem('tentacles-music-v1')).preset);
   assert.equal(preset, 'calm', 'пресет сохраняется');
+  // Пьеса отображается в пилюле: тональность и темп (не название прежнего трека).
+  assert.ok(await page.evaluate(() => /уд\/мин/.test(document.body.innerText)), 'подпись пьесы с темпом');
 }
 
 await finish('музыка: старт после жеста, AudioContext лениво, выключение, настройки сохраняются');
