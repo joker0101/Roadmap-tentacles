@@ -26,7 +26,7 @@ import {
   ThemeDef,
 } from '../types/mindmap';
 import { StatusGlyph } from './StatusGlyph';
-import { IconPicker } from './IconPicker';
+import { IconPicker, type IconPick, type IconTarget } from './IconPicker';
 import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
 import { isPhoneNow } from '../utils/phoneLayout';
@@ -52,6 +52,9 @@ interface FloatingNodeBarProps {
   onSetStatus: (status: NodeStatus) => void;
   onSetColor: (color: BranchColorId) => void;
   onSetIcon: (icon: string | undefined) => void;
+  /** 8.2.6 §2: выделенные узлы — иконка и подбор ИИ применяются ко всем (одна правка). */
+  iconTargets?: IconTarget[];
+  onSetIconMany?: (picks: IconPick[]) => void;
   onDrawIcon: () => void;
   onAttach: () => void;
   onToggleNote: () => void;
@@ -82,6 +85,8 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
   onSetStatus,
   onSetColor,
   onSetIcon,
+  iconTargets,
+  onSetIconMany,
   onDrawIcon,
   onAttach,
   onToggleNote,
@@ -426,7 +431,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
           )}
 
           {popover === 'icon' && (
-            <IconPicker value={node.icon} nodeText={node.text} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
+            <IconPicker value={node.icon} nodeText={node.text} targets={iconTargets} onSelectMany={onSetIconMany ? (picks) => { onSetIconMany(picks); setPopover('none'); } : undefined} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
           )}
         </div>, document.body
       )}

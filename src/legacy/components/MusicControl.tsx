@@ -56,7 +56,7 @@ export function MusicControl({ accent, textColor, textMuted, surface, variant }:
   const state = useMusic();
   const [open, setOpen] = useState(false);
   const preset = MUSIC_PRESETS[state.preset];
-  const caption = presetCaption(state.preset);
+  const caption = state.track ? `${state.track} · интеллектуальное звуковое сопровождение` : presetCaption(state.preset);
   const on = state.on;
 
   if (variant === 'start') {

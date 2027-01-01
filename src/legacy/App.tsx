@@ -120,7 +120,7 @@ import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild'
 import { addLinks, attachGraph, attachGraphReport, attachList, attachSticker, mapFromGraphReport, stickerItemsFrom } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
 import { requestNewTaskFocus } from './components/NodeTasks';
-import { IconDialog } from './components/IconPicker';
+import { IconDialog, type IconPick, type IconTarget } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
 import { SelectionToolbar, setSelectionHandlers, type SelectionTarget } from './components/SelectionToolbar';
 import { showTranslation, shownText } from '@/collab/client/ai';
@@ -358,6 +358,8 @@ export function App() {
   const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string; auto?: boolean } | null>(null);
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [iconNodeId, setIconNodeId] = useState<string | null>(null);
+  /** 8.2.6 §2 (пакет): выделенные узлы, на которые применяется иконка (пусто — только iconNodeId). */
+  const [iconTargetIds, setIconTargetIds] = useState<string[]>([]);
   const [translating, setTranslating] = useState<TranslateTarget | null>(null);
   /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
   const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
@@ -968,6 +970,33 @@ export function App() {
   }, [ensureUnlocked, showToast]);
 
   // Node mutations
+  /** 8.2.6 §2: все выделенные узлы (основной + Ctrl-выделение), которые есть в карте. */
+  const selectionIds = useMemo(() => {
+    if (!selectedId) return [] as string[];
+    const extra = multiIds.filter((id) => id !== selectedId && Boolean(activeMap.nodes[id]));
+    return activeMap.nodes[selectedId] ? [selectedId, ...extra] : extra;
+  }, [selectedId, multiIds, activeMap]);
+  const selectionTargets = useMemo<IconTarget[] | undefined>(() => (selectionIds.length > 1
+    ? selectionIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined), [selectionIds, activeMap]);
+  /** Иконки для нескольких узлов — одна правка карты (один Ctrl+Z). */
+  const patchIcons = useCallback((picks: IconPick[]) => {
+    const allowed = picks.filter((p) => ensureUnlocked(p.id));
+    if (!allowed.length) return;
+    updateActiveMap((m) => {
+      const nodes = { ...m.nodes }; let changed = false;
+      for (const p of allowed) {
+        const t = nodes[p.id];
+        if (!t || (t.icon === p.icon && !t.customIcon)) continue;
+        nodes[p.id] = { ...t, icon: p.icon, customIcon: undefined }; changed = true;
+      }
+      return changed ? { ...m, nodes, updatedAt: new Date().toISOString() } : m;
+    }, true);
+  }, [ensureUnlocked, updateActiveMap]);
+  /** Открыть галерею иконок для узла; если узел в выделении — для всего выделения. */
+  const openIconFor = useCallback((id: string) => {
+    setIconTargetIds(selectionIds.length > 1 && selectionIds.includes(id) ? selectionIds : []);
+    setIconNodeId(id);
+  }, [selectionIds]);
   const patchNode = useCallback(
     (id: string, patch: Partial<MindNode>, recordHistory = true, batchKey?: string) => {
       const onlyCollapse = Object.keys(patch).length === 1 && 'collapsed' in patch;
@@ -2347,6 +2376,8 @@ export function App() {
           onSetStatus={(st: NodeStatus) => patchNode(selectedLayout.id, { status: st })}
           onSetColor={(color: BranchColorId) => patchNode(selectedLayout.id, { color })}
           onSetIcon={(icon) => patchNode(selectedLayout.id, { icon, customIcon: undefined })}
+          iconTargets={selectionTargets}
+          onSetIconMany={patchIcons}
           onDrawIcon={() => openCustomIconForNode(selectedLayout.id)}
           onAttach={() => handlePickAttachments(selectedLayout.id)}
           onToggleNote={() => toggleNoteForNode(selectedLayout.id)}
@@ -3020,6 +3051,8 @@ export function App() {
       {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} auto={Boolean(buildAi.auto)} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
       {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onActions={runAiActions} onProject={createAiProject} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
+        targets={iconTargetIds.length > 1 ? iconTargetIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined}
+        onSelectMany={(picks) => { patchIcons(picks); setIconNodeId(null); }}
         onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}
@@ -3042,7 +3075,7 @@ export function App() {
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
           onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id, auto: true })}
-          onIcon={() => setIconNodeId(noteNode.id)}
+          onIcon={() => openIconFor(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
             const closing = noteNode.id;
@@ -3086,7 +3119,7 @@ export function App() {
           onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id, auto: true })}
           onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
           onDescribe={() => setAiNodeId(ctxNode.id)}
-          onIcon={() => setIconNodeId(ctxNode.id)}
+          onIcon={() => openIconFor(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
           touch={contextMenu.touch}

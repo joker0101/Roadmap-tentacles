@@ -30,4 +30,16 @@ assert.ok(report.lively.high.rmsDb > report.calm.high.rmsDb, 'бодрая гр�
 // Низ на бодром пресете лимитер почти полностью съедает разницу накала — поэтому здесь проверяется только верх и общая громкость.
 assert.ok(report.work.high.rmsDb > report.work.low.rmsDb + 0.5, 'рабочая: накал добавляет громкость');
 
+// 9.0: десять треков — каждый без клипов и тишины; на накале трек звучит заметно громче спокойного.
+const TRACKS = ['fog', 'harbor', 'blueprint', 'coffee', 'focus', 'glass', 'tide', 'neon', 'storm', 'peak'];
+const runT = (k, intensity) => d.page.evaluate((key, n) => window.renderTrack(key, 8, n, 7), k, intensity);
+const tracks = {};
+for (const k of TRACKS) {
+  tracks[k] = { low: await runT(k, 0.3), high: await runT(k, 1) };
+  sane(tracks[k].low); sane(tracks[k].high);
+}
+console.log(TRACKS.map((k) => `${k} ${tracks[k].low.rmsDb.toFixed(1)}→${tracks[k].high.rmsDb.toFixed(1)}`).join(' | '));
+assert.ok(tracks.peak.high.rmsDb > tracks.fog.low.rmsDb + 2, `пик-трек на накале громче тумана: ${tracks.peak.high.rmsDb.toFixed(1)} vs ${tracks.fog.low.rmsDb.toFixed(1)}`);
+assert.ok(tracks.storm.high.highDb > tracks.fog.low.highDb + 3, 'грозовой трек на накале ярче тумана');
+
 await finish('музыка: офлайн-рендер (' + ['calm', 'work', 'lively'].map((k) => `${k} ${report[k].high.rmsDb.toFixed(1)} дБ`).join(', ') + ')');

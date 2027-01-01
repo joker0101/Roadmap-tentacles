@@ -2,19 +2,27 @@
 
 /**
  * 8.2.6 §7 · Движок музыки: WebAudio без аудиофайлов. Отдельный канал от sound.ts (свой AudioContext и свой мастер).
+ * 9.0: десять бесконечных треков (composer.ts). Активный трек выбирается по накалу активности и пресету
+ * (спокойная / рабочая / бодрая сдвигают выбор). При смене трек сводится кроссфейдом на границе такта.
  * AudioContext создаётся лениво — только после первого жеста пользователя. Настройки сохраняются в localStorage.
  */
-import { MUSIC_PRESETS, type MusicPresetId, barSeconds, composeBar, hashSeed, MUSIC_PRESET_ORDER } from './composer';
-import { type MusicGraph, applyPreset, buildGraph, scheduleEvents } from './synth';
+import { MUSIC_PRESETS, type MusicPresetId, MUSIC_PRESET_ORDER, MUSIC_TRACKS, type MusicTrack, barSeconds, composeBar, hashSeed, pickTrack } from './composer';
+import { type MusicGraph, buildGraph, scheduleEvents } from './synth';
 import { MusicDirector, type ActivityKind } from './director';
 
 export interface MusicSettings { on: boolean; preset: MusicPresetId; volume: number }
-export interface MusicState extends MusicSettings { playing: boolean }
+export interface MusicState extends MusicSettings { playing: boolean; /** Название трека, который звучит сейчас. */ track: string }
 
 const KEY = 'tentacles-music-v1';
 const DEFAULTS: MusicSettings = { on: true, preset: 'calm', volume: 0.5 };
 const LOOKAHEAD_S = 0.14;
 const TICK_MS = 40;
+/** Трек не меняется чаще, чем через столько тактов (без мерцания между соседними треками). */
+const MIN_BARS_PER_TRACK = 8;
+/** Длина кроссфейда между треками, с. */
+const FADE_S = 3;
+/** Сколько ждать затухания хвоста (реверб) до отключения канала, с. */
+const TAIL_S = 4;
 
 function loadSettings(): MusicSettings {
   try {
@@ -35,10 +43,10 @@ let settings = loadSettings();
 let playing = false;
 const director = new MusicDirector();
 const listeners = new Set<() => void>();
-let snapshot: MusicState = { ...settings, playing };
+let snapshot: MusicState = { ...settings, playing, track: '' };
 
 function emit() {
-  snapshot = { ...settings, playing };
+  snapshot = { ...settings, playing, track: current?.track.name ?? '' };
   listeners.forEach((l) => l());
 }
 function persist() {
@@ -52,13 +60,28 @@ export function subscribeMusic(listener: () => void): () => void {
 export function getMusicState(): MusicState { return snapshot; }
 
 // --- WebAudio -----------------------------------------------------------------
+
+/** Канал: один трек, его граф, свой фейдер и своё положение на сетке тактов. */
+interface Channel {
+  track: MusicTrack;
+  graph: MusicGraph;
+  fader: GainNode;
+  seed: number;
+  bar: number;
+  nextBarAt: number;
+}
+
 let ac: AudioContext | null = null;
-let graph: MusicGraph | null = null;
+let master: GainNode | null = null;
 let analyser: AnalyserNode | null = null;
 let timer: number | null = null;
-let nextBarAt = 0;
-let bar = 0;
-const seed = hashSeed('tentacles', Math.floor(Math.random() * 1e9));
+let current: Channel | null = null;
+/** Затухающие каналы: доигрывают хвост после кроссфейда, потом отключаются. */
+const fading = new Set<{ ch: Channel; until: number }>();
+let sessionSeed = hashSeed('tentacles', Math.floor(Math.random() * 1e9));
+let trackStarts = 0;
+
+const masterLevel = () => Math.min(1, settings.volume * 1.2); // после лимитера каналов: не выше 1, иначе клип
 
 function ensureContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -66,11 +89,12 @@ function ensureContext(): AudioContext | null {
   if (!AC) return null;
   if (!ac) {
     ac = new AC();
-    graph = buildGraph(ac, MUSIC_PRESETS[settings.preset], settings.volume * 1.2);
+    master = ac.createGain();
+    master.gain.value = 0.0001;
     analyser = ac.createAnalyser();
     analyser.fftSize = 64;
     analyser.smoothingTimeConstant = 0.7;
-    graph.out.connect(analyser).connect(ac.destination);
+    master.connect(analyser).connect(ac.destination);
   }
   if (ac.state === 'suspended') void ac.resume();
   return ac;
@@ -85,42 +109,78 @@ export function musicLevels(out: Float32Array): Float32Array {
   return out;
 }
 
-function scheduleBar(c: AudioContext) {
-  if (!graph) return;
-  const preset = MUSIC_PRESETS[settings.preset];
+function createChannel(track: MusicTrack, at: number, fadeIn: boolean): Channel | null {
+  const c = ac;
+  if (!c || !master) return null;
+  const graph = buildGraph(c, track, 1);
+  const fader = c.createGain();
+  fader.gain.setValueAtTime(fadeIn ? 0 : 1, at);
+  if (fadeIn) fader.gain.linearRampToValueAtTime(1, at + FADE_S);
+  graph.out.connect(fader).connect(master);
+  trackStarts += 1;
+  return { track, graph, fader, seed: hashSeed(sessionSeed, track.key, trackStarts), bar: 0, nextBarAt: at };
+}
+
+function scheduleBar(ch: Channel) {
   const intensity = director.intensityAt(Date.now());
-  const events = composeBar(preset, seed, bar, intensity);
-  scheduleEvents(graph, events, preset.bpm, nextBarAt);
-  nextBarAt += barSeconds(preset.bpm);
-  bar += 1;
-  void c;
+  const events = composeBar(ch.track, ch.seed, ch.bar, intensity);
+  scheduleEvents(ch.graph, events, ch.track.bpm, ch.nextBarAt);
+  ch.nextBarAt += barSeconds(ch.track.bpm);
+  ch.bar += 1;
+}
+
+/** Смена трека на границе такта: новый нарастает, старый затухает за FADE_S. */
+function maybeSwitch(now: number) {
+  const c = ac;
+  if (!c || !current) return;
+  if (current.bar < MIN_BARS_PER_TRACK) return;
+  const want = pickTrack(director.intensityAt(Date.now()), settings.preset);
+  if (want.key === current.track.key) return;
+  const at = Math.max(now, current.nextBarAt);
+  const next = createChannel(want, at, true);
+  if (!next) return;
+  current.fader.gain.setValueAtTime(1, at);
+  current.fader.gain.linearRampToValueAtTime(0, at + FADE_S);
+  fading.add({ ch: current, until: at + FADE_S + TAIL_S });
+  current = next;
+  emit();
+}
+
+function disposeChannel(ch: Channel) {
+  try { ch.fader.disconnect(); ch.graph.out.disconnect(); } catch { /* уже отключён */ }
 }
 
 function tick() {
   const c = ac;
-  if (!c || !playing) return;
-  if (nextBarAt < c.currentTime) nextBarAt = c.currentTime + 0.05;
-  while (nextBarAt < c.currentTime + LOOKAHEAD_S) scheduleBar(c);
+  if (!c || !playing || !current) return;
+  const now = c.currentTime;
+  maybeSwitch(now);
+  const ch = current;
+  if (ch.nextBarAt < now) ch.nextBarAt = now + 0.05;
+  while (ch.nextBarAt < now + LOOKAHEAD_S) scheduleBar(ch);
+  for (const f of [...fading]) {
+    if (now >= f.until) { disposeChannel(f.ch); fading.delete(f); }
+  }
 }
 
 function startScheduler() {
   const c = ensureContext();
-  if (!c || !graph) return;
-  if (timer !== null) return;
-  graph.trim.gain.cancelScheduledValues(c.currentTime);
-  graph.trim.gain.setValueAtTime(0.0001, c.currentTime);
-  graph.trim.gain.exponentialRampToValueAtTime(Math.max(0.0002, settings.volume * 1.2), c.currentTime + 1.5);
-  nextBarAt = c.currentTime + 0.1;
-  timer = window.setInterval(tick, TICK_MS);
+  if (!c || !master) return;
+  if (!current) current = createChannel(pickTrack(director.intensityAt(Date.now()), settings.preset), c.currentTime + 0.1, false);
+  master.gain.cancelScheduledValues(c.currentTime);
+  master.gain.setValueAtTime(0.0001, c.currentTime);
+  master.gain.exponentialRampToValueAtTime(Math.max(0.0002, masterLevel()), c.currentTime + 1.5);
+  if (timer === null) timer = window.setInterval(tick, TICK_MS);
   tick();
+  emit();
 }
 
 function stopScheduler() {
   if (timer !== null) { window.clearInterval(timer); timer = null; }
-  if (ac && graph) {
-    graph.trim.gain.cancelScheduledValues(ac.currentTime);
-    graph.trim.gain.setValueAtTime(graph.trim.gain.value, ac.currentTime);
-    graph.trim.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.4);
+  if (ac && master) {
+    master.gain.cancelScheduledValues(ac.currentTime);
+    master.gain.setValueAtTime(master.gain.value, ac.currentTime);
+    master.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.4);
   }
 }
 
@@ -141,17 +201,17 @@ export function setMusicOn(on: boolean) {
   emit();
 }
 
+/** Пресет — это настроение: спокойная, рабочая или бодрая. Трек поменяется на ближайшей границе такта. */
 export function setMusicPreset(preset: MusicPresetId) {
   settings = { ...settings, preset };
   persist();
-  if (graph && ac) applyPreset(graph, MUSIC_PRESETS[preset], ac.currentTime);
   emit();
 }
 
 export function setMusicVolume(volume: number) {
   settings = { ...settings, volume: Math.min(1, Math.max(0, volume)) };
   persist();
-  if (graph && ac && playing) graph.trim.gain.setTargetAtTime(settings.volume * 1.2, ac.currentTime, 0.1);
+  if (master && ac && playing) master.gain.setTargetAtTime(masterLevel(), ac.currentTime, 0.1);
   emit();
 }
 
@@ -199,4 +259,4 @@ export function initMusic() {
 }
 
 /** Для тестов: состояние без DOM. */
-export const __test = { loadSettings, director, composeBar };
+export const __test = { loadSettings, director, tracks: MUSIC_TRACKS };

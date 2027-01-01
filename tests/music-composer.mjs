@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'tsx/esm/api';
 register();
-const { MUSIC_PRESETS, composeBar, barSeconds, hashSeed, seededRandom, presetCaption, MUSIC_PRESET_ORDER } = await import('../src/legacy/utils/music/composer.ts');
+const { MUSIC_PRESETS, composeBar, barSeconds, hashSeed, seededRandom, presetCaption, MUSIC_PRESET_ORDER, MUSIC_TRACKS, pickTrack } = await import('../src/legacy/utils/music/composer.ts');
 const { MusicDirector } = await import('../src/legacy/utils/music/director.ts');
 
 const seed = hashSeed('test', 1);
@@ -75,4 +75,35 @@ assert.ok(d.intensityAt(60000) < 0.02, 'через минуту без акти�
 const m = new MusicDirector(); m.markStarted(0); m.pulse('move', 0);
 assert.ok(m.intensityAt(0) < 0.05, 'движение указателя — слабый импульс');
 
+// 9.0. Десять треков: уникальные ключи, настроение по порядку и в 0..1, темп в разумном диапазоне.
+assert.equal(MUSIC_TRACKS.length, 10, 'десять треков');
+assert.equal(new Set(MUSIC_TRACKS.map((t) => t.key)).size, 10, 'ключи треков уникальны');
+assert.equal(new Set(MUSIC_TRACKS.map((t) => t.name)).size, 10, 'названия треков уникальны');
+for (let i = 0; i < MUSIC_TRACKS.length; i += 1) {
+  const t = MUSIC_TRACKS[i];
+  assert.ok(t.mood >= 0 && t.mood <= 1, `${t.key}: настроение 0..1`);
+  if (i > 0) assert.ok(t.mood > MUSIC_TRACKS[i - 1].mood, `${t.key}: настроение растёт по порядку`);
+  assert.ok(t.bpm >= 60 && t.bpm <= 130, `${t.key}: темп ${t.bpm}`);
+  // Бесконечность: далёкий такт тоже валиден и даёт события.
+  for (const bar of [0, 97, 5000]) {
+    const ev = composeBar(t, hashSeed('track', t.key), bar, 1);
+    assert.ok(ev.length > 0, `${t.key}: такт ${bar} пуст`);
+    assert.ok(ev.every((e) => e.beat >= 0 && e.beat < 4 && e.gain > 0 && e.gain <= 0.9), `${t.key}: такт ${bar} вне диапазона`);
+  }
+  // Спокойные треки на максимуме накала не разгоняются сверх своего предела.
+  const hi = composeBar(t, hashSeed('track', t.key), 3, 1).filter((e) => e.kind === 'kick').length;
+  if (t.maxIntensity <= 0.4) assert.equal(hi, 0, `${t.key}: спокойный трек без ударных на максимуме`);
+}
+// Микс по активности: накал → трек монотонно растёт по настроению; пресет сдвигает выбор.
+let last = -1;
+for (let k = 0; k <= 20; k += 1) {
+  const t = pickTrack(k / 20, 'work');
+  assert.ok(MUSIC_TRACKS.indexOf(t) >= last, `накал ${k / 20}: выбор не откатывается назад`);
+  last = MUSIC_TRACKS.indexOf(t);
+}
+assert.equal(pickTrack(0, 'work').key, MUSIC_TRACKS[0].key, 'тишина → самый спокойный трек');
+assert.equal(pickTrack(1, 'work').key, MUSIC_TRACKS.at(-1).key, 'полный накал → самый бодрый трек');
+assert.ok(MUSIC_TRACKS.indexOf(pickTrack(0.5, 'lively')) > MUSIC_TRACKS.indexOf(pickTrack(0.5, 'calm')), 'бодрая выбирает более энергичный трек, чем спокойная');
+// Уникальные треки: на одном накале трек не повторяется подряд по ключам в соседних точках микса (сетка выбора).
+assert.ok(new Set(Array.from({ length: 21 }, (_, k) => pickTrack(k / 20, 'work').key)).size >= 8, 'микс использует не меньше 8 треков');
 console.log('OK: композитор (детерминизм, диапазоны, пресеты, слои, секции) и режиссёр (старт, спад, предел)');

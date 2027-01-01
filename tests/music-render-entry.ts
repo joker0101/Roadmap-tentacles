@@ -1,12 +1,10 @@
 // Вход для офлайн-рендера музыки в браузере (собирается esbuild в tests/music-render.mjs). Не часть приложения.
-import { MUSIC_PRESETS, barSeconds, composeBar, hashSeed, type MusicPresetId } from '../src/legacy/utils/music/composer';
+import { MUSIC_PRESETS, MUSIC_TRACKS, barSeconds, composeBar, hashSeed, type MusicPresetId, type TrackSound } from '../src/legacy/utils/music/composer';
 import { applyPreset, buildGraph, scheduleEvents } from '../src/legacy/utils/music/synth';
 
 interface Stats { seconds: number; peak: number; rmsDb: number; clipped: number; lowDb: number; highDb: number; midDb: number }
 
-(window as unknown as { renderMusic: (id: MusicPresetId, bars: number, intensity: number, seed: number) => Promise<Stats> }).renderMusic =
-  async (id, bars, intensity, seedNum) => {
-    const preset = MUSIC_PRESETS[id];
+async function renderSound(preset: TrackSound, bars: number, intensity: number, seedNum: number): Promise<Stats> {
     const sr = 44100;
     const bar = barSeconds(preset.bpm);
     const seconds = bars * bar + 2.5; // хвост реверберации
@@ -37,4 +35,13 @@ interface Stats { seconds: number; peak: number; rmsDb: number; clipped: number;
     return {
       seconds, peak, rmsDb: db(sq), clipped, lowDb: db(lo), highDb: db(hi), midDb: db(mid),
     };
+}
+
+(window as unknown as { renderMusic: (id: MusicPresetId, bars: number, intensity: number, seed: number) => Promise<Stats> }).renderMusic =
+  (id, bars, intensity, seedNum) => renderSound(MUSIC_PRESETS[id], bars, intensity, seedNum);
+(window as unknown as { renderTrack: (key: string, bars: number, intensity: number, seed: number) => Promise<Stats> }).renderTrack =
+  (key, bars, intensity, seedNum) => {
+    const t = MUSIC_TRACKS.find((x) => x.key === key);
+    if (!t) throw new Error(`нет трека ${key}`);
+    return renderSound(t, bars, intensity, seedNum);
   };

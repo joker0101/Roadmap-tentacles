@@ -2,7 +2,7 @@
  * 8.2.6 §7 · Синтезатор Tentacles Pulse (WebAudio, без файлов). Работает и в реальном AudioContext,
  * и в OfflineAudioContext — поэтому звучание проверяется офлайн-рендером (tests/music-render.mjs).
  */
-import type { MusicEvent, MusicPreset } from './composer';
+import type { MusicEvent, TrackSound } from './composer';
 
 type Ctx = BaseAudioContext;
 
@@ -23,7 +23,7 @@ export interface MusicGraph {
 }
 
 /** Пресет меняет только глубину ревербератора и дилэя (звучание голосов остаётся). */
-export function applyPreset(g: MusicGraph, preset: MusicPreset, at: number) {
+export function applyPreset(g: MusicGraph, preset: TrackSound, at: number) {
   g.reverbWet.gain.setTargetAtTime(preset.reverb, at, 0.2);
   g.delayWet.gain.setTargetAtTime(preset.delay, at, 0.2);
 }
@@ -40,7 +40,7 @@ function impulse(ac: Ctx, seconds: number, decay: number): AudioBuffer {
 }
 
 /** Общая цепочка: голоса → сухой тракт и посылы → компрессор (плотность) → лимитер-компрессор → выход. */
-export function buildGraph(ac: Ctx, preset: MusicPreset, volume: number): MusicGraph {
+export function buildGraph(ac: Ctx, preset: TrackSound, volume: number): MusicGraph {
   // Цепочка: голоса → склейка → уровень (volume) → лимитер → выход. Лимитер стоит после уровня, иначе пики клипуют.
   const out = ac.createGain();
   out.gain.value = 1;

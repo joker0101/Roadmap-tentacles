@@ -107,7 +107,50 @@ const BASS_PATTERNS: Array<Array<[number, number]>> = [
 ];
 
 /** Такт: ноты на сетке шестнадцатых. Накал включает слои по порогам пресета. */
-export function composeBar(preset: MusicPreset, seed: number, bar: number, intensity: number): MusicEvent[] {
+/** Звучание трека: всё, что нужно композитору (без id пресета). */
+export type TrackSound = Omit<MusicPreset, 'id'>;
+
+/** 9.0: трек — бесконечная пьеса со своим настроением (0 = тихая, 1 = максимум). Треки смешиваются по активности. */
+export interface MusicTrack extends TrackSound {
+  /** Стабильный id (для seed и тестов). */
+  key: string;
+  name: string;
+  /** Настроение 0..1: к какому накалу относится трек. */
+  mood: number;
+}
+
+const DORIAN = [0, 2, 3, 5, 7, 9, 10];
+const AEOLIAN = [0, 2, 3, 5, 7, 8, 10];
+const PHRYGIAN = [0, 1, 3, 5, 7, 8, 10];
+const MIXOLYDIAN = [0, 2, 4, 5, 7, 9, 10];
+const PENTA_MINOR = [0, 3, 5, 7, 10];
+
+/** Десять треков: от тумана до «пика продуктивности». Спокойные — без ударных и с мягкими слоями. */
+export const MUSIC_TRACKS: MusicTrack[] = [
+  { key: 'fog', name: 'Туман над водой', mood: 0.05, bpm: 68, scale: DORIAN, progression: [0, 6, 5, 6], drumsFrom: 1.01, bassFrom: 0.3, arpFrom: 1.01, leadFrom: 0.35, maxIntensity: 0.3, reverb: 0.6, delay: 0.2, level: 0.7 },
+  { key: 'harbor', name: 'Тихая гавань', mood: 0.15, bpm: 74, scale: PENTA_MINOR, progression: [0, 5, 3, 4], drumsFrom: 1.01, bassFrom: 0.3, arpFrom: 0.9, leadFrom: 0.4, maxIntensity: 0.35, reverb: 0.55, delay: 0.2, level: 0.72 },
+  { key: 'blueprint', name: 'Ночной чертёж', mood: 0.27, bpm: 82, scale: AEOLIAN, progression: [0, 5, 2, 6], drumsFrom: 0.8, bassFrom: 0.2, arpFrom: 0.7, leadFrom: 0.5, maxIntensity: 0.4, reverb: 0.45, delay: 0.18, level: 0.75 },
+  { key: 'coffee', name: 'Кофе и код', mood: 0.37, bpm: 90, scale: DORIAN, progression: [0, 3, 4, 0], drumsFrom: 0.6, bassFrom: 0.2, arpFrom: 0.6, leadFrom: 0.5, maxIntensity: 0.55, reverb: 0.35, delay: 0.22, level: 0.8 },
+  { key: 'focus', name: 'Фокус', mood: 0.46, bpm: 96, scale: MIXOLYDIAN, progression: [0, 4, 5, 3], drumsFrom: 0.5, bassFrom: 0.2, arpFrom: 0.55, leadFrom: 0.55, maxIntensity: 0.6, reverb: 0.32, delay: 0.24, level: 0.82 },
+  { key: 'glass', name: 'Стеклянный город', mood: 0.54, bpm: 102, scale: PHRYGIAN, progression: [0, 1, 5, 6], drumsFrom: 0.5, bassFrom: 0.2, arpFrom: 0.5, leadFrom: 0.55, maxIntensity: 0.65, reverb: 0.3, delay: 0.25, level: 0.82 },
+  { key: 'tide', name: 'Прилив', mood: 0.62, bpm: 108, scale: AEOLIAN, progression: [0, 5, 6, 4], drumsFrom: 0.45, bassFrom: 0.2, arpFrom: 0.45, leadFrom: 0.5, maxIntensity: 0.8, reverb: 0.28, delay: 0.26, level: 0.84 },
+  { key: 'neon', name: 'Неон', mood: 0.71, bpm: 114, scale: DORIAN, progression: [0, 6, 5, 6], drumsFrom: 0.4, bassFrom: 0.2, arpFrom: 0.4, leadFrom: 0.45, maxIntensity: 0.9, reverb: 0.26, delay: 0.26, level: 0.9 },
+  { key: 'storm', name: 'Грозовой фронт', mood: 0.8, bpm: 120, scale: PHRYGIAN, progression: [0, 1, 5, 6], drumsFrom: 0.35, bassFrom: 0.2, arpFrom: 0.35, leadFrom: 0.42, maxIntensity: 0.95, reverb: 0.24, delay: 0.25, level: 0.92 },
+  { key: 'peak', name: 'Пик продуктивности', mood: 0.92, bpm: 126, scale: AEOLIAN, progression: [0, 5, 2, 6], drumsFrom: 0.3, bassFrom: 0.2, arpFrom: 0.3, leadFrom: 0.4, maxIntensity: 1, reverb: 0.22, delay: 0.25, level: 0.95 },
+];
+
+/** Сдвиг настроения пресета: спокойная смещает выбор трека вниз, бодрая — вверх. */
+export const MUSIC_TRACK_BIAS: Record<MusicPresetId, number> = { calm: -0.2, work: 0, lively: 0.2 };
+
+/** Трек, который подходит накалу с учётом пресета: ближайший по настроению. */
+export function pickTrack(intensity: number, presetId: MusicPresetId, tracks: readonly MusicTrack[] = MUSIC_TRACKS): MusicTrack {
+  const target = Math.max(0, Math.min(1, intensity + MUSIC_TRACK_BIAS[presetId]));
+  let best = tracks[0];
+  for (const t of tracks) if (Math.abs(t.mood - target) < Math.abs(best.mood - target)) best = t;
+  return best;
+}
+
+export function composeBar(preset: TrackSound, seed: number, bar: number, intensity: number): MusicEvent[] {
   const level = Math.max(0, Math.min(preset.maxIntensity, intensity));
   const section = Math.floor(bar / SECTION);
   const sectionRand = seededRandom(hashSeed(seed, 'section', section));
