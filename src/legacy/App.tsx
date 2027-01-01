@@ -980,6 +980,8 @@ export function App() {
   const patchIcons = useCallback((picks: IconPick[]) => {
     const allowed = picks.filter((p) => ensureUnlocked(p.id));
     if (!allowed.length) return;
+    // 8.2.7 §2: звук только если иконка реально сменилась.
+    if (allowed.some((p) => { const t = activeMap.nodes[p.id]; return t && !(t.icon === p.icon && !t.customIcon && t.customSvg === p.customSvg); })) playSound('icon');
     updateActiveMap((m) => {
       const nodes = { ...m.nodes }; let changed = false;
       for (const p of allowed) {
@@ -990,7 +992,7 @@ export function App() {
       }
       return changed ? { ...m, nodes, updatedAt: new Date().toISOString() } : m;
     }, true);
-  }, [ensureUnlocked, updateActiveMap]);
+  }, [activeMap, ensureUnlocked, updateActiveMap]);
   /** Открыть галерею иконок для узла; если узел в выделении — для всего выделения. */
   const openIconFor = useCallback((id: string) => {
     setIconTargetIds(selectionIds.length > 1 && selectionIds.includes(id) ? selectionIds : []);
@@ -2138,10 +2140,10 @@ export function App() {
     // 8.2.4: идеи штурма — дочерние узлы (не пункты чеклиста). Стикер штурма — отдельный шаг.
     if (result.texts && result.asSticker) updateActiveMap((m) => attachSticker(m, target, result.texts!));
     else if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
-    playSound('add'); pinNode(target); setBuildAi(null);
+    playSound(result.asSticker ? 'sticker' : 'add'); pinNode(target); setBuildAi(null);
     // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
     // 8.2.6 §8: стикер — отдельный тост, отмена (Ctrl+Z) доступна.
-    if (result.asSticker) showToast(`Стикер создан: ${stickerItemsFrom(result.texts ?? []).length} предложений`, 'success', true);
+    if (result.asSticker) showToast(`Стикер создан: ${stickerItemsFrom(result.texts ?? []).length} предложений`, 'info', true);
     else showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
@@ -2156,9 +2158,9 @@ export function App() {
       if (historyPast.length) command('undo', 'Отменить', Undo2, handleUndo, 'Ctrl+Z');
       if (historyFuture.length) command('redo', 'Вернуть', Redo2, handleRedo, 'Ctrl+Y', 'повторить');
       command('find', 'Найти и подсветить на карте', Search, () => { setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 60); }, 'Ctrl+F', 'поиск');
-      command('calendar', 'Календарь', CalendarDays, () => setCalendarOpen(true));
-      command('deadlines', 'Сроки', CalendarClock, () => setDeadlinesOpen(true), undefined, 'дедлайны');
-      command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
+      command('calendar', 'Календарь', CalendarDays, () => { playSound('open'); setCalendarOpen(true); });
+      command('deadlines', 'Сроки', CalendarClock, () => { playSound('open'); setDeadlinesOpen(true); }, undefined, 'дедлайны');
+      command('gantt', 'Диаграмма', ChartGantt, () => { playSound('open'); setGanttOpen(true); }, undefined, 'gantt сроки');
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
       if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId, auto: true }), undefined, 'дерево подзадачи декомпозиция задачи риски');
@@ -2374,7 +2376,7 @@ export function App() {
           onAddSiblingBefore={() => handleAddSibling(selectedLayout.id, 'before')}
           onSetStatus={(st: NodeStatus) => patchNode(selectedLayout.id, { status: st })}
           onSetColor={(color: BranchColorId) => patchNode(selectedLayout.id, { color })}
-          onSetIcon={(icon) => patchNode(selectedLayout.id, { icon, customIcon: undefined, customSvg: undefined })}
+          onSetIcon={(icon) => { playSound('icon'); patchNode(selectedLayout.id, { icon, customIcon: undefined, customSvg: undefined }); }}
           iconTargets={selectionTargets}
           onSetIconMany={patchIcons}
           onDrawIcon={() => openCustomIconForNode(selectedLayout.id)}
@@ -2725,10 +2727,11 @@ export function App() {
                 aria-label={f.label}
                 title={f.label}
                 onClick={() => {
-                  playSound('toggle');
+                  // 8.2.7: календарь и диаграмма открываются с одним сигналом «open», без «toggle».
+                  if (f.id !== 'calendar' && f.id !== 'gantt') playSound('toggle');
                   if (f.id === 'deadlines') { setDeadlinesOpen((v) => !v); return; }
-                  if (f.id === 'calendar') { setCalendarOpen(true); return; }
-                  if (f.id === 'gantt') { setGanttOpen(true); return; }
+                  if (f.id === 'calendar') { playSound('open'); setCalendarOpen(true); return; }
+                  if (f.id === 'gantt') { playSound('open'); setGanttOpen(true); return; }
                   setQuickFilter(f.id);
                   if (f.id !== 'all') {
                     pendingFitRef.current = true;
@@ -2913,8 +2916,8 @@ export function App() {
         <PhoneMoreSheet
           theme={theme}
           primary={portraitNow ? [
-            { id: 'calendar', label: 'Календарь', icon: <CalendarDays size={20} />, onClick: () => { setTopMenu('none'); setCalendarOpen(true); } },
-            { id: 'gantt', label: 'Диаграмма', icon: <ChartGantt size={20} />, onClick: () => { setTopMenu('none'); setGanttOpen(true); } },
+            { id: 'calendar', label: 'Календарь', icon: <CalendarDays size={20} />, onClick: () => { setTopMenu('none'); playSound('open'); setCalendarOpen(true); } },
+            { id: 'gantt', label: 'Диаграмма', icon: <ChartGantt size={20} />, onClick: () => { setTopMenu('none'); playSound('open'); setGanttOpen(true); } },
             { id: 'style', label: 'Стили', icon: <Palette size={20} />, onClick: () => setTopMenu('theme') },
           ] : []}
           actions={[
@@ -3050,7 +3053,7 @@ export function App() {
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         targets={iconTargetIds.length > 1 ? iconTargetIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined}
         onSelectMany={(picks) => { patchIcons(picks); setIconNodeId(null); }}
-        onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined, customSvg: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }}
+        onSelect={(icon) => { playSound('icon'); patchNode(iconNodeId, { icon, customIcon: undefined, customSvg: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }}
         nodeId={iconNodeId} hasSvg={Boolean(activeMap.nodes[iconNodeId].customSvg)} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}

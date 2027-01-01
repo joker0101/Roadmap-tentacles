@@ -15,6 +15,7 @@ import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
 import { usePeerDrags } from '../utils/usePeerDrags';
 import { isCoarsePointer, isSnapEnabled, SNAP_GRID, snapPoint, vibrate } from '../utils/device';
 import { useSnapGrid } from '../utils/snapGrid';
+import { playSound } from '../utils/sound';
 
 export interface Camera { x: number; y: number; zoom: number }
 
@@ -508,6 +509,7 @@ export function MindCanvas(props: MindCanvasProps) {
       if (!dragging && movedPx < (e.pointerType === 'touch' ? 8 : 6)) return;
       if (!dragging) {
         dragging = true;
+        playSound('grab');
         propsRef.current.onDraggingChange(true);
         if (propsRef.current.onStartDragLock) {
           dragLockGranted = true;
@@ -526,6 +528,8 @@ export function MindCanvas(props: MindCanvasProps) {
       lastPointer = pos;
       if (snapOn) { const landed = snapPoint(node.x + dxw, node.y + dyw); dxw = landed.x - node.x; dyw = landed.y - node.y; }
       const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, pos, currentCamera().zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
+      // 8.2.7 §2: звук только в момент прилипания к новой цели, не на каждом кадре.
+      if (targetId && targetId !== (current?.targetId ?? null)) playSound('magnet');
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;

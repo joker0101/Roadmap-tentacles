@@ -11,6 +11,7 @@ import { Send, Sparkles, X } from 'lucide-react';
 import { api, sendJson } from './api';
 import { rawFetch } from './raw-api';
 import { OCTOPUS_SVG } from '../survey-postcard';
+import { playSound } from '../../legacy/utils/sound';
 
 const SEEN_KEY = 'tentacles-survey-v1';
 const OPEN_EVENT = 'tentacles:survey-open';
@@ -85,6 +86,7 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
         : { mode, text: text.trim() };
       const res = await api<{ id: string; thanked: boolean }>('support/survey', sendJson('POST', body));
       setSent({ thanked: res.thanked });
+      playSound('thanks');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не получилось отправить. Попробуйте ещё раз.');
     } finally { setBusy(false); }
