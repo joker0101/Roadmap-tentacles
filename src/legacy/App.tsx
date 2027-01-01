@@ -45,8 +45,6 @@ import {
   Grid3x3,
 } from 'lucide-react';
 import { isSoundMuted, playSound, setSoundMuted } from './utils/sound';
-import { initMusic, musicPulse } from './utils/music/engine';
-import { MusicControl } from './components/MusicControl';
 import { buildPresetMap, createBlankMap, type PresetId } from './data/buildMindMaps';
 import {
   BRANCH_COLORS,
@@ -429,8 +427,8 @@ export function App() {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-  // 8.2.6 §7: музыка — отдельный канал; подписка на активность один раз.
-  useEffect(() => { initMusic(); }, []);
+  // 8.2.7: музыка удалена из приложения; старый ключ настроек больше не нужен.
+  useEffect(() => { try { localStorage.removeItem('tentacles-music-v1'); } catch { /* приватный режим */ } }, []);
   const toggleSound = useCallback(() => {
     setSoundMutedState((m) => { const next = !m; setSoundMuted(next); if (!next) playSound('toggle'); return next; });
   }, []);
@@ -442,8 +440,8 @@ export function App() {
 
   const showToast = useCallback(
     (message: string, tone: ToastState['tone'] = 'info', canUndo = false) => {
-      if (tone === 'error') { playSound('error'); musicPulse('error'); }
-      else if (tone === 'success') { playSound('save'); musicPulse('edit'); }
+      if (tone === 'error') playSound('error');
+      else if (tone === 'success') playSound('save');
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       const id = Date.now();
       setToast({ id, message, tone, canUndo });
@@ -2851,8 +2849,6 @@ export function App() {
         >
           {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
         </button>
-
-        <MusicControl variant="pill" accent={theme.accent} textColor={theme.text} textMuted={theme.textMuted} surface={theme.surface} />
 
         <button
           type="button"
