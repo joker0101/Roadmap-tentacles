@@ -67,7 +67,11 @@ export function buildMusicGraph(ac: BaseAudioContext, dest: AudioNode): MusicGra
   limiter.release.value = 0.08;
   dry.connect(comp);
   wet.connect(comp);
-  comp.connect(limiter).connect(dest);
+  // Выходной трим −1.4 дБ после лимитера: линейно сдвигает и RMS, и пик. Без него самый громкий случай
+  // (спокойная, высокий накал) давал −11.6 дБ RMS; компрессор съедал почти всю разницу от уровня пэдов.
+  const trim = ac.createGain();
+  trim.gain.value = 0.85;
+  comp.connect(limiter).connect(trim).connect(dest);
 
   const padBus = ac.createGain();
   padBus.gain.value = 0.2;
