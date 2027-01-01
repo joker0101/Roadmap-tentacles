@@ -215,10 +215,10 @@ export function scheduleEvents(g: MusicGraph, events: MusicEvent[], bpm: number,
         saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1100, env: 500, attack: 0.5, release: 1.2, detune: [-9, 9], send: 'reverb' });
         break;
       case 'arp':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 2600, env: 2200, attack: 0.004, release: 0.05, detune: [0], send: 'delay', wave: 'square' });
+        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1300, env: 700, attack: 0.006, release: 0.08, detune: [0], send: 'delay', wave: 'sawtooth' });
         break;
       case 'lead':
-        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 3400, env: 1800, attack: 0.012, release: 0.18, detune: [-7, 0, 7], send: 'both' });
+        saw(g, t, dur, ev.midi, ev.gain, { cutoff: 1500, env: 900, attack: 0.03, release: 0.3, detune: [-9, 0, 9], send: 'both' });
         break;
     }
   }

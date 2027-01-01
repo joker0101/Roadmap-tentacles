@@ -59,7 +59,8 @@ function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0,
   const { x0, y0, x1, y1, r0, r1, route, phase } = edge;
   const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, amplitudeOverride, join]);
   const latest = useRef({ make, path, phaseOffset });
-  latest.current = { make, path, phaseOffset };
+  // 8.2.6: обновляем ссылку после рендера, а не во время него (правило React; старая ошибка линтера).
+  useEffect(() => { latest.current = { make, path, phaseOffset }; });
   useEffect(() => {
     const el = ref.current;
     if (!el || !animate) return;

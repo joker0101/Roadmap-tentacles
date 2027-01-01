@@ -31,15 +31,15 @@ export interface MusicPreset {
 
 export const MUSIC_PRESETS: Record<MusicPresetId, MusicPreset> = {
   calm: {
-    id: 'calm', name: 'Спокойная', bpm: 84, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 2, 6],
+    id: 'calm', name: 'Спокойная', bpm: 78, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 6, 5, 6],
     drumsFrom: 9, bassFrom: 0.15, arpFrom: 9, leadFrom: 0.25, maxIntensity: 0.35, reverb: 0.45, delay: 0.15, level: 0.8,
   },
   work: {
-    id: 'work', name: 'Рабочая', bpm: 104, scale: [0, 2, 3, 5, 7, 9, 10], progression: [0, 3, 4, 0],
+    id: 'work', name: 'Рабочая', bpm: 96, scale: [0, 2, 3, 5, 7, 8, 10], progression: [0, 5, 6, 4],
     drumsFrom: 0.45, bassFrom: 0.2, arpFrom: 0.3, leadFrom: 0.55, maxIntensity: 0.8, reverb: 0.3, delay: 0.3, level: 1,
   },
   lively: {
-    id: 'lively', name: 'Бодрая', bpm: 126, scale: [0, 2, 3, 5, 7, 8, 11], progression: [0, 5, 6, 4],
+    id: 'lively', name: 'Бодрая', bpm: 112, scale: [0, 1, 3, 5, 7, 8, 10], progression: [0, 1, 5, 6],
     drumsFrom: 0.3, bassFrom: 0.2, arpFrom: 0.25, leadFrom: 0.4, maxIntensity: 1, reverb: 0.22, delay: 0.25, level: 1.1,
   },
 };
@@ -145,7 +145,7 @@ export function composeBar(preset: MusicPreset, seed: number, bar: number, inten
     const hatStep = level >= 0.7 ? 1 : 2;
     for (let s = 0; s < STEPS; s += hatStep) {
       const accent = s % 4 === 2 ? 0.38 : 0.24;
-      events.push({ kind: 'hat', beat: at(s) + (s % 2 ? 0.04 : 0), dur: 0.1, midi: 0, gain: accent * (0.7 + 0.3 * level) });
+      events.push({ kind: 'hat', beat: at(s) + (s % 2 ? 0.04 : 0), dur: 0.1, midi: 0, gain: accent * (0.7 + 0.6 * level) });
     }
   }
 
@@ -156,7 +156,7 @@ export function composeBar(preset: MusicPreset, seed: number, bar: number, inten
     for (let s = 0, i = 0; s < STEPS; s += every, i += 1) {
       if (level < 0.6 && r() < 0.3) continue;
       const deg = chordDeg + cells[i % cells.length];
-      events.push({ kind: 'arp', beat: at(s), dur: at(every) * 0.8, midi: degreeMidi(preset.scale, deg, base + 24), gain: 0.14 * k });
+      events.push({ kind: 'arp', beat: at(s), dur: at(every) * 0.8, midi: degreeMidi(preset.scale, deg, base + 12), gain: 0.08 * k });
     }
   }
 
@@ -171,7 +171,7 @@ export function composeBar(preset: MusicPreset, seed: number, bar: number, inten
       steps.forEach((s, i) => {
         const deg = chordDeg + contour[i] + (posInPhrase === 2 ? 1 : 0);
         const len = i === steps.length - 1 ? 3 : 2;
-        events.push({ kind: 'lead', beat: at(s), dur: at(len), midi: degreeMidi(preset.scale, deg, base + 24), gain: 0.2 * k });
+        events.push({ kind: 'lead', beat: at(s), dur: at(len), midi: degreeMidi(preset.scale, deg, base + 12), gain: 0.13 * k });
       });
     }
   }

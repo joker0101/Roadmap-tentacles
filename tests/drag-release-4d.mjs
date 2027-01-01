@@ -109,8 +109,13 @@ const z0 = await ctm(page);
 
 // 3. Отпускание у узла переподчиняет (только у цели в момент отпускания).
 {
-  const p = await findNear(page, 'n2');
-  assert.ok(p, 'нет точки у цели без соседей');
+  // 8.2.6 пакет 2 · п.3: прикрепление — только когда указатель на теле узла. Сценарий «узел в 10 px от цели»
+  // больше не переподчиняет; отпускаем указатель в центр тела цели (граница 8 px — допуск мыши, см. magnetic-target-rules).
+  const all3 = await bodies(page);
+  const A3 = all3.find((n) => n.id === 'n2');
+  const B3 = all3.filter((n) => n.id !== 'n2').sort((q, r) => Math.hypot(q.cx - A3.cx, q.cy - A3.cy) - Math.hypot(r.cx - A3.cx, r.cy - A3.cy))[0];
+  assert.ok(A3 && B3, 'нет цели для проверки переподчинения');
+  const p = { target: B3.id, A: { x: A3.cx, y: A3.cy }, R: { x: B3.cx, y: B3.cy } };
   await dragMouse(page, p.A, p.R);
   assert.equal(await parentOf(page, 'n2'), p.target, `отпускание у «${p.target}» не переподчинило узел`);
 }

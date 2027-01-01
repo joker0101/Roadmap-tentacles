@@ -31,16 +31,27 @@ const parentOf = (id) => page.evaluate((c) => document.querySelector(`[data-edge
 const A = await rect('a'), B = await rect('b'), C = await rect('c');
 // Ось братьев: по которой они разнесены сильнее (как в движке).
 const vertical = Math.abs(A.cy - B.cy) >= Math.abs(A.cx - B.cx);
-const mid = { x: (A.cx + B.cx) / 2, y: (A.cy + B.cy) / 2 };
+// Точка зазора — между КРАЯМИ братьев (не между центрами: при разной высоте середина центров попадает в тело брата, п.3).
+const [upper, lower] = vertical ? (A.cy <= B.cy ? [A, B] : [B, A]) : (A.cx <= B.cx ? [A, B] : [B, A]);
+const mid = vertical
+  ? { x: (A.cx + B.cx) / 2, y: (upper.y + upper.h + lower.y) / 2 }
+  : { x: (upper.x + upper.w + lower.x) / 2, y: (A.cy + B.cy) / 2 };
 const start = { x: C.cx, y: C.cy }, end = { x: Math.round(mid.x), y: Math.round(mid.y) };
 
 // Драг мышью: 24 шага. После каждого шага и после паузы снимаем позиции братьев.
 const samples = [];
 const snapshot = async (tag) => { const w = await worldPos(); samples.push({ tag, t: Date.now(), a: w.a, b: w.b, c: w.c }); };
 await page.mouse.move(Math.round(start.x), Math.round(start.y)); await page.mouse.down();
-for (let i = 1; i <= 24; i += 1) {
-  await page.mouse.move(Math.round(start.x + (end.x - start.x) * i / 24), Math.round(start.y + (end.y - start.y) * i / 24));
-  await pause(16); await snapshot('move');
+// 8.2.6 пакет 2 · п.3: путь обходит тела братьев справа — указатель не проходит через тело брата
+// (там цель-прикрепление, а не вставка в зазор). Вход в зазор — горизонтально между телами.
+const rightX = Math.round(Math.max(A.x + A.w, B.x + B.w) + 60);
+const waypoints = [start, { x: rightX, y: start.y }, { x: rightX, y: end.y }, end];
+for (let leg = 1; leg < waypoints.length; leg += 1) {
+  const from = waypoints[leg - 1], to = waypoints[leg];
+  for (let i = 1; i <= 24; i += 1) {
+    await page.mouse.move(Math.round(from.x + (to.x - from.x) * i / 24), Math.round(from.y + (to.y - from.y) * i / 24));
+    await pause(16); await snapshot('move');
+  }
 }
 for (let i = 0; i < 12; i += 1) { await pause(16); await snapshot('settle'); }
 await page.mouse.up();
@@ -51,7 +62,8 @@ for (const id of ['a', 'b']) {
   const xs = samples.map((s) => s[id]);
   // Скорость по меткам времени: телепорт — это большое смещение за короткое время, а не большой шаг между медленными снимками.
   const speeds = xs.slice(1).map((p, i) => Math.hypot(p.x - xs[i].x, p.y - xs[i].y) / Math.max(1, samples[i + 1].t - samples[i].t));
-  assert.ok(Math.max(0, ...speeds) < 1.5, `${id}: рывок ${Math.max(...speeds).toFixed(2)} px/мс`);
+  const worst = speeds.indexOf(Math.max(...speeds));
+  assert.ok(Math.max(0, ...speeds) < 1.5, `${id}: рывок ${Math.max(...speeds).toFixed(2)} px/мс на кадре ${worst} (${samples[worst].tag}→${samples[worst + 1].tag}, dt ${samples[worst + 1].t - samples[worst].t} мс): ${JSON.stringify(xs[worst])} → ${JSON.stringify(xs[worst + 1])}; c ${JSON.stringify(samples[worst].c)} → ${JSON.stringify(samples[worst + 1].c)}`);
   const axis = vertical ? 'y' : 'x';
   const steps = xs.slice(1).map((p, i) => p[axis] - xs[i][axis]).filter((v) => Math.abs(v) > 0.5);
   const sign = steps.length ? Math.sign(steps[0]) : 0;

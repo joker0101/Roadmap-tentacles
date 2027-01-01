@@ -5,7 +5,7 @@ register();
 const env = await import('../src/collab/crypto/envelope.ts');
 const { docSchema, mutationSchema } = await import('../src/collab/document.ts');
 const { attachSticker, stickerItemsFrom, STICKER_MAX_ITEMS, STICKER_MAX_ITEM } = await import('../src/legacy/utils/aiBuild.ts');
-const { stickerBlockHeight, stickerLines, STICKER_MAX_LINES, STICKER_LINE_H } = await import('../src/legacy/utils/mindLayout.ts');
+const { stickerBlockHeight, stickerLines, STICKER_MAX_LINES, STICKER_LINE_H, computeMindLayout } = await import('../src/legacy/utils/mindLayout.ts');
 const { canAddChild, isStickerNode } = await import('../src/legacy/utils/mindOps.ts');
 const { findMagnetTarget } = await import('../src/legacy/utils/dragLayout.ts');
 await env.cryptoReady();
@@ -91,5 +91,36 @@ const layout = { list: [box('s', 0), box('x', 600)], nodes: {} };
 for (const n of layout.list) layout.nodes[n.id] = n;
 const inside = { x: 100, y: 30 }; // указатель строго на теле стикера
 assert.equal(findMagnetTarget(leafMap, layout, 'x', inside, 1, null, false), null, 'магнит не выбирает стикер целью, даже с указателем на теле');
+
+// 8.2.6 §8 (правка): стикер — записка на столе. Нет линии к нему, он не сдвигает ветки, стоит правее дерева.
+{
+  const nodes = {
+    r: { id: 'r', parentId: null, text: 'Корень', children: ['a', 's'], status: 'none' },
+    a: { id: 'a', parentId: 'r', text: 'Ветка А', children: ['b'], status: 'none' },
+    b: { id: 'b', parentId: 'a', text: 'Ветка Б', children: [], status: 'none' },
+    s: { id: 's', parentId: 'r', text: 'Стикер · 2', children: [], status: 'none', kind: 'sticker', stickerItems: ['Первая мысль целиком', 'Вторая мысль'] },
+  };
+  const withoutSticker = { ...nodes, r: { ...nodes.r, children: ['a'] } };
+  const lay = computeMindLayout(nodes, 'r', 'balanced', {}, undefined, undefined);
+  const ref = computeMindLayout(withoutSticker, 'r', 'balanced', {}, undefined, undefined);
+  assert.equal(lay.edges.some((e) => e.childId === 's' || e.parentId === 's'), false, 'к стикеру нет линии');
+  assert.ok(lay.nodes.s, 'стикер есть в раскладке');
+  assert.equal(lay.nodes.a.x, ref.nodes.a.x, 'ветка на месте, как без стикера');
+  assert.equal(lay.nodes.a.y, ref.nodes.a.y, 'ветка по вертикали на месте');
+  const treeRight = Math.max(...Object.values(ref.nodes).map((n) => n.x + n.width));
+  assert.ok(lay.nodes.s.x >= treeRight + 40, 'записка правее дерева, не внутри ветки');
+  // Драг: смещение узла сдвигает записку.
+  const moved = { ...nodes, s: { ...nodes.s, offset: { x: 30, y: 40 } } };
+  const lay2 = computeMindLayout(moved, 'r', 'balanced', {}, undefined, undefined);
+  assert.equal(Math.round(lay2.nodes.s.x - lay.nodes.s.x), 30, 'драг записки по X учитывается');
+  assert.equal(Math.round(lay2.nodes.s.y - lay.nodes.s.y), 40, 'драг записки по Y учитывается');
+  // Две записки у разных родителей не наезжают.
+  const two = { ...nodes, s2: { ...nodes.s, id: 's2', parentId: 'a', text: 'Стикер · 1', stickerItems: ['Ещё одна'] }, a: { ...nodes.a, children: ['b', 's2'] } };
+  const lay3 = computeMindLayout(two, 'r', 'balanced', {}, undefined, undefined);
+  const s1 = lay3.nodes.s, s2 = lay3.nodes.s2;
+  const overlap = s1.x < s2.x + s2.width && s2.x < s1.x + s1.width && s1.y < s2.y + s2.height && s2.y < s1.y + s1.height;
+  assert.equal(overlap, false, 'две записки не наезжают');
+  assert.equal(lay3.edges.some((e) => e.childId === 's2'), false, 'у второй записки тоже нет линии');
+}
 
 console.log('OK: стикер — схема (лимиты 100×400), шифрование и открытие, мутации, создание, высота блока');

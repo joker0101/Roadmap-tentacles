@@ -426,7 +426,7 @@ function getStemRadii(parentDepth: number): { r0: number; r1: number } {
   return { r0: 0.95, r1: 0.72 };
 }
 
-export function computeMindLayout(
+function computeTreeLayout(
   nodes: Record<string, MindNode>,
   rootId: string,
   layout: LayoutMode,
@@ -867,4 +867,91 @@ function computeSectionLayout(
   });
 
   return { nodes: positioned, list, edges, bounds: getLayoutBounds(list) };
+}
+
+/**
+ * 8.2.6 §8 (правка): стикер — записка на столе, а не ветка. Дерево раскладывается без стикеров
+ * (ни линии, ни места в ветке), затем каждая записка ставится правее всего дерева, у строки своего
+ * родителя; две записки не наезжают друг на друга. Смещение узла (драг) учитывается как у веток.
+ */
+export function computeMindLayout(
+  nodes: Record<string, MindNode>,
+  rootId: string,
+  layout: LayoutMode,
+  stats: Record<string, TaskRollup>,
+  forceExpandIds?: Set<string>,
+  appearanceInput?: Partial<MapAppearance>
+): MindLayoutResult {
+  const isSticker = (id: string) => nodes[id]?.kind === 'sticker';
+  const hasStickerChild = Object.values(nodes).some((n) => n.children.some(isSticker));
+  if (!hasStickerChild) return computeTreeLayout(nodes, rootId, layout, stats, forceExpandIds, appearanceInput);
+
+  const treeNodes: Record<string, MindNode> = { ...nodes };
+  for (const n of Object.values(nodes)) {
+    if (n.children.some(isSticker)) treeNodes[n.id] = { ...n, children: n.children.filter((c) => !isSticker(c)) };
+  }
+  const base = computeTreeLayout(treeNodes, rootId, layout, stats, forceExpandIds, appearanceInput);
+  if (!base.list.length) return base;
+
+  const appearance = getAppearance({ appearance: appearanceInput });
+  const nodesOut: Record<string, LayoutNode> = { ...base.nodes };
+  const list: LayoutNode[] = [...base.list];
+  const columnX = base.bounds.maxX + 72;
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+
+  // Порядок: по дереву (родитель раньше), внутри родителя — по порядку детей.
+  const parents = Object.values(nodes).filter((n) => n.children.some(isSticker) && base.nodes[n.id]);
+  parents.sort((a, b) => (base.nodes[a.id].y - base.nodes[b.id].y) || (base.nodes[a.id].x - base.nodes[b.id].x));
+  for (const parent of parents) {
+    const pl = base.nodes[parent.id];
+    const parentCollapsed = parent.collapsed && !forceExpandIds?.has(parent.id);
+    for (const sid of parent.children.filter(isSticker)) {
+      const sticker = nodes[sid];
+      if (!sticker) continue;
+      // Свёрнутый родитель прячет и свои записки, как и ветки.
+      if (parentCollapsed) continue;
+      const m = computeMetrics(sticker, pl.depth + 1, stats, appearance);
+      const { x: ox, y: oy } = getNodeOffset(sticker, layout);
+      let y = pl.y;
+      // Не наезжать на уже поставленные записки в той же колонке.
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const q of placed) {
+          if (columnX < q.x + q.w + 16 && columnX + m.width > q.x - 16 && y < q.y + q.h + 16 && y + m.height > q.y - 16) {
+            y = q.y + q.h + 16;
+            moved = true;
+          }
+        }
+      }
+      placed.push({ x: columnX, y, w: m.width, h: m.height });
+      const x = columnX + ox;
+      const yy = y + oy;
+      const ln: LayoutNode = {
+        id: sid,
+        node: sticker,
+        centerId: rootId,
+        depth: pl.depth + 1,
+        side: pl.side === 'center' ? 'right' : pl.side,
+        colorId: pl.colorId,
+        x,
+        y: yy,
+        width: m.width,
+        height: m.height,
+        lineY: yy + m.height - 1.5,
+        inX: x,
+        outX: x + m.width,
+        fontSize: m.fontSize,
+        fontWeight: m.fontWeight,
+        lineHeight: m.lineHeight,
+        lines: m.lines,
+        underlineWidth: 0,
+        thumbHeight: m.thumbHeight,
+        hiddenDescendants: 0,
+      };
+      nodesOut[sid] = ln;
+      list.push(ln);
+    }
+  }
+  return { nodes: nodesOut, list, edges: base.edges, bounds: getLayoutBounds(list) };
 }
