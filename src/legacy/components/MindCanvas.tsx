@@ -3,12 +3,14 @@ import { Link2, Magnet, Trash2 } from 'lucide-react';
 import { MapAppearance, MindLink, MindMapDoc, NodeSide, ThemeDef } from '../types/mindmap';
 import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
-import { LiveDrag, findMagnetTarget, findReleaseTarget, previewDragLayout } from '../utils/dragLayout';
+import { LiveDrag, findMagnetTarget, findReleaseTarget, placeDraggedNode, previewDragLayout } from '../utils/dragLayout';
+import { computeWorkspaceLayout, computeWorkspaceStats } from '../utils/mindLayout';
 import { pinnedSet, useSmoothLayout } from '../utils/dragSmooth';
 import { MapArtwork } from './MapArtwork';
 import { MapBackdrop } from './MapBackgrounds';
 import { buildFoldTransitionLayout, createFoldTransitionPlan, FoldTransitionPlan } from '../utils/foldTransition';
 import { resolveCollisions } from '../utils/collisionLayout';
+import { pushStackSiblings } from '../utils/siblingPush';
 import type { Collaborator, NodeLock, PeerDrag } from '@/collab/protocol';
 import { usePeerDrags } from '../utils/usePeerDrags';
 import { isCoarsePointer, isSnapEnabled, SNAP_GRID, snapPoint, vibrate } from '../utils/device';
@@ -174,7 +176,24 @@ export function MindCanvas(props: MindCanvasProps) {
     if ((!drag && !peerDrags.length) || foldAnimation) return base;
     // Свой узел последним: его положение главнее чужого.
     return [...peerDrags.filter((d) => d.id !== drag?.id && base.nodes[d.id]), ...(drag ? [drag] : [])]
-      .reduce((next, d) => resolveCollisions(previewDragLayout(map, next, d), map, d.id, d.motion, next), base);
+      .reduce((next, own) => {
+        // 8.2.6 ТЗ-fixes пункт 1: перепривязка (ветка «перескакивает» на узел) — только у своего драга и только
+        // при видимой рамке слияния (magnet-ring рисуется на узле цели своего драга). У чужих драгов цель не применяется.
+        const d = own.id === drag?.id ? own : { ...own, targetId: null };
+        // 8.2.6 пакет 2 · п.2 (R4): вставка под узел — превью строится той же функцией, что и отпускание
+        // (placeDraggedNode). Иначе в превью узел не занимает слот в стеке, и братья расходятся с финалом.
+        const parentNow = map.nodes[d.id]?.parentId ?? null;
+        const from = next.nodes[d.id];
+        if (d.targetId && d.targetId !== parentNow && d.targetId !== map.rootId && parentNow !== null && from) {
+          const doc = placeDraggedNode(map, d.id, { x: from.x + d.dx, y: from.y + d.dy }, d.targetId, undefined, undefined);
+          if (doc !== map) return computeWorkspaceLayout(doc, computeWorkspaceStats(doc), undefined, doc.appearance);
+        }
+        // 8.2.6 пакет 2 · п.2: братья в превью вставки раздвигаются направленно по оси стека.
+        // Для них resolveCollisions не запускается: он выбирает ось по направлению указателя.
+        const pushed = pushStackSiblings(previewDragLayout(map, next, d), map, d);
+        // 8.2.6 ТЗ-fixes R3: направление указателя не применяется к братьям при прикреплении (рывки по X).
+        return pushed.pushed ? pushed.layout : resolveCollisions(pushed.layout, map, d.id, undefined, next);
+      }, base);
   }, [map, layout, drag, foldAnimation, peerDrags]);
   // 8.2.6 §4: соседи раздвигаются по кадрам к цели; при анимации складывания — без сглаживания (там свой прогресс).
   // 8.2.6 §1 (приёмка): перетаскиваемое поддерево, корень и центры — без сглаживания (1:1 за указателем).
@@ -455,6 +474,8 @@ export function MindCanvas(props: MindCanvasProps) {
     // 8.2.0 · 4D: сетка включена — превью и отпускание ходят по одним и тем же точкам (шаг 50).
     const snapOn = isSnapEnabled();
     let last = start;
+    // 8.2.6 пакет 2 · п.3: последняя позиция указателя — та же точка, что у превью, идёт в цель на отпускании.
+    let lastPointer = start;
     let queued = 0;
     // 8.08: long press 500 мс на касании → контекстное меню узла + вибрация.
     let longPressTimer = 0, longPressed = false;
@@ -502,9 +523,9 @@ export function MindCanvas(props: MindCanvasProps) {
       const p = propsRef.current;
       // 8.08: магнит смотрит на геометрию перетаскиваемого узла (его центр), а не на курсор: при захвате за край цель не «уезжает».
       let dxw = pos.x - start.x, dyw = pos.y - start.y;
+      lastPointer = pos;
       if (snapOn) { const landed = snapPoint(node.x + dxw, node.y + dyw); dxw = landed.x - node.x; dyw = landed.y - node.y; }
-      const dragCenter = { x: node.x + dxw + node.width / 2, y: node.y + dyw + node.height / 2 };
-      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, dragCenter, currentCamera().zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
+      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, pos, currentCamera().zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
@@ -545,7 +566,7 @@ export function MindCanvas(props: MindCanvasProps) {
       const result = dragged && {
         ...dragged,
         targetId: node.depth > 0 && getAppearance(propsRef.current.map).magnetic
-          ? findReleaseTarget(propsRef.current.map, propsRef.current.layout, node.id, { x: node.x + dragged.dx, y: node.y + dragged.dy, width: node.width, height: node.height }, currentCamera().zoom, e.pointerType === 'touch')
+          ? findReleaseTarget(propsRef.current.map, propsRef.current.layout, node.id, lastPointer, currentCamera().zoom, e.pointerType === 'touch')
           : null,
       };
       // «Отпустил» уходит вместо «отменил»: иначе у остальных узел мигнул бы на старом месте.
