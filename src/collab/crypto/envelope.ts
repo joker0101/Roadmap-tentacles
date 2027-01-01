@@ -98,6 +98,7 @@ export function sealNode(node: Obj, key: Uint8Array, mapId: string): Obj {
   for (const field of TEXT_FIELDS) if (typeof out[field] === 'string' && out[field]) out[field] = seal(out[field] as string, field);
   if (Array.isArray(out.videos) && out.videos.length) out.videos = seal(JSON.stringify(out.videos), 'videos');
   if (isObj(out.customIcon)) { out.customIconEnc = seal(JSON.stringify(out.customIcon), 'customIcon'); delete out.customIcon; }
+  if (typeof out.customSvg === 'string' && out.customSvg) { out.customSvgEnc = seal(out.customSvg, 'customSvg'); delete out.customSvg; }
   if (Array.isArray(out.stickerItems) && out.stickerItems.length) out.stickerItems = seal(JSON.stringify(out.stickerItems), 'stickerItems');
   if (Array.isArray(out.tasks)) out.tasks = out.tasks.map((t: Obj) => ({ ...t, text: t.text ? seal(String(t.text), `task:${t.id}`) : '' }));
   if (Array.isArray(out.attachments)) out.attachments = out.attachments.map((a: Obj) => {
@@ -116,6 +117,7 @@ export function openNode(node: Obj, keys: Uint8Array[], mapId: string): Obj {
   for (const field of TEXT_FIELDS) if (typeof out[field] === 'string') out[field] = open(out[field] as string, field);
   if (typeof out.videos === 'string') out.videos = JSON.parse(open(out.videos, 'videos'));
   if (typeof out.customIconEnc === 'string') { out.customIcon = JSON.parse(open(out.customIconEnc, 'customIcon')); delete out.customIconEnc; }
+  if (typeof out.customSvgEnc === 'string') { out.customSvg = open(out.customSvgEnc, 'customSvg'); delete out.customSvgEnc; }
   if (typeof out.stickerItems === 'string') out.stickerItems = JSON.parse(open(out.stickerItems, 'stickerItems'));
   if (Array.isArray(out.tasks)) out.tasks = out.tasks.map((t: Obj) => ({ ...t, text: open(String(t.text ?? ''), `task:${t.id}`) }));
   if (Array.isArray(out.attachments)) out.attachments = out.attachments.map((a: Obj) => {
@@ -167,6 +169,7 @@ export function findPlaintext(input: unknown): string | null {
   for (const n of Object.values(doc.nodes as Record<string, Obj>)) {
     for (const field of TEXT_FIELDS) if (bad(n[field])) return field;
     if (n.customIcon || (n.customIconEnc !== undefined && !isSealed(n.customIconEnc))) return 'customIcon';
+    if (n.customSvg || (n.customSvgEnc !== undefined && !isSealed(n.customSvgEnc))) return 'customSvg';
     if (n.videos !== undefined && n.videos !== null && !isSealed(n.videos) && !(Array.isArray(n.videos) && !n.videos.length)) return 'videos';
     if (n.stickerItems !== undefined && n.stickerItems !== null && !isSealed(n.stickerItems) && !(Array.isArray(n.stickerItems) && !n.stickerItems.length)) return 'stickerItems';
     for (const t of (n.tasks as Obj[] | undefined) ?? []) if (bad(t.text)) return 'tasks';

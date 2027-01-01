@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, translatePrompt, type AiPurpose, type AiStatus, type Lang, hasCjk } from '../ai-text';
+import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, svgIconPrompt, translatePrompt, type AiPurpose, type AiStatus, type Lang, hasCjk } from '../ai-text';
+import { extractSvg, sanitizeSvgIcon } from '../svg-icon';
 import { newId } from '../protocol';
 import { rawApi, rawFetch, RequestFailure, sendJson } from './raw-api';
 import { storeOwner } from './store';
@@ -129,6 +130,18 @@ export async function suggestIcon(text: string, list: string[], scope: AiScope, 
   if (!id) id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(short, list, true) }), list);
   if (!id) throw new AiError('ИИ не выбрал иконку из списка. Попробуйте ещё раз или выберите сами.');
   return id;
+}
+
+/** 8.2.7 §3: ИИ рисует SVG-иконку для текста узла. Возвращает только очищенный результат; пустое или битое — ошибка. */
+export async function suggestSvgIcon(text: string, scope: AiScope, signal?: AbortSignal): Promise<{ svg: string; dropped: string[] }> {
+  const short = text.replace(/\s+/g, ' ').slice(0, 300);
+  const raw = await askAi({ scope, signal, purpose: 'svgicon', content: true, prompt: svgIconPrompt(short) });
+  if (!raw.trim()) throw new AiError('ИИ ничего не нарисовал. Попробуйте ещё раз.');
+  const svg = extractSvg(raw);
+  if (!svg) throw new AiError('ИИ вернул битый SVG, иконка не создана. Попробуйте ещё раз.');
+  const clean = sanitizeSvgIcon(svg);
+  if (!clean.ok) throw new AiError(`ИИ вернул непригодный SVG (${clean.reason}). Попробуйте ещё раз.`);
+  return { svg: clean.svg, dropped: clean.dropped };
 }
 
 /* ---------- перевод чужого текста показывается только на этом устройстве ---------- */

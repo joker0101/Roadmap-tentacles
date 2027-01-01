@@ -609,7 +609,7 @@ export function MindCanvas(props: MindCanvasProps) {
   // Подложка и сетка — постоянный прямоугольник в мировых координатах: при панораме они не пересчитываются.
   const WORLD = 100000;
   const editNode = editingId ? liveLayout.nodes[editingId] : null;
-  const pad = editNode?.depth === 0 ? 58 : 6 + (editNode?.node.status !== 'none' ? 20 : 0) + (editNode?.node.icon || editNode?.node.customIcon ? 20 : 0);
+  const pad = editNode?.depth === 0 ? 58 : 6 + (editNode?.node.status !== 'none' ? 20 : 0) + (editNode?.node.icon || editNode?.node.customIcon || editNode?.node.customSvg ? 20 : 0);
   const canvasTheme = useMemo(() => getCanvasTheme(theme, appearance), [theme, appearance]);
   const rootPaint = useMemo(() => getRootPaint(canvasTheme, appearance.style), [canvasTheme, appearance.style]);
   // Стабильные пропсы карты: без новых объектов на каждый кадр жеста MapArtwork не перерисовывается.

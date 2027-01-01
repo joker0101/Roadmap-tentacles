@@ -13,6 +13,7 @@ import { SvgAttachmentImage } from './AttachmentImage';
 import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
 import type { Collaborator, NodeLock } from '@/collab/protocol';
+import { sizedSvg } from './CustomSvgIcon';
 
 export interface ArtworkEvents {
   onNodeDown: (event: ReactPointerEvent<SVGGElement>, node: LayoutNode) => void;
@@ -196,7 +197,7 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
         const dueColor = due === 'overdue' ? (theme.isDark ? '#fb7185' : '#be123c') : due === 'soon' ? (theme.isDark ? '#fbbf24' : '#b45309') : undefined;
         const commentCount = ui?.commentCounts?.[n.id] ?? 0;
         const hasNote = Boolean(n.node.note?.trim());
-        const hasIcon = Boolean(n.node.icon || n.node.customIcon);
+        const hasIcon = Boolean(n.node.icon || n.node.customIcon || n.node.customSvg);
         const attachmentCount = (n.node.attachments?.length ?? 0) + (n.node.videos?.length ?? 0);
         const controls = Boolean(events && !editing && !ui?.drag && (selected || hovered));
         const shape = preset.shape;
@@ -235,7 +236,9 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
             {selected && <rect x={n.x - 3} y={n.y - 3} width={n.width + 6} height={n.height + 6} rx={rootPaint.radius + 3} fill="none" stroke={theme.accent} strokeOpacity=".23" strokeWidth="3" pointerEvents="none" />}
             <rect x={n.x} y={n.y} width={n.width} height={n.height} rx={rootPaint.radius} fill={rootPaint.fill} stroke={magnet ? theme.accent : rootPaint.stroke} strokeWidth={appearance.style === 'neon' ? 2.2 : 1.6} />
             <g transform={`translate(${n.x + 13} ${n.y + (n.height - 34) / 2})`} pointerEvents="none">
-              {n.node.customIcon ? (
+              {n.node.customSvg ? (
+                <g data-testid="svg-root-icon-rendered" transform="translate(2 2)" dangerouslySetInnerHTML={{ __html: sizedSvg(n.node.customSvg, 28) }} />
+              ) : n.node.customIcon ? (
                 <g data-testid="custom-root-icon-rendered" transform="translate(2 2) scale(.28)">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>
               ) : n.node.icon ? (
                 <g transform="translate(2 2)"><TaskIcon value={n.node.icon} inSvg size={28} color={theme.accent} /></g>
@@ -300,7 +303,8 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
                 <rect x="-3" y="-4" width="20" height="22" fill="transparent" /><StatusGlyph status={n.node.status} isDark={theme.isDark} size={14} />
               </g>}
               {n.node.customIcon && <g data-testid="custom-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 9}) scale(.18)`} pointerEvents="none">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>}
-              {!n.node.customIcon && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
+              {n.node.customSvg && <g data-testid="svg-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none" dangerouslySetInnerHTML={{ __html: sizedSvg(n.node.customSvg, 16) }} />}
+              {!n.node.customIcon && !n.node.customSvg && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
               <text fill={liveText ? 'transparent' : appearance.style === 'minimal' ? theme.text : textColor} fontSize={n.fontSize} fontWeight={n.fontWeight} opacity={n.node.status === 'done' ? .58 : 1} textDecoration={n.node.status === 'done' ? 'line-through' : undefined} pointerEvents="none" xmlSpace="preserve">{n.lines.map((line, i) => <tspan key={i} x={textX} y={textTop + n.fontSize * .84 + i * n.lineHeight}>{line}</tspan>)}</text>
               {ring && <ProgressRing cx={progressX - (dueLabel ? 4 : 0) - ringSize / 2 + (dueLabel ? 0 : progressW)} cy={textCy} done={ring.done} total={ring.total} color={color} text={textColor} live={Boolean(ui)} />}
               {dueLabel && <g pointerEvents="none" data-due={due ?? undefined}><rect x={progressX} y={textCy - 7.5} width={progressW} height="15" rx="7.5" fill={dueColor ? `${dueColor}2e` : soft} /><text x={progressX + progressW / 2} y={textCy + 3} textAnchor="middle" fill={dueColor ?? color} fontSize="9" fontWeight="500" fontFamily={MONO_MAP_FONT}>{dueLabel}</text></g>}

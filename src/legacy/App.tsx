@@ -986,8 +986,9 @@ export function App() {
       const nodes = { ...m.nodes }; let changed = false;
       for (const p of allowed) {
         const t = nodes[p.id];
-        if (!t || (t.icon === p.icon && !t.customIcon)) continue;
-        nodes[p.id] = { ...t, icon: p.icon, customIcon: undefined }; changed = true;
+        if (!t || (t.icon === p.icon && !t.customIcon && t.customSvg === p.customSvg)) continue;
+        // 8.2.7 §3: иконка из каталога и SVG из ИИ взаимно исключают друг друга.
+        nodes[p.id] = { ...t, icon: p.icon, customIcon: undefined, customSvg: p.customSvg }; changed = true;
       }
       return changed ? { ...m, nodes, updatedAt: new Date().toISOString() } : m;
     }, true);
@@ -2375,7 +2376,7 @@ export function App() {
           onAddSiblingBefore={() => handleAddSibling(selectedLayout.id, 'before')}
           onSetStatus={(st: NodeStatus) => patchNode(selectedLayout.id, { status: st })}
           onSetColor={(color: BranchColorId) => patchNode(selectedLayout.id, { color })}
-          onSetIcon={(icon) => patchNode(selectedLayout.id, { icon, customIcon: undefined })}
+          onSetIcon={(icon) => patchNode(selectedLayout.id, { icon, customIcon: undefined, customSvg: undefined })}
           iconTargets={selectionTargets}
           onSetIconMany={patchIcons}
           onDrawIcon={() => openCustomIconForNode(selectedLayout.id)}
@@ -3053,7 +3054,8 @@ export function App() {
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
         targets={iconTargetIds.length > 1 ? iconTargetIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined}
         onSelectMany={(picks) => { patchIcons(picks); setIconNodeId(null); }}
-        onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
+        onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined, customSvg: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }}
+        nodeId={iconNodeId} hasSvg={Boolean(activeMap.nodes[iconNodeId].customSvg)} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}
       <SelectionToolbar />
@@ -3141,7 +3143,7 @@ export function App() {
           }}
           onSave={(icon: CustomIcon | undefined) => {
             const closing = customIconNode.id;
-            patchNode(closing, { customIcon: icon, icon: undefined }, true);
+            patchNode(closing, { customIcon: icon, icon: undefined, customSvg: undefined }, true);
             setCustomIconNodeId(null);
             if (editingId !== closing && noteOpenId !== closing) releaseNodeLock(closing);
             showToast(icon ? 'Рисованная иконка сохранена' : 'Иконка удалена', 'success');

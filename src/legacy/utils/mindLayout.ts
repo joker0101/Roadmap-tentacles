@@ -380,7 +380,7 @@ function computeMetrics(
   // Reserve small horizontal space for inline adornments (status dot, emoji, progress pill, note icon)
   let adornWidth = 14; // horizontal inner padding
   if (node.status !== 'none') adornWidth += 20;
-  if (node.icon || node.customIcon) adornWidth += 20;
+  if (node.icon || node.customIcon || node.customSvg) adornWidth += 20;
   if ((node.attachments?.length ?? 0) + (node.videos?.length ?? 0) > 0) adornWidth += 17;
   const ring = stats[node.id]?.ring, due = getDueLabel(node);
   if (ring) adornWidth += ringSize + 6;

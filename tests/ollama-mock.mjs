@@ -64,6 +64,13 @@ function answer(path, b) {
   if (path === '/api/chat') { const turns = b.messages.filter((m) => m.role === 'user'); return `Ответ ${turns.length}. Помню: ${turns.map((m) => m.content).join(' | ')}\n- Первый шаг\n- Второй шаг`; }
   if (/^Переведи на/.test(b.system ?? '')) return translated(b.prompt, b.system);
   if (/Подбери один эмодзи/.test(b.prompt)) return state.mode === 'bad' ? 'не знаю' : 'Подойдёт 🚀.';
+  // 8.2.7 §3: SVG-иконка. Режим по умолчанию отдаёт иконку с вредоносными частями (их должен срезать санитайзер).
+  if (/SVG-иконку/.test(b.prompt)) {
+    if (state.mode === 'svg-bad') return 'Не могу нарисовать.';
+    if (state.mode === 'svg-empty') return '';
+    if (state.mode === 'svg-broken') return '<svg><circle r="9" cx="12" cy="12"></svg>';
+    return '<think>набросок</think>```svg\n<svg viewBox="0 0 24 24" onload="x()"><script>alert(1)</script><circle cx="12" cy="12" r="9" fill="#3366cc" onclick="y()"/><path d="M6 12 L18 12" stroke="#ffffff" stroke-width="2" stroke-linecap="round" href="https://evil.example/a"/><text x="0" y="5">Hi</text></svg>\n```';
+  }
   if (/Извлеки из текста/.test(b.system ?? '')) return '{"tasks":["Купить датчик","Проверить плату"]}';
   if (/описание узла/.test(b.system ?? '')) return 'Блок собирает показания датчиков.';
   // 8.09 (пункт 9): режим cjk — модель отвечает иероглифами. Перевод на ZH не затрагивается (он обработан выше).

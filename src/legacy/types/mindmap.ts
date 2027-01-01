@@ -103,6 +103,8 @@ export interface MindNode {
   color?: BranchColorId;
   icon?: string;
   customIcon?: CustomIcon;
+  /** 8.2.7 §3: SVG-иконка из ИИ (каноническая строка после очистки). */
+  customSvg?: string;
   attachments?: NodeAttachment[];
   /** Видео по ссылкам YouTube, Rutube и VK Видео, вставленным в задачу. */
   videos?: NodeVideo[];

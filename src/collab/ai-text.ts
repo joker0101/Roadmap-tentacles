@@ -6,7 +6,7 @@ export const NO_CJK = ' Отвечай только на русском язык
 export const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 export const hasCjk = (text: string) => CJK_RE.test(text);
 export const AI_PURPOSES = {
-  develop: 'развитие узла (дерево)', chat: 'вопрос ассистенту', translate: 'перевод', icon: 'подбор иконки',
+  develop: 'развитие узла (дерево)', chat: 'вопрос ассистенту', translate: 'перевод', icon: 'подбор иконки', svgicon: 'рисунок иконки (SVG)',
   summary: 'резюме карты', tasks: 'задачи из текста', describe: 'описание узла',
   project: 'проект с ИИ', gdd: 'GDD', survey: 'анализ анкет',
   brainstorm: 'мозговой штурм', protocol: 'протокол встречи', names: 'подбор названия',
@@ -359,3 +359,7 @@ export function parseNames(raw: string): string[] | null {
   const names = data ? lines(data.names, 10).map((x) => x.replace(/^[«"“]|[»"”]$/g, '')) : [];
   return names.length >= 3 ? names : null;
 }
+
+/** 8.2.7 §3: ИИ рисует простую SVG-иконку. Разбор и очистка — в svg-icon.ts. */
+export const svgIconPrompt = (text: string) => `Нарисуй простую SVG-иконку для узла: «${text}». Ответь только кодом <svg>…</svg> без пояснений.
+Требования: viewBox="0 0 24 24"; только фигуры path, circle, rect, line, polyline, polygon, ellipse; один-два цвета через fill или stroke; без текста, без <text>, без <g>, без стилей, скриптов, изображений, ссылок и анимации.${NO_CJK}`;

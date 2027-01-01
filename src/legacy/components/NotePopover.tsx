@@ -23,6 +23,7 @@ import { NodeTasks } from './NodeTasks';
 import { AttachmentImage } from './AttachmentImage';
 import { CustomIconMark } from './CustomIconMark';
 import { VideoEmbedCard } from './VideoEmbedCard';
+import { SvgIconImage } from './CustomSvgIcon';
 
 interface NotePopoverProps {
   node: MindNode;
@@ -107,6 +108,7 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
               style={{ color: theme.text }}
               title={node.text}
             >
+              {node.customSvg && <span className="mr-1 inline-flex align-middle"><SvgIconImage svg={node.customSvg} size={13} /></span>}
               {node.customIcon && <span className="mr-1 inline-flex align-middle"><CustomIconMark icon={node.customIcon} size={13} /></span>}
               {!node.customIcon && node.icon && <span className="mr-1 inline-flex align-middle"><TaskIcon value={node.icon} size={13} color={accentColor} /></span>}
               {node.text}

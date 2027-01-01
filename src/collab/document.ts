@@ -3,6 +3,7 @@ import type { BranchColorId, NodeVideo } from '@/legacy/types/mindmap';
 import { COLOR_ORDER } from '@/legacy/types/mindmap';
 import { isSealed } from './crypto/envelope';
 import { MAP_KEYS, MAX_SEALED_BYTES } from './protocol';
+import { isCanonicalSvgIcon, SVG_ICON_MAX_BYTES } from './svg-icon';
 
 export const uuid = z.uuid();
 export const safeId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).refine((v) => !Object.hasOwn(Object.prototype, v) && v !== 'prototype');
@@ -31,6 +32,8 @@ const nodeSchema = z.looseObject({
   icon: z.string().max(80).optional(), customIcon: z.object({
     strokes: z.array(z.object({ points: z.array(z.tuple([z.number().min(-500).max(500), z.number().min(-500).max(500)])).max(1800), color: hex, width: z.number().min(.1).max(30) })).max(100),
   }).optional(),
+  // 8.2.7 §3: SVG-иконка из ИИ. Открыто — только канонический результат очистки (≤12 КБ); зашифровано — шифртекст.
+  customSvg: z.string().max(SVG_ICON_MAX_BYTES).refine(isCanonicalSvgIcon, 'Иконка не прошла проверку.').optional(), customSvgEnc: sealed(200_000).optional(),
   customIconEnc: sealed(3_000_000).optional(), videos: (z.union([z.array(z.json()).max(60), sealed(200_000)]) as unknown as z.ZodType<NodeVideo[]>).optional(),
   attachments: z.array(attachmentSchema).max(40).optional(),
   tasks: z.array(taskSchema).max(200).optional(), dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), assigneeId: z.uuid().optional(),

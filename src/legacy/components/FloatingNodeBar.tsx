@@ -30,6 +30,7 @@ import { IconPicker, type IconPick, type IconTarget } from './IconPicker';
 import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
 import { isPhoneNow } from '../utils/phoneLayout';
+import { SvgIconImage } from './CustomSvgIcon';
 
 interface FloatingNodeBarProps {
   node: MindNode;
@@ -128,7 +129,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
   const top = 98;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const barBottomHeight = expanded ? 150 : 64;
-  const popoverHeight = popover === 'icon' ? 408 : popover === 'status' ? 185 : 90;
+  const popoverHeight = popover === 'icon' ? 520 : popover === 'status' ? 185 : 90;
   const popoverWidth = popover === 'icon' ? 314 : popover === 'status' ? 192 : 184;
   const popoverLeft = Math.max(8, Math.min(vw - popoverWidth - 8, (vw - popoverWidth) / 2));
   const popoverTop = bottom
@@ -269,7 +270,9 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
               popover === 'icon' ? 'bg-sky-500/20' : ''
             }`}
           >
-            {node.customIcon ? (
+            {node.customSvg ? (
+              <SvgIconImage svg={node.customSvg} size={16} />
+            ) : node.customIcon ? (
               <svg viewBox="0 0 100 100" width="16" height="16" aria-label="Рисованная иконка">{node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</svg>
             ) : node.icon ? (
               <TaskIcon value={node.icon} size={14} />
@@ -431,7 +434,7 @@ export const FloatingNodeBar: React.FC<FloatingNodeBarProps> = ({
           )}
 
           {popover === 'icon' && (
-            <IconPicker value={node.icon} nodeText={node.text} targets={iconTargets} onSelectMany={onSetIconMany ? (picks) => { onSetIconMany(picks); setPopover('none'); } : undefined} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
+            <IconPicker value={node.icon} nodeText={node.text} nodeId={node.id} hasSvg={Boolean(node.customSvg)} targets={iconTargets} onSelectMany={onSetIconMany ? (picks) => { onSetIconMany(picks); setPopover('none'); } : undefined} theme={theme} onSelect={(icon) => { onSetIcon(icon); setPopover('none'); }} onDrawCustom={() => { setPopover('none'); onDrawIcon(); }} />
           )}
         </div>, document.body
       )}
