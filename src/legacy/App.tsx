@@ -63,6 +63,7 @@ import {
   TASK_STATUS_CYCLE,
   THEMES,
   uid,
+  SwayPrefs,
 } from './types/mindmap';
 import {
   computeFilterHighlight,
@@ -408,12 +409,12 @@ export function App() {
   const theme = THEMES[workspace.theme] ?? THEMES.europa;
   // Visual style is a personal preference stored per map in this browser; it is
   // never sent to collaborators. Only `layout` (spatial arrangement) is shared.
-  const [localStyle, setLocalStyle] = useState<Partial<MapAppearance>>({});
+  const [localStyle, setLocalStyle] = useState<Partial<MapAppearance & SwayPrefs>>({});
   useEffect(() => {
-    try { setLocalStyle(JSON.parse(deviceStore.getItem(`tentacles-style:${activeMap.id}`) || '{}') as Partial<MapAppearance>); }
+    try { setLocalStyle(JSON.parse(deviceStore.getItem(`tentacles-style:${activeMap.id}`) || '{}') as Partial<MapAppearance & SwayPrefs>); }
     catch { setLocalStyle({}); }
   }, [activeMap.id]);
-  const setStyle = useCallback((patch: Partial<MapAppearance>) => {
+  const setStyle = useCallback((patch: Partial<MapAppearance & SwayPrefs>) => {
     logEvent('info', 'app', 'style-change', Object.keys(patch).join(','));
     setLocalStyle((prev) => {
       const next = { ...prev, ...patch };

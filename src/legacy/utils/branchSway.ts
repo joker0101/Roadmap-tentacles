@@ -1,4 +1,4 @@
-import type { MapAppearance } from '../types/mindmap';
+import type { MapAppearance, SwayPrefs } from '../types/mindmap';
 
 /**
  * 8.2.7 §3: шевеление ветвей, настройки на ПК.
@@ -14,7 +14,7 @@ export interface SwayParams { speed: number; amp: number; always: boolean }
 const clamp2 = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(2, Math.max(0, value)) : fallback);
 
 /** speed и amp — множители 0…2 (1 = прежнее поведение). always — шевеление без выделения. */
-export function swayParams(appearance: Partial<MapAppearance>, phone = isPhoneUi()): SwayParams {
+export function swayParams(appearance: Partial<MapAppearance> & SwayPrefs, phone = isPhoneUi()): SwayParams {
   if (phone) return { speed: 1, amp: 1, always: false };
   return { speed: clamp2(appearance.branchSwaySpeed, 1), amp: clamp2(appearance.branchSwayAmp, 1), always: appearance.branchSwayAlways === true };
 }

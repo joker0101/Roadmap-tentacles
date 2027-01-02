@@ -1,5 +1,5 @@
 import { Check, LayoutTemplate, RotateCcw, Sparkles, X } from 'lucide-react';
-import { LayoutMode, MapAppearance, MapBackground, ThemeDef, ThemeId, THEMES, THEME_ORDER } from '../types/mindmap';
+import { LayoutMode, MapAppearance, MapBackground, ThemeDef, ThemeId, THEMES, THEME_ORDER, SwayPrefs } from '../types/mindmap';
 import { DEFAULT_APPEARANCE, MAP_LAYOUTS, MAP_PALETTES, MAP_STYLES } from '../utils/mapAppearance';
 import { BackgroundPicker } from './BackgroundPicker';
 import { MAP_BACKGROUNDS, BackgroundGallery } from './MapBackgrounds';
@@ -8,10 +8,10 @@ import { isPhoneUi } from '../utils/branchSway';
 
 interface Props {
   theme: ThemeDef;
-  appearance: MapAppearance;
+  appearance: MapAppearance & SwayPrefs;
   layoutMode: LayoutMode;
   onTheme: (id: ThemeId) => void;
-  onChange: (value: Partial<MapAppearance>) => void;
+  onChange: (value: Partial<MapAppearance & SwayPrefs>) => void;
   personalBackground?: MapBackground | null;
   /** Общий фон документа: галерея показывает его, даже когда у владельца включён личный фон. */
   sharedBackground?: MapBackground;

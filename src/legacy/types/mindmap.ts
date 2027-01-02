@@ -74,11 +74,15 @@ export interface MapAppearance {
   magnetic: boolean;
   /** Show image attachment thumbnails above each task. */
   thumbnails: boolean;
-  /** 8.2.7 §3 (ПК): скорость шевеления ветвей, множитель 0–2. */
+}
+
+/** 8.2.7: личные настройки шевеления ветвей (ПК). Не синхронизируются и не входят в карту. */
+export interface SwayPrefs {
+  /** скорость, множитель 0–2. */
   branchSwaySpeed?: number;
-  /** 8.2.7 §3 (ПК): амплитуда шевеления ветвей, множитель 0–2 (0 — статично). */
+  /** амплитуда, множитель 0–2 (0 — статично). */
   branchSwayAmp?: number;
-  /** 8.2.7 §3 (ПК): шевеление всегда, без выделения и наведения. */
+  /** шевеление всегда, без выделения и наведения. */
   branchSwayAlways?: boolean;
 }
 

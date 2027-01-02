@@ -133,15 +133,14 @@ export function guardChanges(changes: Delta[], base?: MindMapDoc): GuardResult {
     const afterHash = hash(JSON.stringify(change.after ?? null));
     if (stored[path] === afterHash) continue; // та же отложенная правка: ждём, пока человек её поменяет
     const probeWith = (c: Delta) => mutationSchema.safeParse(JSON.parse(JSON.stringify({ operationId: PROBE_ID, label: 'проверка', changes: [{ ...c, before: probeValue(c.scope, c.before), after: probeValue(c.scope, c.after) }] })));
+    // Прежнее значение (before) — служебное: у старых карт в нём бывают пустые ключи (null, в т.ч. снятые поля шевеления).
+    // Для оформления карты before всегда очищается от null/undefined: так легаси-правка не карантинится и не тащит мусор.
     let effective = change;
-    let result = probeWith(effective);
-    // Прежнее значение (before) — служебное: у старых карт в нём бывают пустые ключи (null), которых схема не принимает.
-    // Если после нормализации before проходит, а after валиден — отправляем с очищенным before, а не карантиним навсегда.
-    if (!result.success && change.scope === 'map' && change.key === 'appearance' && change.before && typeof change.before === 'object') {
+    if (change.scope === 'map' && change.key === 'appearance' && change.before && typeof change.before === 'object') {
       const cleaned = Object.fromEntries(Object.entries(change.before as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
-      const retry = probeWith({ ...change, before: cleaned });
-      if (retry.success) { effective = { ...change, before: cleaned }; result = retry; }
+      effective = { ...change, before: cleaned };
     }
+    let result = probeWith(effective);
     if (!result.success) {
       const why = result.error.issues[0]?.message ?? '';
       stored[path] = afterHash; dirty = true;
