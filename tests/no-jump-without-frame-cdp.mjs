@@ -1,4 +1,5 @@
 // 8.2.6 ТЗ-fixes пункт 1 (ПК, CDP): ветка не перескакивает на другие узлы без рамки слияния.
+// 8.2.7: критерий «без рамки» переопределён — вне зоны влияния соседи не двигаются; внутри зоны раздвигание плавное по весу.
 //  • Подход к чужому узлу на 15–30 px (вне тела): рамки слияния нет, соседи и их подзадачи не двигаются, родитель не меняется;
 //  • Указатель на теле узла: рамка слияния (magnet-ring) появляется на нём — и только тогда ветка подвешивается к нему.
 import { assert, done, owner, randomUUID, user } from './lib-806.mjs';
@@ -40,14 +41,24 @@ const before2 = await worldPos();
 // Путь справа от стека: по пути указатель не проходит близко к телу «Подзадачи А» (иначе — прикрепление по дороге).
 const farRight = { x: approach.x + 140, y: start.y };
 const legs = [farRight, approach];
+// 8.2.7 · критерий «без рамки» (решение владельца): вне зоны влияния сосед не двигается (≤0.5 px).
+// Зона влияния — вне коридора и дальше допуска 8 экр. px от тела узла «Подзадача А». Проверка — на каждом кадре пути.
+const zoneDistance = (pt) => Math.hypot(Math.max(A.x - pt.x, 0, pt.x - (A.x + A.w)), Math.max(A.y - pt.y, 0, pt.y - (A.y + A.h)));
+let outsideFrames = 0;
 let from = start;
 for (const to of legs) for (let i = 1; i <= 24; i += 1) {
-  await page.mouse.move(Math.round(from.x + (to.x - from.x) * i / 24), Math.round(from.y + (to.y - from.y) * i / 24));
+  const pt = { x: Math.round(from.x + (to.x - from.x) * i / 24), y: Math.round(from.y + (to.y - from.y) * i / 24) };
+  await page.mouse.move(pt.x, pt.y);
   await pause(16);
-  // Во время пути рамка не должна появляться, пока указатель вне тела (проверяем на каждом шаге в конце пути — см. ниже).
+  if (zoneDistance(pt) > 9) {
+    outsideFrames += 1;
+    const now = await worldPos();
+    for (const id of ['p', 'a', 'b']) assert.ok(Math.hypot(now[id].x - before2[id].x, now[id].y - before2[id].y) <= 0.5, `${id} сдвинулся вне зоны влияния на кадре ${i}: ${JSON.stringify(before2[id])} → ${JSON.stringify(now[id])}`);
+  }
 }
+assert.ok(outsideFrames >= 20, `вне зоны проверено кадров: ${outsideFrames}`);
 await pause(200);
-// 1) Вне тела: рамки нет, соседи на месте, родитель не меняется.
+// 1) Вне зоны влияния: рамки нет, соседи на месте (проверено на каждом кадре), родитель не меняется.
 assert.equal(await ringOn(), false, 'рамка слияния появилась вне тела узла');
 const mid = await worldPos();
 for (const id of ['p', 'a', 'b']) assert.ok(Math.hypot(mid[id].x - before2[id].x, mid[id].y - before2[id].y) <= 0.5, `${id} сдвинулся без рамки: ${JSON.stringify(before2[id])} → ${JSON.stringify(mid[id])}`);
@@ -67,4 +78,4 @@ assert.equal(await ringOn(), true, 'на теле узла рамка слиян
 await page.mouse.up(); await pause(900);
 assert.equal(await parentOf('x'), 'a', 'на теле узла ветка не подвесилась');
 
-await finish('ПК: ветка не перескакивает на соседние узлы без рамки слияния; рамка появляется на теле узла, и только тогда ветка подвешивается.', done);
+await finish('ПК: вне зоны влияния (коридор и допуск 8 px от тела) соседи не двигаются (≤0.5 px на каждом кадре); на теле узла рамка появляется, и только тогда ветка подвешивается.', done);

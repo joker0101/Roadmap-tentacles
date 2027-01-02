@@ -50,6 +50,33 @@ function corridorRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string
   return out;
 }
 
+/** 8.2.7 · полоса колонки: поперечный диапазон и путь между крайними братьями каждого родителя-колонки. */
+function columnBandRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string): CorridorRect[] {
+  if (!map.nodes[dragId]) return [];
+  const dragged = map.nodes[dragId];
+  const out: CorridorRect[] = [];
+  for (const pid of Object.values(map.nodes).filter((n) => n.children.length >= 2).map((n) => n.id)) {
+    if (isDescendant(map.nodes, dragId, pid) || pid === dragId) continue;
+    const kids = map.nodes[pid].children.filter((k) => k !== dragId && layout.nodes[k]);
+    if (kids.length < 2) continue;
+    const isRoot = pid === map.rootId;
+    const side = dragged.side ?? 'right';
+    const cands = (isRoot ? kids.filter((k) => (map.nodes[k].side ?? 'right') === side) : kids).map((k) => layout.nodes[k]);
+    if (cands.length < 2) continue;
+    const cen = (n: LayoutNode, axis: 'x' | 'y') => n[axis] + (axis === 'x' ? n.width : n.height) / 2;
+    const spread = (axis: 'x' | 'y') => { const v = cands.map((n) => cen(n, axis)); return Math.max(...v) - Math.min(...v); };
+    const axis: 'x' | 'y' = spread('x') > spread('y') ? 'x' : 'y';
+    const cross: 'x' | 'y' = axis === 'x' ? 'y' : 'x';
+    const size = (n: LayoutNode, k: 'x' | 'y') => (k === 'x' ? n.width : n.height);
+    const a0 = Math.min(...cands.map((n) => n[axis])), a1 = Math.max(...cands.map((n) => n[axis] + size(n, axis)));
+    const c0 = Math.min(...cands.map((n) => n[cross])), c1 = Math.max(...cands.map((n) => n[cross] + size(n, cross)));
+    out.push(axis === 'y' ? { pid, axis, x0: c0, x1: c1, y0: a0, y1: a1 } : { pid, axis, x0: a0, x1: a1, y0: c0, y1: c1 });
+  }
+  return out;
+}
+
+const inRect = (p: { x: number; y: number }, r: CorridorRect) => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+
 function rectDistance(p: { x: number; y: number }, r: CorridorRect) {
   return Math.hypot(Math.max(r.x0 - p.x, 0, p.x - r.x1), Math.max(r.y0 - p.y, 0, p.y - r.y1));
 }
@@ -129,6 +156,8 @@ function rectGap(a: { x: number; y: number; width: number; height: number }, n: 
  *  Проход мимо узла (зазор больше порога) цель не захватывает; нет цели — null. */
 /** 8.2.6 пакет 2 · п.3: мышь — 8 экранных px от границы тела, касание — 20 px. Без «липкого» радиуса. */
 export const TARGET_REACH_PX = { mouse: 8, touch: 20 };
+/** 8.2.7 · компенсация пальца: у касания зона веса 1 — тело, расширенное на 6 экр. px. Мышь — строго тело. */
+export const TOUCH_PAD_PX = 6;
 
 function distanceToBody(p: { x: number; y: number }, n: LayoutNode) {
   const dx = Math.max(n.x - p.x, 0, p.x - (n.x + n.width));
@@ -182,24 +211,29 @@ export function magnetModes(
     if (w > wIns) { wIns = w; ins = r.pid; }
   }
   if (wIns === 0) ins = null;
-  // 2) Прикрепление (тело в допуске).
+  // 2) Прикрепление. Касание: зона веса 1 расширена на TOUCH_PAD_PX (компенсация пальца); допуск — reach.
+  const pad = touch ? TOUCH_PAD_PX / zoom : 0;
   const eligible = (id: string) => !!layout.nodes[id] && id !== dragId && !isDescendant(map.nodes, dragId, id) && map.nodes[id]?.kind !== 'sticker';
-  let att: string | null = null, dAtt = Infinity;
-  const inside = layout.list.filter((n) => eligible(n.id) && distanceToBody(pointer, n) === 0);
+  const dRaw = (id: string) => distanceToBody(pointer, layout.nodes[id]);
+  const dEff = (id: string) => Math.max(0, dRaw(id) - pad);
+  let att: string | null = null, dEffAtt = Infinity;
+  const inside = layout.list.filter((n) => eligible(n.id) && dEff(n.id) === 0);
   if (inside.length) {
     att = (inside.find((n) => n.id === previous) ?? inside[0]).id;
-    dAtt = 0;
-  } else if (previous && eligible(previous) && distanceToBody(pointer, layout.nodes[previous]) <= reach) {
-    att = previous; dAtt = distanceToBody(pointer, layout.nodes[previous]);
+    dEffAtt = 0;
+  } else if (previous && eligible(previous) && dRaw(previous) <= reach) {
+    att = previous; dEffAtt = dEff(previous);
   } else {
     for (const n of layout.list) {
-      if (!eligible(n.id)) continue;
-      const d = distanceToBody(pointer, n);
-      if (d <= reach && d < dAtt) { att = n.id; dAtt = d; }
+      if (!eligible(n.id) || dRaw(n.id) > reach) continue;
+      const d = dEff(n.id);
+      if (d < dEffAtt) { att = n.id; dEffAtt = d; }
     }
   }
-  // Решение владельца (ramp): вес прикрепления 1 у тела → 0 на границе допуска (мышь 8 / касание 20 экр. px), умножен на (1 − wIns).
-  const wAtt = att ? clamp01(1 - dAtt / reach) * (1 - wIns) : 0;
+  // Решение владельца (ramp): вес 1 у тела → 0 на допуске, умножен на (1 − wIns).
+  let wAtt = att ? clamp01(1 - dEffAtt / (reach - pad)) * (1 - wIns) : 0;
+  // 8.2.7 · вход в колонку: в полосе колонки (поперёк и между крайними братьями) частичного прикрепления нет — только вставка или полный вес у тела.
+  if (att && columnBandRects(map, layout, dragId).some((r) => inRect(pointer, r)) && wAtt < 1) wAtt = 0;
   // Отпускание — только цель с весом 1 (внутри тела или внутри коридора).
   const targetId = wIns === 1 ? ins : wAtt === 1 ? att : null;
   return {

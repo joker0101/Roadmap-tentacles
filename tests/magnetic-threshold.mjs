@@ -25,6 +25,10 @@ assert.equal(magnet(at(6), false), null, 'мышь: 6 px от тела — от�
 assert.equal(magnet(at(12), false), null, 'мышь: 12 px — за порогом 8 px, цели нет');
 
 assert.equal(magnet(at(25), true), null, 'касание: 25 px — за порогом, цели нет');
+// 8.2.7 · компенсация пальца: касание — тело +6 экр. px зона веса 1; мышь — строго тело.
+assert.equal(magnet(at(4), true), 'T', 'касание: 4 px от тела — цель (компенсация 6 px)');
+assert.equal(magnet(at(10), true), null, 'касание: 10 px — за компенсацией, отпускание цели нет');
+assert.equal(magnet(at(1), false), null, 'мышь: 1 px от тела — цели нет (без расширения)');
 assert.equal(magnet(at(6), false, 'T'), null, 'удержание: отпускание у края поля цели не даёт (ramp)');
 assert.equal(magnetModes(map, layout, 'X', at(6), 1, 'T', false).att, 'T', 'удержание внутри поля держит в превью');
 assert.equal(magnetModes(map, layout, 'X', at(12), 1, 'T', false).att, null, 'удержание кончается на границе поля (8 px), без липкого радиуса');
