@@ -1,5 +1,6 @@
 'use client';
 
+import { logEvent } from './app-log';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BackupsTab, JournalTab, LogTab } from './SafetyTabs';
@@ -411,7 +412,7 @@ function DevicesTab({ run }: { run: Run }) {
         </div>)}
       </div>
     </div>
-    <button type="button" className={`${secondary} w-full text-rose-300`} onClick={() => { void (async () => { if (!(await confirmAction({ text: 'Выйти из аккаунта на этом устройстве? Ключи и копии карт с сервера будут убраны из браузера. Карты, которые не успели сохраниться на сервере, появятся снова после входа в этот аккаунт.', confirmText: 'Выйти' }))) return; await run(async () => { await new Promise<void>((done) => { window.dispatchEvent(new CustomEvent('tentacles:sync-now', { detail: { done } })); setTimeout(done, 15_000); }); await clearSyncedMaps(); await api('auth/logout', { method: 'POST' }); await forgetKeysOnDevice(); try { sessionStorage.removeItem('tentacles_editor_session'); } catch { /* недоступно */ } window.location.reload(); }); })(); }}>
+    <button type="button" className={`${secondary} w-full text-rose-300`} onClick={() => { logEvent('info', 'app', 'logout'); void (async () => { if (!(await confirmAction({ text: 'Выйти из аккаунта на этом устройстве? Ключи и копии карт с сервера будут убраны из браузера. Карты, которые не успели сохраниться на сервере, появятся снова после входа в этот аккаунт.', confirmText: 'Выйти' }))) return; await run(async () => { await new Promise<void>((done) => { window.dispatchEvent(new CustomEvent('tentacles:sync-now', { detail: { done } })); setTimeout(done, 15_000); }); await clearSyncedMaps(); await api('auth/logout', { method: 'POST' }); await forgetKeysOnDevice(); try { sessionStorage.removeItem('tentacles_editor_session'); } catch { /* недоступно */ } window.location.reload(); }); })(); }}>
       <LogOut size={14} />Выйти на этом устройстве
     </button>
   </div>;

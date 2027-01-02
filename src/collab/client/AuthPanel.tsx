@@ -1,5 +1,6 @@
 'use client';
 
+import { logEvent } from './app-log';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Crown, Eye, EyeOff, LoaderCircle, LogIn, Mail, QrCode, ShieldQuestion, UserPlus } from 'lucide-react';
 import type { Directory, InviteRole } from '../protocol';
@@ -93,6 +94,8 @@ export function AuthPanel({ inviteToken, inviteInfo, accent = '#818cf8', isDark 
   };
 
   const submitLogin = (e: FormEvent) => { e.preventDefault(); void run(async () => {
+    logEvent('info', 'app', 'login');
+    logEvent('info', 'app', 'login');
     await finish(await api<AuthResult>('auth/login', sendJson('POST', { login, password, inviteToken: inviteToken || undefined })), undefined, password);
   }); };
 

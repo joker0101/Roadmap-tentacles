@@ -4,7 +4,7 @@
  * и сообщение без цитат (кавычечные фрагменты заменяются на «…») и не длиннее 160 символов.
  */
 export type AppLogLevel = 'info' | 'warn' | 'error';
-export type AppLogSource = 'runtime' | 'sync' | 'ai' | 'save' | '3d';
+export type AppLogSource = 'runtime' | 'sync' | 'ai' | 'save' | '3d' | 'app';
 export interface AppLogEntry { t: string; level: AppLogLevel; source: AppLogSource; code: string; msg: string }
 
 const KEY = 'tentacles-app-log-v1';

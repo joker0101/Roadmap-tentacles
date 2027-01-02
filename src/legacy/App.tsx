@@ -157,6 +157,7 @@ import { Confetti } from './components/Confetti';
 import { useProjectParty } from './utils/useProjectParty';
 import { ProjectSummary } from './components/ProjectSummary';
 import { resolveCollisions } from './utils/collisionLayout';
+import { logEvent } from '@/collab/client/app-log';
 
 interface ToastState {
   id: number;
@@ -413,6 +414,7 @@ export function App() {
     catch { setLocalStyle({}); }
   }, [activeMap.id]);
   const setStyle = useCallback((patch: Partial<MapAppearance>) => {
+    logEvent('info', 'app', 'style-change', Object.keys(patch).join(','));
     setLocalStyle((prev) => {
       const next = { ...prev, ...patch };
       try { deviceStore.setItem(`tentacles-style:${activeMap.id}`, JSON.stringify(next)); } catch { /* private mode */ }
@@ -1005,6 +1007,7 @@ export function App() {
     ? selectionIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined), [selectionIds, activeMap]);
   /** Иконки для нескольких узлов — одна правка карты (один Ctrl+Z). */
   const patchIcons = useCallback((picks: IconPick[]) => {
+    logEvent('info', 'app', 'icon-set', picks.length > 1 ? `узлов: ${picks.length}` : '');
     const allowed = picks.filter((p) => ensureUnlocked(p.id));
     if (!allowed.length) return;
     // 8.2.7 §2: звук только если иконка реально сменилась.
@@ -1163,6 +1166,7 @@ export function App() {
   /** «Добавить центр»: independent project/subproject on this map. */
   const createCenterAtPoint = useCallback(
     async (world: { x: number; y: number }, files: File[] = [], text = 'Новый центр') => {
+    logEvent('info', 'app', 'center-add');
       const res = addCenter(activeMap, text, { x: world.x, y: world.y });
       let next = res.map;
       const added = [];
@@ -1186,6 +1190,7 @@ export function App() {
   /** Create a root-level task at a world position (right-click menu / Ctrl+V on empty space). */
   const createTaskAtPoint = useCallback(
     async (world: { x: number; y: number }, files: File[] = [], text = 'Новая задача', videos: VideoLink[] = []) => {
+    logEvent('info', 'app', 'node-add-canvas');
       const rootLayout = layout.nodes[activeMap.rootId];
       const side: NodeSide = rootLayout && world.x < rootLayout.x + rootLayout.width / 2 ? 'left' : 'right';
       const res = addChildNode(activeMap, activeMap.rootId, { side, text });
@@ -1226,6 +1231,7 @@ export function App() {
 
   const handleAddChild = useCallback(
     (parentId: string, side?: NodeSide) => {
+    logEvent('info', 'app', 'node-add-child');
       const res = addChildNode(activeMap, parentId, { side });
       if (res.map === activeMap) {
         // «+» на узле последнего уровня ничего не создаёт, и говорим почему.
@@ -1245,6 +1251,7 @@ export function App() {
 
   const handleAddSibling = useCallback(
     (nodeId: string, position: 'before' | 'after' = 'after') => {
+    logEvent('info', 'app', 'node-add-sibling');
       const res = addSiblingNode(activeMap, nodeId, position);
       if (res.map === activeMap) return;
       playSound('sibling');
@@ -1330,6 +1337,7 @@ export function App() {
 
   const handleDeleteNode = useCallback(
     (id: string) => {
+    logEvent('info', 'app', 'node-delete');
       if (id === activeMap.rootId) return;
       const target = activeMap.nodes[id];
       if (!target) return;
@@ -1358,6 +1366,7 @@ export function App() {
 
   const handleDuplicateNode = useCallback(
     (id: string) => {
+    logEvent('info', 'app', 'node-duplicate');
       if (id === activeMap.rootId) return;
       const res = duplicateNodeSubtree(activeMap, id);
       if (res.map === activeMap) return;
@@ -1370,6 +1379,7 @@ export function App() {
 
   const handlePlaceNode = useCallback(
     (id: string, position: { x: number; y: number }, targetId: string | null, side?: NodeSide, motion?: { x: number; y: number }) => {
+    logEvent('info', 'app', 'node-move');
       if (!ensureUnlocked(id)) return;
       playSound('drop');
       updateActiveMap((m) => placeDraggedNode(m, id, position, targetId, side, motion), true);
@@ -1379,6 +1389,7 @@ export function App() {
 
   const handleFlipSide = useCallback(
     (id: string) => {
+    logEvent('info', 'app', 'node-flip-side');
       const n = activeMap.nodes[id];
       if (!n?.parentId || activeMap.nodes[n.parentId]?.parentId !== null) return;
       patchNode(id, { side: n.side === 'left' ? 'right' : 'left' }, true);
@@ -1443,11 +1454,13 @@ export function App() {
   // 8.2.7 п.1: сторона ветви (`side`) хранится в узле. Дерево вправо пишет в неё 'right' при перетаскивании,
   // и без сброса «В обе стороны» все ветви оставались справа. Возврат сбрасывает сторону: ветви снова чередуются.
   const toggleLayout = useCallback(() => {
+    logEvent('info', 'app', 'layout-change');
     pendingFitRef.current = true;
     playSound('toggle');
     updateActiveMap((m) => layoutWith(m, getLayoutMode(m) === 'balanced' ? 'right' : 'balanced'));
   }, [updateActiveMap]);
   const setLayout = useCallback((mode: LayoutMode) => {
+    logEvent('info', 'app', 'layout-change', mode);
     pendingFitRef.current = true;
     playSound('toggle');
     updateActiveMap((m) => layoutWith(m, mode), true);
