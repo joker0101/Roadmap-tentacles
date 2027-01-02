@@ -56,26 +56,35 @@ await page.waitForFunction(() => document.querySelector('[data-testid="survey-ca
 await page.evaluate(() => [...document.querySelectorAll('[data-testid="survey-card"] button')].find((b) => b.innerText.includes('Пройти анкету')).click());
 await page.waitForSelector('[data-testid="survey-modal"]', { visible: true, timeout: 10_000 });
 
-// 4. Валидация: именная без почты — сообщение, анонимная без текста — сообщение.
+// 4. Валидация: пустая именная форма — сообщение про имя; под обязательными вопросами — ошибки.
 await page.evaluate(() => document.querySelector('input[name="survey-mode"][value="named"]').click());
-await page.evaluate(() => {
-  // Поле React-компонента: меняем значение через нативный сеттер, иначе состояние не обновится.
-  const el = document.querySelector('[data-testid="survey-modal"] textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Нравится, как работает карта');
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-});
-// Нет имени и почты: отправка должна сказать, что нужно указать имя.
 await page.evaluate(() => document.querySelector('[data-testid="survey-modal"] form').requestSubmit());
-await page.waitForFunction(() => document.querySelector('[role="alert"]')?.innerText.includes('Укажите имя'), { timeout: 5000 });
+await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((e) => e.innerText.includes('Укажите имя')), { timeout: 5000 });
+await page.waitForSelector('[data-testid="survey-error-q1"]', { timeout: 5000 });
+await page.waitForSelector('[data-testid="survey-error-q11"]', { timeout: 5000 });
 
-// 5. Именная с почтой (валидной) — благодарность с открыткой.
+// 5. Полная анкета: имя, почта, 11 вопросов (обязательные — 1, 2, 3, 9, 11) — открытка с осьминогом.
 const typeInto = (label, value) => page.evaluate((l, v) => {
   const el = document.querySelector(`[data-testid="survey-modal"] input[aria-label="${l}"]`);
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   setter.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true }));
 }, label, value);
+const typeArea = (label, value) => page.evaluate((l, v) => {
+  const el = document.querySelector(`[data-testid="survey-modal"] textarea[aria-label="${l}"]`);
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, v);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}, label, value);
+const clickChoice = (label) => page.evaluate((l) => {
+  const lab = [...document.querySelectorAll('[data-testid="survey-modal"] label')].find((x) => x.innerText.trim() === l);
+  lab.querySelector('input').click();
+}, label);
 await typeInto('Имя', 'Анна');
 await typeInto('Почта', 'anna@example.com');
+await clickChoice('4');
+await clickChoice('Карты и холст');
+await clickChoice('Быстро');
+await typeArea('Что нравится', 'Нравится, как работает карта');
+await typeArea('Главная хотелка', 'Тёмная тема и быстрые шаблоны');
 await page.evaluate(() => document.querySelector('[data-testid="survey-modal"] form').requestSubmit());
 await page.waitForSelector('[data-testid="survey-thanks"]', { visible: true, timeout: 15_000 });
 const thanks = await page.evaluate(() => {

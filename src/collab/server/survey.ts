@@ -11,6 +11,7 @@ import { db } from '@/db';
 import { profiles, surveyResponses } from '@/db/schema';
 import type { Profile } from '../protocol';
 import { ApiError } from './http';
+import { answerRows, answerSummary, surveyAnswersSchema, type SurveyAnswers } from '../survey-questions';
 import { decryptEmail, encryptEmail } from './accounts';
 import { enqueueMail, smtpConfigured } from './mail-queue';
 import { surveyOwnerMail, surveyThanksMail } from './mail-templates';
@@ -21,15 +22,20 @@ export const SURVEY_NAME_MAX = 60;
 export const SURVEY_TEXT_MAX = 2000;
 const SUBMITS_PER_HOUR = 5;
 
+// 8.2.7 §6: новая форма — answers (11 вопросов). Старая форма (только text) принимается, пока есть старые клиенты.
+const legacyText = z.string().trim().max(SURVEY_TEXT_MAX);
 export const surveySchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('anonymous'), text: z.string().trim().min(1).max(SURVEY_TEXT_MAX) }),
+  z.object({ mode: z.literal('anonymous'), text: legacyText.default(''), answers: surveyAnswersSchema.optional() }),
   z.object({
     mode: z.literal('named'),
     name: z.string().trim().min(1, 'Укажите имя.').max(SURVEY_NAME_MAX),
     email: z.email('Укажите почту в формате name@example.com.').max(254),
-    text: z.string().trim().min(1).max(SURVEY_TEXT_MAX),
+    text: legacyText.default(''),
+    answers: surveyAnswersSchema.optional(),
   }),
-]);
+]).superRefine((b, ctx) => {
+  if (!b.answers && !b.text) ctx.addIssue({ code: 'custom', path: ['text'], message: 'Напишите хотя бы пару слов.' });
+});
 export type SurveyInput = z.infer<typeof surveySchema>;
 
 // Ограничение частоты — в памяти процесса, без записи в БД (у анонимных анкет нет profileId).
@@ -56,7 +62,8 @@ export async function submitSurvey(actor: Profile, body: SurveyInput) {
     profileId: named ? actor.id : null,
     name: named ? body.name : null,
     emailEnc: named ? encryptEmail(body.email) : null,
-    text: body.text,
+    text: body.text ?? '',
+    answers: body.answers ?? null,
   }).returning({ id: surveyResponses.id, createdAt: surveyResponses.createdAt });
 
   let thanked = false;
@@ -80,6 +87,8 @@ const view = (r: typeof surveyResponses.$inferSelect) => ({
   email: r.emailEnc ? decryptEmail(r.emailEnc) : null,
   createdAt: r.createdAt.toISOString(),
   seen: r.seenByOwner,
+  ...answerSummary(r.answers as Partial<SurveyAnswers> | null),
+  hasAnswers: Boolean(r.answers),
 });
 
 /** Список без текста: имя/почта или «Анонимно», дата. Только владелец. */
@@ -95,7 +104,8 @@ export async function getSurvey(actorId: string, id: string) {
   const [row] = await db.select().from(surveyResponses).where(eq(surveyResponses.id, id));
   if (!row) throw new ApiError(404, 'Анкета не найдена.');
   if (!row.seenByOwner) await db.update(surveyResponses).set({ seenByOwner: true }).where(eq(surveyResponses.id, id));
-  return { ...view({ ...row, seenByOwner: true }), text: row.text };
+  const answers = (row.answers ?? null) as Partial<SurveyAnswers> | null;
+  return { ...view({ ...row, seenByOwner: true }), text: row.text, answers, rows: answers ? answerRows(answers) : null };
 }
 
 const SURVEY_SYSTEM = 'Ты помогаешь владельцу приложения ТЕНТАКЛИ разобрать ответы пользователей. Отвечай на русском, кратко. '
@@ -105,9 +115,14 @@ const SURVEY_SYSTEM = 'Ты помогаешь владельцу приложе
 export async function analyzeSurveys(req: Request, actor: Profile, consent: boolean) {
   await requireAdmin(actor.id);
   if (!consent) throw new ApiError(400, 'Нужно согласие: тексты анкет отправятся в локальную модель ИИ на этом сервере.');
-  const rows = await db.select({ text: surveyResponses.text }).from(surveyResponses).orderBy(desc(surveyResponses.createdAt)).limit(100);
+  const rows = await db.select({ text: surveyResponses.text, answers: surveyResponses.answers }).from(surveyResponses).orderBy(desc(surveyResponses.createdAt)).limit(100);
   if (!rows.length) throw new ApiError(400, 'Анкет пока нет.');
-  const prompt = rows.map((r, i) => `Анкета ${i + 1}: ${r.text}`).join('\n\n');
+  // 8.2.7 §6: ИИ получает структуру ответов (вопрос — ответ); старые анкеты без ответов — текстом.
+  const prompt = rows.map((r, i) => {
+    const a = r.answers as Partial<SurveyAnswers> | null;
+    if (!a) return `Анкета ${i + 1} (текст): ${r.text}`;
+    return `Анкета ${i + 1}:\n${answerRows(a).map((x) => `${x.q}: ${x.a}`).join('\n')}${r.text ? `\nДополнительно: ${r.text}` : ''}`;
+  }).join('\n\n');
   return runAi(req, actor, 'survey', {
     kind: 'generate', purpose: 'survey', content: true, batch: 'survey-analysis', stream: true,
     system: SURVEY_SYSTEM,

@@ -1,17 +1,21 @@
 'use client';
 
 /**
- * 8.2.7 · Анкета «Помогите автору улучшить проект».
- *  — SurveyHost: показывает окно один раз на устройстве (флаг в localStorage); закрытие без отправки — тоже «один раз»;
+ * 8.2.7 · Анкета «Помогите автору улучшить проект» (11 вопросов).
+ *  — SurveyHost: показывает окно один раз на устройстве (флаг в localStorage); закрытие без отправки — тоже «однажды»;
  *    повторно — кнопкой «Помогите автору улучшить проект» в кабинете (вкладка «Поддержка»).
- *  — SurveysAdmin: список анкет для владельца, полный текст и «Анализ с ИИ» (только с явным согласием).
+ *  — SurveysAdmin: список анкет (оценка и хотелка), вопросы и ответы по порядку, «Анализ с ИИ» (только с согласием).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Send, Sparkles, X } from 'lucide-react';
 import { api, sendJson } from './api';
 import { rawFetch } from './raw-api';
 import { OCTOPUS_SVG } from '../survey-postcard';
+import {
+  AI_USEFUL, DEVICE, ENCRYPTION, LIMITS, MISSING, MOST_USED, SPEED, answerRows, surveyAnswersSchema,
+} from '../survey-questions';
 import { playSound } from '../../legacy/utils/sound';
+import { logEvent } from './app-log';
 
 const SEEN_KEY = 'tentacles-survey-v1';
 const OPEN_EVENT = 'tentacles:survey-open';
@@ -55,17 +59,92 @@ export function SurveyHost() {
   return open ? <SurveyModal onClose={() => setOpen(false)} /> : null;
 }
 
+/** Черновик формы: строки и массивы, как их вводит пользователь. */
+interface Draft {
+  q1_rating: number | null;
+  q2_most_used: string[];
+  q3_speed: string;
+  q4_likes: string;
+  q5_annoys: string;
+  q6_missing: string[];
+  q6_other: string;
+  q7_ai: string;
+  q7_improve: string;
+  q8_encryption: string;
+  q9_device: string;
+  q10_report_errors: boolean | null;
+  q11_wish: string;
+}
+
+/** Предзаполнение устройства: телефон — по узкому экрану и тач-вводу; пользователь может поменять. */
+function guessDevice(): string {
+  try {
+    const phone = window.matchMedia('(max-width: 768px)').matches && window.matchMedia('(pointer: coarse)').matches;
+    return phone ? 'phone' : 'pc';
+  } catch { return 'pc'; }
+}
+
+const emptyDraft = (): Draft => ({
+  q1_rating: null, q2_most_used: [], q3_speed: '', q4_likes: '', q5_annoys: '', q6_missing: [], q6_other: '',
+  q7_ai: '', q7_improve: '', q8_encryption: '', q9_device: guessDevice(), q10_report_errors: null, q11_wish: '',
+});
+
+/** Ошибки под полями: берём из общей схемы (те же правила, что на сервере). */
+function fieldErrors(d: Draft): Record<string, string> {
+  const parsed = surveyAnswersSchema.safeParse({
+    ...d,
+    q1_rating: d.q1_rating ?? undefined,
+    q3_speed: d.q3_speed || undefined,
+    q7_ai: d.q7_ai || undefined,
+    q8_encryption: d.q8_encryption || undefined,
+    q10_report_errors: d.q10_report_errors ?? undefined,
+  });
+  if (parsed.success) return {};
+  const out: Record<string, string> = {};
+  for (const issue of parsed.error.issues) {
+    const key = String(issue.path[0] ?? '');
+    if (key && !out[key]) out[key] = issue.message;
+  }
+  return out;
+}
+
+function Question({ n, title, required, error, children }: { n: number; title: string; required?: boolean; error?: string; children: React.ReactNode }) {
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-[12.5px] font-semibold text-slate-100">{n}. {title}{required && <span className="text-rose-300"> *</span>}</legend>
+      {children}
+      {error && <p role="alert" className="text-[11.5px] text-rose-300" data-testid={`survey-error-q${n}`}>{error}</p>}
+    </fieldset>
+  );
+}
+
+function Choice({ name, checked, onChange, label, type = 'radio' }: { name: string; checked: boolean; onChange: () => void; label: string; type?: 'radio' | 'checkbox' }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/12 px-3 py-1.5 text-[12.5px]">
+      <input type={type} name={name} checked={checked} onChange={onChange} />{label}
+    </label>
+  );
+}
+
 export function SurveyModal({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<'named' | 'anonymous'>('anonymous');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [text, setText] = useState('');
+  const [d, setD] = useState<Draft>(emptyDraft);
+  const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState<{ thanked: boolean } | null>(null);
 
-  const validate = (): string => {
-    if (!text.trim()) return 'Напишите хотя бы пару слов.';
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  const toggle = (k: 'q2_most_used' | 'q6_missing', id: string) => setD((x) => ({
+    ...x, [k]: x[k].includes(id) ? x[k].filter((v) => v !== id) : [...x[k], id],
+  }));
+  const errs = fieldErrors(d);
+  const shownErr = (k: string) => (shown ? errs[k] : undefined);
+
+  const validateContact = (): string => {
     if (text.length > TEXT_MAX) return `Текст не длиннее ${TEXT_MAX} знаков.`;
     if (mode === 'named') {
       if (!name.trim()) return 'Укажите имя.';
@@ -77,38 +156,47 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const problem = validate();
-    if (problem) { setError(problem); return; }
+    setShown(true);
+    const contact = validateContact();
+    const answerErrors = fieldErrors(d);
+    if (contact || Object.keys(answerErrors).length) { setError(contact || 'Проверьте отмеченные вопросы.'); return; }
     setBusy(true); setError('');
     try {
+      const parsed = surveyAnswersSchema.parse({
+        ...d,
+        q1_rating: d.q1_rating, q3_speed: d.q3_speed, q7_ai: d.q7_ai || undefined, q8_encryption: d.q8_encryption || undefined,
+        q10_report_errors: d.q10_report_errors ?? undefined,
+      });
       const body = mode === 'named'
-        ? { mode, name: name.trim(), email: email.trim(), text: text.trim() }
-        : { mode, text: text.trim() };
+        ? { mode, name: name.trim(), email: email.trim(), text: text.trim(), answers: parsed }
+        : { mode, text: text.trim(), answers: parsed };
       const res = await api<{ id: string; thanked: boolean }>('support/survey', sendJson('POST', body));
       setSent({ thanked: res.thanked });
       playSound('thanks');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не получилось отправить. Попробуйте ещё раз.');
+      const msg = err instanceof Error ? err.message : 'Не получилось отправить. Попробуйте ещё раз.';
+      logEvent('error', 'save', 'survey-submit', msg);
+      setError(msg);
     } finally { setBusy(false); }
   };
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="survey-title" data-testid="survey-modal"
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="relative w-full max-w-md rounded-2xl border border-white/12 bg-slate-900 p-5 text-slate-100 shadow-2xl">
+      <div className="relative max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/12 bg-slate-900 p-5 text-slate-100 shadow-2xl">
         <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute right-3 top-3 rounded-lg p-1 text-slate-400 hover:bg-white/10"><X size={16} /></button>
         {sent ? (
           <div className="space-y-3 text-center" data-testid="survey-thanks">
-            <div className="mx-auto w-[150px]" dangerouslySetInnerHTML={{ __html: OCTOPUS_SVG }} />
+            <div className="mx-auto w-[160px]" dangerouslySetInnerHTML={{ __html: OCTOPUS_SVG }} />
             <h2 className="text-[16px] font-bold">Спасибо!</h2>
             <p className="text-[12.5px] text-slate-300">Ваш ответ получит владелец и учтёт его в развитии ТЕНТАКЛИ.</p>
             {sent.thanked && <p className="text-[12px] text-slate-400">Открытка отправлена на указанную почту.</p>}
             <button type="button" className={primary} onClick={onClose}>Закрыть</button>
           </div>
         ) : (
-          <form className="space-y-3" onSubmit={submit} noValidate>
+          <form className="space-y-4" onSubmit={submit} noValidate>
             <h2 id="survey-title" className="pr-6 text-[16px] font-bold">Помогите автору улучшить проект</h2>
-            <p className="text-[12px] text-slate-400">Что нравится, чего не хватает, что раздражает? Можно анонимно.</p>
+            <p className="text-[12px] text-slate-400">11 коротких вопросов. Поля со звёздочкой обязательны. Можно анонимно.</p>
             <fieldset className="flex gap-2 text-[12.5px]">
               <legend className="sr-only">Как подписать ответ</legend>
               <label className="flex flex-1 cursor-pointer items-center gap-2 rounded-xl border border-white/12 px-3 py-2">
@@ -124,8 +212,78 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
               <p className="text-[11px] text-slate-500">Почта нужна только для открытки-благодарности. Рассылок не будет.</p>
             </>}
             {mode === 'anonymous' && <p className="text-[11px] text-slate-500">Анонимно: имя, почта и аккаунт не сохраняются.</p>}
-            <textarea rows={5} className={field} maxLength={TEXT_MAX} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ваш ответ" aria-label="Ваш ответ" />
-            <div className="text-right text-[11px] text-slate-500">{text.length}/{TEXT_MAX}</div>
+
+            <Question n={1} title="Общая оценка проекта (1–5)" required error={shownErr('q1_rating')}>
+              <div className="flex gap-1.5" role="radiogroup" aria-label="Оценка от 1 до 5">
+                {[1, 2, 3, 4, 5].map((v) => <Choice key={v} name="q1" checked={d.q1_rating === v} onChange={() => set('q1_rating', v)} label={String(v)} />)}
+              </div>
+            </Question>
+
+            <Question n={2} title="Чем пользуетесь чаще всего" required error={shownErr('q2_most_used')}>
+              <div className="grid grid-cols-2 gap-1.5">
+                {MOST_USED.map((o) => <Choice key={o.id} type="checkbox" name="q2" checked={d.q2_most_used.includes(o.id)} onChange={() => toggle('q2_most_used', o.id)} label={o.label} />)}
+              </div>
+            </Question>
+
+            <Question n={3} title="Скорость работы" required error={shownErr('q3_speed')}>
+              <div className="flex flex-wrap gap-1.5">
+                {SPEED.map((o) => <Choice key={o.id} name="q3" checked={d.q3_speed === o.id} onChange={() => set('q3_speed', o.id)} label={o.label} />)}
+              </div>
+            </Question>
+
+            <Question n={4} title="Что нравится" error={shownErr('q4_likes')}>
+              <textarea rows={2} maxLength={LIMITS.likes} className={field} value={d.q4_likes} onChange={(e) => set('q4_likes', e.target.value)} aria-label="Что нравится" />
+            </Question>
+
+            <Question n={5} title="Что раздражает" error={shownErr('q5_annoys')}>
+              <textarea rows={2} maxLength={LIMITS.annoys} className={field} value={d.q5_annoys} onChange={(e) => set('q5_annoys', e.target.value)} aria-label="Что раздражает" />
+            </Question>
+
+            <Question n={6} title="Чего не хватает" error={shownErr('q6_missing') ?? shownErr('q6_other')}>
+              <div className="grid grid-cols-2 gap-1.5">
+                {MISSING.map((o) => <Choice key={o.id} type="checkbox" name="q6" checked={d.q6_missing.includes(o.id)} onChange={() => toggle('q6_missing', o.id)} label={o.label} />)}
+              </div>
+              {d.q6_missing.includes('other') && <>
+                <input className={field} maxLength={LIMITS.other} value={d.q6_other} onChange={(e) => set('q6_other', e.target.value)} placeholder="Что именно" aria-label="Другое, что не хватает" />
+                {shownErr('q6_other') && <p role="alert" className="text-[11.5px] text-rose-300">{shownErr('q6_other')}</p>}
+              </>}
+            </Question>
+
+            <Question n={7} title="Полезен ли ИИ-помощник" error={shownErr('q7_ai')}>
+              <div className="flex flex-wrap gap-1.5">
+                {AI_USEFUL.map((o) => <Choice key={o.id} name="q7" checked={d.q7_ai === o.id} onChange={() => set('q7_ai', o.id)} label={o.label} />)}
+              </div>
+              <textarea rows={2} maxLength={LIMITS.aiImprove} className={field} value={d.q7_improve} onChange={(e) => set('q7_improve', e.target.value)} placeholder="Что доработать в ИИ (необязательно)" aria-label="Что доработать в ИИ" />
+            </Question>
+
+            <Question n={8} title="Насколько важно шифрование" error={shownErr('q8_encryption')}>
+              <div className="flex flex-wrap gap-1.5">
+                {ENCRYPTION.map((o) => <Choice key={o.id} name="q8" checked={d.q8_encryption === o.id} onChange={() => set('q8_encryption', o.id)} label={o.label} />)}
+              </div>
+            </Question>
+
+            <Question n={9} title="С какого устройства работаете" required error={shownErr('q9_device')}>
+              <div className="flex flex-wrap gap-1.5">
+                {DEVICE.map((o) => <Choice key={o.id} name="q9" checked={d.q9_device === o.id} onChange={() => set('q9_device', o.id)} label={o.label} />)}
+              </div>
+            </Question>
+
+            <Question n={10} title="Сообщать об ошибках автоматически" error={shownErr('q10_report_errors')}>
+              <div className="flex gap-1.5">
+                <Choice name="q10" checked={d.q10_report_errors === true} onChange={() => set('q10_report_errors', true)} label="Да" />
+                <Choice name="q10" checked={d.q10_report_errors === false} onChange={() => set('q10_report_errors', false)} label="Нет" />
+              </div>
+            </Question>
+
+            <Question n={11} title="Главная хотелка" required error={shownErr('q11_wish')}>
+              <textarea rows={2} maxLength={LIMITS.wish} className={field} value={d.q11_wish} onChange={(e) => set('q11_wish', e.target.value)} aria-label="Главная хотелка" />
+              <div className="text-right text-[11px] text-slate-500">{d.q11_wish.length}/{LIMITS.wish}</div>
+            </Question>
+
+            <div className="space-y-1">
+              <label className="text-[12px] text-slate-400" htmlFor="survey-extra">Дополнительно (необязательно)</label>
+              <textarea id="survey-extra" rows={3} className={field} maxLength={TEXT_MAX} value={text} onChange={(e) => setText(e.target.value)} />
+            </div>
             {error && <p role="alert" className="text-[12px] text-rose-300">{error}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" className={secondary} onClick={onClose}>Не сейчас</button>
@@ -138,8 +296,8 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-interface SurveyRow { id: string; mode: 'named' | 'anonymous'; name: string | null; email: string | null; createdAt: string; seen: boolean }
-interface SurveyFull extends SurveyRow { text: string }
+interface SurveyRow { id: string; mode: 'named' | 'anonymous'; name: string | null; email: string | null; createdAt: string; seen: boolean; rating: number | null; wish: string | null; hasAnswers: boolean }
+interface SurveyFull extends SurveyRow { text: string; answers: Record<string, unknown> | null; rows: { q: string; a: string }[] | null }
 
 /** Раздел «Анкеты» для владельца. Остальным сервер отвечает 403, и раздел не показывается. */
 export function SurveysAdmin() {
@@ -164,6 +322,7 @@ export function SurveysAdmin() {
         {!r.seen && <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-400" aria-label="новая" />}
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold">{r.mode === 'anonymous' ? 'Анонимно' : `${r.name ?? ''}${r.email ? ` · ${r.email}` : ''}`}</div>
+          <div className="truncate text-[11px] text-slate-400">{r.hasAnswers ? `Оценка: ${r.rating ?? '—'} · ${r.wish ?? ''}` : 'Старая анкета (без ответов по вопросам)'}</div>
           <div className="text-[10.5px] text-slate-500">{new Date(r.createdAt).toLocaleString('ru-RU')}</div>
         </div>
         <button type="button" className={secondary} onClick={() => void view(r.id)}>Посмотреть анкету</button>
@@ -178,6 +337,7 @@ function SurveyDetail({ survey, onClose }: { survey: SurveyFull; onClose: () => 
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState('');
   const [error, setError] = useState('');
+  const rows = survey.rows ?? (survey.answers ? answerRows(survey.answers as never) : null);
 
   const analyze = async () => {
     setBusy(true); setError(''); setSummary('');
@@ -198,7 +358,7 @@ function SurveyDetail({ survey, onClose }: { survey: SurveyFull; onClose: () => 
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        const rows = (left + value).split('\n'); left = rows.pop() ?? ''; rows.forEach(read);
+        const parts = (left + value).split('\n'); left = parts.pop() ?? ''; parts.forEach(read);
       }
       read(left);
       if (!all.trim()) setError('ИИ не вернул сводку. Попробуйте ещё раз.');
@@ -212,11 +372,24 @@ function SurveyDetail({ survey, onClose }: { survey: SurveyFull; onClose: () => 
       <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute right-3 top-3 rounded-lg p-1 text-slate-400 hover:bg-white/10"><X size={16} /></button>
       <div className="pr-6 text-[13px] font-semibold">{survey.mode === 'anonymous' ? 'Анонимная анкета' : `${survey.name ?? ''}${survey.email ? ` · ${survey.email}` : ''}`}</div>
       <div className="text-[10.5px] text-slate-500">{new Date(survey.createdAt).toLocaleString('ru-RU')}</div>
-      <p data-testid="survey-text" className="whitespace-pre-wrap break-words rounded-xl bg-white/5 p-3 text-[13px]">{survey.text}</p>
+      {rows ? (
+        <dl className="space-y-2" data-testid="survey-qa">
+          {rows.map((r, i) => (
+            <div key={i} className="rounded-xl bg-white/5 p-2.5">
+              <dt className="text-[11.5px] text-slate-400">{r.q}</dt>
+              <dd className="whitespace-pre-wrap break-words text-[13px]">{r.a}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p className="text-[12px] text-slate-400">Старая анкета: ответов по вопросам нет.</p>}
+      {survey.text && <div className="space-y-1">
+        <div className="text-[11.5px] text-slate-400">Дополнительно</div>
+        <p data-testid="survey-text" className="whitespace-pre-wrap break-words rounded-xl bg-white/5 p-3 text-[13px]">{survey.text}</p>
+      </div>}
       <div className="space-y-2 rounded-xl border border-white/8 p-3">
         <label className="flex items-start gap-2 text-[11.5px] text-slate-300">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" />
-          <span>Разрешаю отправить тексты анкет в ИИ, который работает на этом сервере (локально). Действие попадёт в журнал безопасности.</span>
+          <span>Разрешаю отправить ответы анкет в ИИ, который работает на этом сервере (локально). Действие попадёт в журнал без текста.</span>
         </label>
         <button type="button" className={primary} disabled={!consent || busy} onClick={() => void analyze()} data-testid="survey-analyze">
           <Sparkles size={13} />{busy ? 'ИИ думает…' : 'Анализ с ИИ'}

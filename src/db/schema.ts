@@ -386,6 +386,8 @@ export const surveyResponses = pgTable('board_survey_responses', {
   name: varchar({ length: 60 }),
   emailEnc: varchar('email_enc', { length: 400 }),
   text: varchar({ length: 2000 }).notNull(),
+  // 8.2.7 §6: ответы на 11 вопросов (JSON). У старых анкет — null, открываются по тексту.
+  answers: jsonb(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   seenByOwner: boolean('seen_by_owner').notNull().default(false),
 }, (t) => [index().on(t.createdAt), index().on(t.profileId)]);
