@@ -1,4 +1,4 @@
-// 8.2.6 пакет 2 · п.2 (ПК, CDP). Направленное раздвигание братьев в превью вставки.
+// 8.2.6 пакет 2 · п.2 (ПК, CDP). Монотонность — внутри колонки братьев; вне неё смещение 0 (решение владельца 8.2.7). Направленное раздвигание братьев в превью вставки.
 //  • братья выше точки вставки уходят только вверх, ниже — только вниз (по оси стека);
 //  • по другой оси братья не смещаются;
 //  • по кадрам движение монотонно (без отката назад);
@@ -38,7 +38,16 @@ const mid = { x: (A.cx + B.cx) / 2, y: (A.cy + B.cy) / 2 };
 const start = { x: C.cx, y: C.cy }, end = { x: Math.round(mid.x), y: Math.round(mid.y) };
 
 const samples = [];
-const snapshot = async () => { const w = await worldPos(); samples.push({ t: Date.now(), a: w.a, b: w.b, d: w.d, c: w.c }); };
+let pointer = { x: start.x, y: start.y };
+const snapshot = async () => { const w = await worldPos(); samples.push({ t: Date.now(), a: w.a, b: w.b, d: w.d, c: w.c, p: { ...pointer } }); };
+// Поперечный диапазон колонки братьев (экранные координаты): указатель внутри — рамка слияния активна.
+const columnSpan = (() => {
+  const rs = [A, B, D];
+  const lo = Math.min(...rs.map((r) => r[cross]));
+  const hi = Math.max(...rs.map((r) => r[cross] + (vertical ? r.w : r.h)));
+  return { lo, hi };
+})();
+const inColumn = (p) => p[cross] >= columnSpan.lo && p[cross] <= columnSpan.hi;
 await snapshot();
 // Путь обходит тела братьев справа: указатель не проходит через тело брата (там была бы цель-прикрепление, п.3),
 // а входит в зазор между ними горизонтально.
@@ -48,7 +57,8 @@ await page.mouse.move(Math.round(start.x), Math.round(start.y)); await page.mous
 for (let leg = 1; leg < waypoints.length; leg += 1) {
   const from = waypoints[leg - 1], to = waypoints[leg];
   for (let i = 1; i <= 24; i += 1) {
-    await page.mouse.move(Math.round(from.x + (to.x - from.x) * i / 24), Math.round(from.y + (to.y - from.y) * i / 24));
+    pointer = { x: Math.round(from.x + (to.x - from.x) * i / 24), y: Math.round(from.y + (to.y - from.y) * i / 24) };
+    await page.mouse.move(pointer.x, pointer.y);
     await pause(16); await snapshot();
   }
 }
@@ -66,11 +76,21 @@ assert.ok(up('b') > 1, `брат ниже точки вставки не ушё�
 assert.ok(up('d') > 1, `брат ниже точки вставки не ушёл вниз: ${up('d')}`);
 // 2) Ось поперёк стека не меняется.
 for (const id of ['a', 'b', 'd']) assert.ok(Math.abs(samples.at(-1)[id][cross] - base[id][cross]) <= 0.5, `${id}: сдвиг поперёк стека ${samples.at(-1)[id][cross] - base[id][cross]}`);
-// 3) Монотонность по кадрам: шаги каждого брата одного знака, без отката назад.
+// 3) Монотонность по кадрам ВНУТРИ колонки (решение владельца, вариант а): пока указатель в поперечном диапазоне
+//    колонки, шаги каждого брата одного знака, без отката назад. Вне колонки смещение брата 0 (без отката).
+const inCol = samples.map((s) => inColumn(s.p));
+const lastIn = samples.map((s, i) => (inCol[i] ? i : -1)).filter((i) => i >= 0).at(-1);
 for (const id of ['a', 'b', 'd']) {
-  const steps = samples.slice(1).map((s, i) => s[id][axis] - samples[i][id][axis]).filter((v) => Math.abs(v) > 0.5);
-  const sign = Math.sign(samples.at(-1)[id][axis] - base[id][axis]);
-  assert.ok(steps.every((v) => Math.sign(v) === sign), `${id}: откат назад по кадрам | steps ${JSON.stringify(steps.map((v) => +v.toFixed(1)))} | tail ${JSON.stringify(samples.slice(-12).map((s) => [+s[id].x.toFixed(1), +s[id].y.toFixed(1)]))} c-tail ${JSON.stringify(samples.slice(-12).map((s) => [+s.c.x.toFixed(1), +s.c.y.toFixed(1)]))}`);
+  const sign = Math.sign(samples[lastIn][id][axis] - base[id][axis]);
+  const steps = [];
+  for (let i = 1; i < samples.length; i += 1) if (inCol[i] && inCol[i - 1]) steps.push(samples[i][id][axis] - samples[i - 1][id][axis]);
+  const sig = steps.filter((v) => Math.abs(v) > 0.5);
+  const dbg = []; for (let i = 1; i < samples.length; i += 1) if (inCol[i] && inCol[i - 1] && Math.abs(samples[i][id][axis] - samples[i - 1][id][axis]) > 0.5) dbg.push([i, +(samples[i][id][axis] - base[id][axis]).toFixed(1), samples[i].p, +samples[i].c[axis].toFixed(1), +samples[i].c[cross].toFixed(1)]);
+  assert.ok(sig.every((v) => Math.sign(v) === sign), `${id}: откат назад внутри колонки | steps ${JSON.stringify(sig.map((v) => +v.toFixed(1)))} | ${JSON.stringify(dbg.slice(0, 6))} | span ${JSON.stringify(columnSpan)} base ${JSON.stringify(base[id])}`);
+  for (let i = 0; i < samples.length; i += 1) {
+    if (inCol[i]) continue;
+    assert.ok(Math.abs(samples[i][id][axis] - base[id][axis]) <= 0.5, `${id}: смещение ${samples[i][id][axis] - base[id][axis]} вне колонки (кадр ${i})`);
+  }
 }
 // 4) Отпускание в зазор: c — ребёнок p; раздвинутые братья не налезают на узел.
 assert.equal(await parentOf('c'), 'p', 'после отпускания в зазор родитель — ветка братьев');
