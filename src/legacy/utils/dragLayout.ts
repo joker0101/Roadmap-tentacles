@@ -14,14 +14,13 @@ import { pushStackSiblings } from './siblingPush';
  * 8.2.6 пакет 2 · п.3: вставка в зазор — только в коридоре между соседними братьями (по оси стека),
  * без радиуса. Указатель должен лежать между телами братьев и в их поперечном коридоре.
  */
-export function gapParentTarget(
-  map: MindMapDoc,
-  layout: MindLayoutResult,
-  dragId: string,
-  pointer: { x: number; y: number }
-): string | null {
-  if (!map.nodes[dragId]) return null;
+type CorridorRect = { pid: string; axis: 'x' | 'y'; x0: number; y0: number; x1: number; y1: number };
+
+/** 8.2.7 · единое правило цели: коридоры — зазоры между телами соседних братьев (по оси стека) в поперечном диапазоне колонки. */
+function corridorRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string): CorridorRect[] {
+  if (!map.nodes[dragId]) return [];
   const dragged = map.nodes[dragId];
+  const out: CorridorRect[] = [];
   const parents = Object.values(map.nodes).filter((n) => n.children.length >= 2).map((n) => n.id);
   for (const pid of parents) {
     if (isDescendant(map.nodes, dragId, pid) || pid === dragId) continue;
@@ -41,12 +40,28 @@ export function gapParentTarget(
     for (let i = 0; i + 1 < ordered.length; i += 1) {
       const a = layout.nodes[ordered[i]], b = layout.nodes[ordered[i + 1]];
       const lo = a[axis] + size(a, axis), hi = b[axis];
-      if (pointer[axis] <= lo || pointer[axis] >= hi) continue;
+      if (hi <= lo) continue;
       const cLo = Math.min(a[cross], b[cross]), cHi = Math.max(a[cross] + size(a, cross), b[cross] + size(b, cross));
-      if (pointer[cross] < cLo || pointer[cross] > cHi) continue;
-      return pid;
+      out.push(axis === 'y'
+        ? { pid, axis, x0: cLo, x1: cHi, y0: lo, y1: hi }
+        : { pid, axis, x0: lo, x1: hi, y0: cLo, y1: cHi });
     }
   }
+  return out;
+}
+
+function rectDistance(p: { x: number; y: number }, r: CorridorRect) {
+  return Math.hypot(Math.max(r.x0 - p.x, 0, p.x - r.x1), Math.max(r.y0 - p.y, 0, p.y - r.y1));
+}
+
+/** Вставка в родителя, если указатель в коридоре (расстояние 0). Совместимость: прежняя сигнатура. */
+export function gapParentTarget(
+  map: MindMapDoc,
+  layout: MindLayoutResult,
+  dragId: string,
+  pointer: { x: number; y: number }
+): string | null {
+  for (const r of corridorRects(map, layout, dragId)) if (rectDistance(pointer, r) === 0) return r.pid;
   return null;
 }
 
@@ -95,6 +110,8 @@ export interface LiveDrag {
   dy: number;
   targetId: string | null;
   motion?: { x: number; y: number };
+  /** 8.2.7: веса режимов цели (для непрерывного превью). */
+  modes?: MagnetModes;
 }
 
 function distanceToNode(x: number, y: number, n: LayoutNode) {
@@ -119,12 +136,81 @@ function distanceToBody(p: { x: number; y: number }, n: LayoutNode) {
   return Math.hypot(dx, dy);
 }
 
+/** Ширина перехода цели, экранные px (монотонный коэффициент 0→1 по глубине в области). */
+export const MAGNET_RAMP_PX = 16;
+
+export interface MagnetModes {
+  /** Цель-вставка: родитель коридора, в котором указатель (вес wIns). */
+  ins: string | null;
+  wIns: number;
+  /** Цель-прикрепление: узел, тело которого в допуске (вес wAtt). */
+  att: string | null;
+  wAtt: number;
+  /** Цель, которую получит отпускание: режим с весом 1; иначе null (в зоне перехода цели нет). */
+  targetId: string | null;
+}
+
 /**
- * 8.2.6 пакет 2 · п.3: ЕДИНАЯ функция цели для превью и отпускания.
- * Цель-прикрепление — только когда указатель на теле узла (в пределах допуска).
- * Удержание предыдущей цели — только внутри того же поля (тот же допуск), без отдельного радиуса.
- * Иначе — только коридор между братьями (вставка в зазор). Пороги в экранных px.
+ * 8.2.7 · единое правило цели (превью и отпускание — одна функция).
+ * • Коридор важнее прикрепления: внутри коридора прикрепления нет (wAtt = 0).
+ * • Прикрепление — тело узла в допуске мышь 8 / касание 20 экр. px (бинарно); его вес = 1 − wIns, то есть непрерывен на границе коридора; удержание предыдущей цели — в поле допуска.
+ * • Вставка — вес = 1 − d/16 экр. px до коридора. Вес прикрепления умножается на (1 − wIns): граница непрерывна.
  */
+export function magnetModes(
+  map: MindMapDoc,
+  layout: MindLayoutResult,
+  dragId: string,
+  pointer: { x: number; y: number },
+  zoom: number,
+  previous: string | null,
+  touch = false
+): MagnetModes {
+  const reach = (touch ? TARGET_REACH_PX.touch : TARGET_REACH_PX.mouse) / zoom;
+  const ramp = MAGNET_RAMP_PX / zoom;
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  // 1) Коридор (вставка). Вдоль оси стека зазор — жёсткий; поперёк колонки вес растёт от её края внутрь (0 на краю, 1 на глубине ramp).
+  //    Вне колонки вес 0: превью не меняется до входа в колонку (ТЗ: вне колонки смещение 0).
+  let ins: string | null = null, wIns = 0;
+  for (const r of corridorRects(map, layout, dragId)) {
+    const along = r.axis === 'y' ? pointer.y : pointer.x;
+    const a0 = r.axis === 'y' ? r.y0 : r.x0, a1 = r.axis === 'y' ? r.y1 : r.x1;
+    if (!(along > a0 && along < a1)) continue;
+    const cr = r.axis === 'y' ? pointer.x : pointer.y;
+    const c0 = r.axis === 'y' ? r.x0 : r.y0, c1 = r.axis === 'y' ? r.x1 : r.y1;
+    if (cr < c0 || cr > c1) continue;
+    const w = clamp01(Math.min(cr - c0, c1 - cr) / ramp);
+    if (w > wIns) { wIns = w; ins = r.pid; }
+  }
+  if (wIns === 0) ins = null;
+  // 2) Прикрепление (тело в допуске).
+  const eligible = (id: string) => !!layout.nodes[id] && id !== dragId && !isDescendant(map.nodes, dragId, id) && map.nodes[id]?.kind !== 'sticker';
+  let att: string | null = null, dAtt = Infinity;
+  const inside = layout.list.filter((n) => eligible(n.id) && distanceToBody(pointer, n) === 0);
+  if (inside.length) {
+    att = (inside.find((n) => n.id === previous) ?? inside[0]).id;
+    dAtt = 0;
+  } else if (previous && eligible(previous) && distanceToBody(pointer, layout.nodes[previous]) <= reach) {
+    att = previous; dAtt = distanceToBody(pointer, layout.nodes[previous]);
+  } else {
+    for (const n of layout.list) {
+      if (!eligible(n.id)) continue;
+      const d = distanceToBody(pointer, n);
+      if (d <= reach && d < dAtt) { att = n.id; dAtt = d; }
+    }
+  }
+  // Допуск тела бинарный (ТЗ п.3: мышь ≤8 / касание ≤20 px). Непрерывность — через коридор: вес прикрепления = 1 − wIns.
+  const wAtt = att ? 1 - wIns : 0;
+  const targetId = wIns === 1 ? ins : wAtt === 1 ? att : null;
+  return {
+    ins: wIns > 0 ? ins : null,
+    wIns,
+    att: wAtt > 0 ? att : null,
+    wAtt,
+    targetId,
+  };
+}
+
+/** Совместимость: цель только при полном весе (ТЗ п.3: превью и отпускание — одна функция). */
 export function findMagnetTarget(
   map: MindMapDoc,
   layout: MindLayoutResult,
@@ -134,32 +220,46 @@ export function findMagnetTarget(
   previous: string | null,
   touch = false
 ): string | null {
-  const reach = (touch ? TARGET_REACH_PX.touch : TARGET_REACH_PX.mouse) / zoom;
-  // 8.2.6 §8: стикер — лист, цель прикрепления быть не может.
-  const eligible = (id: string) => !!layout.nodes[id] && id !== dragId && !isDescendant(map.nodes, dragId, id) && map.nodes[id]?.kind !== 'sticker';
-  // 1) Указатель внутри тела узла — цель он.
-  const inside = layout.list.filter((n) => eligible(n.id) && distanceToBody(pointer, n) === 0);
-  if (inside.length) {
-    const held = inside.find((n) => n.id === previous);
-    return (held ?? inside[0]).id;
+  return magnetModes(map, layout, dragId, pointer, zoom, previous, touch).targetId;
+}
+
+/**
+ * 8.2.7 · непрерывное превью у границы коридора: позиции соседей = база + wIns·(раскладка вставки − база) + wAtt·(раскладка прикрепления − база).
+ * Перетаскиваемое поддерево и корень не интерполируются (стоят за указателем). Рёбра — от базы, их концы сдвигаются с узлами.
+ */
+export function blendMagnetLayouts(
+  map: MindMapDoc,
+  base: MindLayoutResult,
+  ins: MindLayoutResult,
+  att: MindLayoutResult,
+  wIns: number,
+  wAtt: number,
+  draggedId: string
+): MindLayoutResult {
+  const fixed = new Set<string>([map.rootId]);
+  const walk = (id: string) => { fixed.add(id); for (const c of map.nodes[id]?.children ?? []) walk(c); };
+  walk(draggedId);
+  const delta = (id: string) => ({
+    x: wIns * ((ins.nodes[id]?.x ?? base.nodes[id].x) - base.nodes[id].x) + wAtt * ((att.nodes[id]?.x ?? base.nodes[id].x) - base.nodes[id].x),
+    y: wIns * ((ins.nodes[id]?.y ?? base.nodes[id].y) - base.nodes[id].y) + wAtt * ((att.nodes[id]?.y ?? base.nodes[id].y) - base.nodes[id].y),
+  });
+  const shift = new Map<string, { x: number; y: number }>();
+  const nodes: Record<string, LayoutNode> = { ...base.nodes };
+  for (const id of Object.keys(base.nodes)) {
+    if (fixed.has(id)) continue;
+    const d = delta(id);
+    if (d.x === 0 && d.y === 0) continue;
+    shift.set(id, d);
+    const n = base.nodes[id];
+    nodes[id] = { ...n, x: n.x + d.x, y: n.y + d.y, lineY: n.lineY + d.y, inX: n.inX + d.x, outX: n.outX + d.x };
   }
-  // 2) Коридор между соседними братьями — вставка в зазор (без радиуса; важнее допуска у края тела,
-  //    иначе в узком зазоре указатель всегда попадал бы в допуск братьев).
-  const between = gapParentTarget(map, layout, dragId, pointer);
-  if (between) return between;
-  // 3) Допуск у границы тела: мышь 8 px, касание 20 px. Предыдущая цель держится только внутри своего поля.
-  if (previous && eligible(previous) && distanceToBody(pointer, layout.nodes[previous]) <= reach) return previous;
-  let best: string | null = null;
-  let bestDistance = Infinity;
-  for (const n of layout.list) {
-    if (!eligible(n.id)) continue;
-    const distance = distanceToBody(pointer, n);
-    if (distance <= reach && distance < bestDistance) {
-      best = n.id;
-      bestDistance = distance;
-    }
-  }
-  return best;
+  const list = base.list.map((n) => nodes[n.id]);
+  const edges = base.edges.map((e) => {
+    const p = shift.get(e.parentId), c = shift.get(e.childId);
+    if (!p && !c) return e;
+    return { ...e, x0: e.x0 + (p?.x ?? 0), y0: e.y0 + (p?.y ?? 0), x1: e.x1 + (c?.x ?? 0), y1: e.y1 + (c?.y ?? 0) };
+  });
+  return { nodes, list, edges, bounds: getLayoutBounds(list) };
 }
 
 /** Отпускание использует ту же функцию цели, что и превью (без удержания: цель считается по точке отпускания). */

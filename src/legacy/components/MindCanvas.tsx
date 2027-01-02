@@ -3,7 +3,7 @@ import { Link2, Magnet, Trash2 } from 'lucide-react';
 import { MapAppearance, MindLink, MindMapDoc, NodeSide, ThemeDef } from '../types/mindmap';
 import { LayoutNode, MindLayoutResult, TaskRollup } from '../utils/mindLayout';
 import { getAppearance, getCanvasTheme, getRootPaint, MAP_FONT, MONO_MAP_FONT } from '../utils/mapAppearance';
-import { LiveDrag, findMagnetTarget, findReleaseTarget, placeDraggedNode, previewDragLayout } from '../utils/dragLayout';
+import { LiveDrag, MagnetModes, blendMagnetLayouts, findReleaseTarget, magnetModes, placeDraggedNode, previewDragLayout } from '../utils/dragLayout';
 import { computeWorkspaceLayout, computeWorkspaceStats } from '../utils/mindLayout';
 import { pinnedSet, useSmoothLayout } from '../utils/dragSmooth';
 import { MapArtwork } from './MapArtwork';
@@ -181,19 +181,29 @@ export function MindCanvas(props: MindCanvasProps) {
         // 8.2.6 ТЗ-fixes пункт 1: перепривязка (ветка «перескакивает» на узел) — только у своего драга и только
         // при видимой рамке слияния (magnet-ring рисуется на узле цели своего драга). У чужих драгов цель не применяется.
         const d = own.id === drag?.id ? own : { ...own, targetId: null };
-        // 8.2.6 пакет 2 · п.2 (R4): вставка под узел — превью строится той же функцией, что и отпускание
-        // (placeDraggedNode). Иначе в превью узел не занимает слот в стеке, и братья расходятся с финалом.
-        const parentNow = map.nodes[d.id]?.parentId ?? null;
-        const from = next.nodes[d.id];
-        if (d.targetId && d.targetId !== parentNow && d.targetId !== map.rootId && parentNow !== null && from) {
-          const doc = placeDraggedNode(map, d.id, { x: from.x + d.dx, y: from.y + d.dy }, d.targetId, undefined, undefined);
-          if (doc !== map) return computeWorkspaceLayout(doc, computeWorkspaceStats(doc), undefined, doc.appearance);
+        // 8.2.7 · единое правило цели: вставка и прикрепление — общий путь превью; у границы коридора — непрерывная смесь весов.
+        const previewWith = (tid: string | null): MindLayoutResult => {
+          const dd = { ...d, targetId: tid };
+          const parentNow = map.nodes[dd.id]?.parentId ?? null;
+          const from = next.nodes[dd.id];
+          if (dd.targetId && dd.targetId !== parentNow && dd.targetId !== map.rootId && parentNow !== null && from) {
+            const doc = placeDraggedNode(map, dd.id, { x: from.x + dd.dx, y: from.y + dd.dy }, dd.targetId, undefined, undefined);
+            if (doc !== map) return computeWorkspaceLayout(doc, computeWorkspaceStats(doc), undefined, doc.appearance);
+          }
+          // 8.2.6 пакет 2 · п.2: братья в превью вставки раздвигаются направленно по оси стека.
+          // Для них resolveCollisions не запускается: он выбирает ось по направлению указателя.
+          const pushed = pushStackSiblings(previewDragLayout(map, next, dd), map, dd);
+          // 8.2.6 ТЗ-fixes R3: направление указателя не применяется к братьям при прикреплении (рывки по X).
+          return pushed.pushed ? pushed.layout : resolveCollisions(pushed.layout, map, dd.id, undefined, next);
+        };
+        const m = d.modes;
+        if (m && m.wIns > 0 && m.wIns < 1) {
+          const L0 = previewWith(null);
+          const Li = m.ins ? previewWith(m.ins) : L0;
+          const La = m.att ? previewWith(m.att) : L0;
+          return blendMagnetLayouts(map, L0, Li, La, m.wIns, m.att ? 1 - m.wIns : 0, d.id);
         }
-        // 8.2.6 пакет 2 · п.2: братья в превью вставки раздвигаются направленно по оси стека.
-        // Для них resolveCollisions не запускается: он выбирает ось по направлению указателя.
-        const pushed = pushStackSiblings(previewDragLayout(map, next, d), map, d);
-        // 8.2.6 ТЗ-fixes R3: направление указателя не применяется к братьям при прикреплении (рывки по X).
-        return pushed.pushed ? pushed.layout : resolveCollisions(pushed.layout, map, d.id, undefined, next);
+        return previewWith(d.targetId);
       }, base);
   }, [map, layout, drag, foldAnimation, peerDrags]);
   // 8.2.6 §4: соседи раздвигаются по кадрам к цели; при анимации складывания — без сглаживания (там свой прогресс).
@@ -527,13 +537,14 @@ export function MindCanvas(props: MindCanvasProps) {
       let dxw = pos.x - start.x, dyw = pos.y - start.y;
       lastPointer = pos;
       if (snapOn) { const landed = snapPoint(node.x + dxw, node.y + dyw); dxw = landed.x - node.x; dyw = landed.y - node.y; }
-      const targetId = node.depth > 0 && getAppearance(p.map).magnetic ? findMagnetTarget(p.map, p.layout, node.id, pos, currentCamera().zoom, current?.targetId ?? null, e.pointerType === 'touch') : null;
+      const modes: MagnetModes | undefined = node.depth > 0 && getAppearance(p.map).magnetic ? magnetModes(p.map, p.layout, node.id, pos, currentCamera().zoom, current?.modes?.att ?? current?.targetId ?? null, e.pointerType === 'touch') : undefined;
+      const targetId = modes?.targetId ?? null;
       // 8.2.7 §2: звук только в момент прилипания к новой цели, не на каждом кадре.
       if (targetId && targetId !== (current?.targetId ?? null)) playSound('magnet');
       const travel = { x: pos.x - last.x, y: pos.y - last.y };
       const motion = Math.hypot(travel.x, travel.y) > 1 ? travel : current?.motion;
       last = pos;
-      current = { id: node.id, dx: dxw, dy: dyw, targetId, motion };
+      current = { id: node.id, dx: dxw, dy: dyw, targetId, motion, modes };
       if (!queued) queued = requestAnimationFrame(() => { queued = 0; setDrag(current); if (current) shareDrag({ id: current.id, dx: current.dx, dy: current.dy, to: current.targetId }); });
     };
     const move = (ev: PointerEvent) => {
