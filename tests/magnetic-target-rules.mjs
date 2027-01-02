@@ -32,7 +32,7 @@ assert.equal(TARGET_REACH_PX.touch, 20);
 // Тело узла: внутри — цель; мышь 6 px — цель; мышь 12 px мимо — нет.
 assert.equal(target({ x: 50, y: 20 }), 'T', 'внутри тела — цель');
 assert.equal(target({ x: 106, y: 20 }), null, 'мышь 6 px от границы — отпускание цели не даёт (ramp)');
-assert.ok(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, null, false).wAtt > 0 && magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, null, false).wAtt < 1, 'мышь 6 px — вес прикрепления в превью между 0 и 1');
+assert.equal(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, null, false).wAtt, 0, 'мышь 6 px от брата колонки — частичного веса нет (полоса колонки, ТЗ п.4)');
 assert.equal(target({ x: 112, y: 20 }), null, 'мышь 12 px от границы — не цель');
 assert.equal(magnetModes(map, layout, 'X', { x: 112, y: 20 }, 1, null, false).wAtt, 0, 'мышь 12 px — вес 0');
 
@@ -52,7 +52,7 @@ assert.equal(target({ x: 99, y: 20 }, false, null, 2), 'T', 'zoom 2: внутр�
 assert.equal(target({ x: 106, y: 20 }, false, null, 2), null, 'zoom 2: 12 экр. px — цели нет');
 
 // Удержание: держим T только внутри поля (≤8 px); за полем — отпускаем, без «липкого» радиуса.
-assert.equal(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, 'T', false).att, 'T', 'удержание внутри поля (превью)');
+assert.equal(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, 'T', false).att, null, 'удержание у брата колонки в полосе — частичного прикрепления нет (ТЗ п.4)');
 assert.equal(magnetModes(map, layout, 'X', { x: 112, y: 20 }, 1, 'T', false).att, null, 'удержание за полем не держит');
 
 // Коридор между братьями T (y 0..40) и S (y 100..140): вставка в зазор.

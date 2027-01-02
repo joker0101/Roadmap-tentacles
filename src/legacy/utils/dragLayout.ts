@@ -51,17 +51,19 @@ function corridorRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string
 }
 
 /** 8.2.7 · полоса колонки: поперечный диапазон и путь между крайними братьями каждого родителя-колонки. */
-function columnBandRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string): CorridorRect[] {
+function columnBandRects(map: MindMapDoc, layout: MindLayoutResult, dragId: string, zoomForBand: number, touch: boolean): { r: CorridorRect; members: Set<string> }[] {
   if (!map.nodes[dragId]) return [];
+  const dragNode = layout.nodes[dragId];
   const dragged = map.nodes[dragId];
-  const out: CorridorRect[] = [];
+  const out: { r: CorridorRect; members: Set<string> }[] = [];
   for (const pid of Object.values(map.nodes).filter((n) => n.children.length >= 2).map((n) => n.id)) {
     if (isDescendant(map.nodes, dragId, pid) || pid === dragId) continue;
     const kids = map.nodes[pid].children.filter((k) => k !== dragId && layout.nodes[k]);
     if (kids.length < 2) continue;
     const isRoot = pid === map.rootId;
     const side = dragged.side ?? 'right';
-    const cands = (isRoot ? kids.filter((k) => (map.nodes[k].side ?? 'right') === side) : kids).map((k) => layout.nodes[k]);
+    const candIds = isRoot ? kids.filter((k) => (map.nodes[k].side ?? 'right') === side) : kids;
+    const cands = candIds.map((k) => layout.nodes[k]);
     if (cands.length < 2) continue;
     const cen = (n: LayoutNode, axis: 'x' | 'y') => n[axis] + (axis === 'x' ? n.width : n.height) / 2;
     const spread = (axis: 'x' | 'y') => { const v = cands.map((n) => cen(n, axis)); return Math.max(...v) - Math.min(...v); };
@@ -70,7 +72,13 @@ function columnBandRects(map: MindMapDoc, layout: MindLayoutResult, dragId: stri
     const size = (n: LayoutNode, k: 'x' | 'y') => (k === 'x' ? n.width : n.height);
     const a0 = Math.min(...cands.map((n) => n[axis])), a1 = Math.max(...cands.map((n) => n[axis] + size(n, axis)));
     const c0 = Math.min(...cands.map((n) => n[cross])), c1 = Math.max(...cands.map((n) => n[cross] + size(n, cross)));
-    out.push(axis === 'y' ? { pid, axis, x0: c0, x1: c1, y0: a0, y1: a1 } : { pid, axis, x0: a0, x1: a1, y0: c0, y1: c1 });
+    // Полоса: поперёк — ширина колонки + допуск прикрепления; вдоль стека — от верхнего брата до нижнего + высота перетаскиваемого тела.
+    const dirSize = (k: 'x' | 'y') => (k === 'x' ? dragNode.width : dragNode.height);
+    const tol = (touch ? TARGET_REACH_PX.touch : TARGET_REACH_PX.mouse) / zoomForBand;
+    const r: CorridorRect = axis === 'y'
+      ? { pid, axis, x0: c0 - tol, x1: c1 + tol, y0: a0 - dirSize(axis), y1: a1 + dirSize(axis) }
+      : { pid, axis, x0: a0 - dirSize(axis), x1: a1 + dirSize(axis), y0: c0 - tol, y1: c1 + tol };
+    out.push({ r, members: new Set(candIds) });
   }
   return out;
 }
@@ -232,8 +240,8 @@ export function magnetModes(
   }
   // Решение владельца (ramp): вес 1 у тела → 0 на допуске, умножен на (1 − wIns).
   let wAtt = att ? clamp01(1 - dEffAtt / (reach - pad)) * (1 - wIns) : 0;
-  // 8.2.7 · вход в колонку: в полосе колонки (поперёк и между крайними братьями) частичного прикрепления нет — только вставка или полный вес у тела.
-  if (att && columnBandRects(map, layout, dragId).some((r) => inRect(pointer, r)) && wAtt < 1) wAtt = 0;
+  // 8.2.7 · вход в колонку: в полосе колонки (поперёк — ширина колонки + допуск; вдоль — весь стек + высота тела) частичного прикрепления её братьев нет; полный вес у тела не подавляется.
+  if (att && wAtt < 1 && columnBandRects(map, layout, dragId, zoom, touch).some((b) => b.members.has(att as string) && inRect(pointer, b.r))) wAtt = 0;
   // Отпускание — только цель с весом 1 (внутри тела или внутри коридора).
   const targetId = wIns === 1 ? ins : wAtt === 1 ? att : null;
   return {
