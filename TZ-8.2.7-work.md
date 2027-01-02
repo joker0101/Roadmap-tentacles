@@ -94,3 +94,14 @@
 ## Шаг 3 — репозиторный раннер
 - tests/all.sh: полный список 98 блоков из стенда (браузерные, tsx, node:test, backup-status, ring-progress ×20); mail-queue — по MAIL_QUEUE=1 (нужен второй запуск сервера). Без BROWSER_MODULES/CHROME_PATH прогон останавливается (код 2), а не пропускает браузерные тесты молча. STACK_RESET — необязательная команда сброса стенда.
 - Полный прогон через tests/all.sh ещё не выполнялся. Выполнить после зелёного дрейфа (шаг 4).
+
+## План замера кадров 61–62 (до инструментации)
+Гипотеза H1: смена режима превью на кадре 62 — цель переходит с обычного раздвигания (pushStackSiblings / resolveCollisions) на вставку через placeDraggedNode (MindCanvas.tsx ~184), и это даёт скачок liveTarget a на −73.5 px.
+Альтернатива H0: режим тот же, а скачок из-за пересчёта индекса или resolveCollisions внутри одного пути.
+Что снимаю на каждом кадре 58–66 (временно, откат до коммита):
+1. x, y указателя; targetId (из `current`); есть ли в MindCanvas ветка placeDraggedNode (условие: targetId и parentNow и targetId ≠ rootId).
+2. Какой путь дал `next` в reduce: placeDraggedNode (doc ≠ map) или pushStackSiblings / resolveCollisions.
+3. Индекс вставки: children родителя p до и после insertAtDropPosition (через инструментацию в dragLayout.ts, только для отладки).
+4. liveTarget a/b/d до сглаживания (абс. y) и порядок p.children.
+5. Сравнение с ветками: `pushed.pushed`, `resolveCollisions` вызван или нет.
+Критерий H1 подтверждена: смена пути на кадре 62 совпадает со скачком цели; H1 опровергнута: путь тот же, скачок внутри него.
