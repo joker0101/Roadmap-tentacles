@@ -780,7 +780,7 @@ function computeSectionLayout(
   book(root, 0, rootMetrics, -rootMetrics.width / 2, -rootMetrics.height / 2, 'center', root.color ?? 'cyan');
   if (!expanded(root)) return { nodes: positioned, list, edges, bounds: getLayoutBounds(list) };
 
-  type Row = { n: MindNode; depth: number; metrics: NodeMetrics; across: number; along: number };
+  type Row = { n: MindNode; depth: number; metrics: NodeMetrics; across: number; along: number; g?: number };
   const sections = root.children.filter((id) => Boolean(nodes[id])).map((id) => {
     const head = nodes[id];
     const headMetrics = computeMetrics(head, 1, stats, appearance);
@@ -811,16 +811,24 @@ function computeSectionLayout(
       col.height += group.height + 4;
       col.width = Math.max(col.width, group.width);
     }
+    // 8.2.7: на верхних полосах (снизу вверх, рыбка сверху) братья читаются сверху вниз в порядке списка:
+    // порядок групп в колонке переворачивается целиком, поддеревья внутри группы остаются как были.
+    const shiftUp: number[] = [];
     cols.forEach((col, i) => {
       let y = top;
       const x = i === 0 ? 0 : cols[0].width + 32;
+      const span = col.groups.reduce((sum, g) => sum + g.height + 4, 0);
+      let offset = 0;
       for (const group of col.groups) {
-        rows.push(...group.stack.map((row) => ({ ...row, across: row.across + x, along: row.along + y })));
+        const gi = groups.indexOf(group);
+        shiftUp[gi] = span - offset - (group.height + 4) - offset;
+        offset += group.height + 4;
+        rows.push(...group.stack.map((row) => ({ ...row, across: row.across + x, along: row.along + y, g: gi })));
         y += group.height + 4;
       }
     });
     const weight = 1 + countDescendants(nodes, id);
-    return { rows, split, weight: weight > 42 ? 42 + (weight - 42) * .44 : weight, height: groups.length ? top + Math.max(...cols.map((col) => col.height)) : headMetrics.height, width: Math.max(...rows.map((row) => row.metrics.width + row.across)) };
+    return { rows, split, shiftUp, weight: weight > 42 ? 42 + (weight - 42) * .44 : weight, height: groups.length ? top + Math.max(...cols.map((col) => col.height)) : headMetrics.height, width: Math.max(...rows.map((row) => row.metrics.width + row.across)) };
   });
 
   const laneCursor = [rootMetrics.height / 2 + 72, rootMetrics.height / 2 + 72];
@@ -828,7 +836,7 @@ function computeSectionLayout(
   const travel = mode === 'fish-left' ? -1 : 1;
   let ribColumn = rootMetrics.width / 2 + 54;
 
-  sections.forEach(({ rows, width, height, split, weight }, index) => {
+  sections.forEach(({ rows, width, height, split, weight, shiftUp }, index) => {
     // Estimate from the full subtree so a lane does not change on folding a task.
     const lane = fish ? index % 2 : laneWeight[0] <= laneWeight[1] ? 0 : 1;
     laneWeight[lane] += weight;
@@ -837,7 +845,10 @@ function computeSectionLayout(
     const near = signX * (fish ? ribColumn + 78 : 94);
     const cursor = fish ? 86 : laneCursor[lane];
     const inherited: Record<string, { x: number; y: number }> = {};
-    for (const { n, depth, metrics, across, along } of rows) {
+    for (const row of rows) {
+      const { n, depth, metrics, across } = row;
+      // Перевёрнутый порядок братьев только для полос, уходящих вверх от корня.
+      const along = signY < 0 && row.g !== undefined ? row.along + shiftUp[row.g] : row.along;
       const parent = positioned[n.parentId!];
       const off = getNodeOffset(n, mode);
       const parentOffset = inherited[parent.id] ?? { x: 0, y: 0 };
