@@ -115,7 +115,7 @@ function IconSuggest({ text, targets, svgTargets, theme, onSelect, onSelectMany 
         <div className="min-w-0 flex-1 text-[11px]">
           <div className="truncate" title={d.text}>{d.text || 'Узел'}</div>
           {d.svg
-            ? null
+            ? d.dropped.length > 0 && <div className="text-[10px] text-amber-400">Убрано небезопасное: {d.dropped.join(', ')}</div>
             : d.libIcon ? <div className="text-[10px]" style={{ color: theme.textMuted }}>Из библиотеки</div> : null}
           {svgTargets && svgTargets.length > 0 && <button type="button" data-testid="icon-svg-redraw" onClick={() => redraw(d.id)} disabled={svgBusy} className="mt-0.5 rounded-md border px-2 py-0.5 text-[10px] disabled:opacity-60" style={{ borderColor: theme.border, color: theme.accent }}>Другую</button>}
         </div>

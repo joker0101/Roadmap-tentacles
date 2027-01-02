@@ -110,16 +110,19 @@ assert.ok(svgOf(afterUndo.a), 'Ctrl+Z одной правкой откатил �
 await press('y');
 await waitSvg(['a', 'b', 'c'], 'Ctrl+Y вернул иконки трёх узлов');
 
-// 3) Пустой и битый ответ ИИ — честная ошибка, без кнопки «Применить».
+// 3) 8.2.7: пустой и битый ответ ИИ — три повтора, затем иконка из библиотеки. Ошибок пользователю нет.
 await clickNode('Ветка В');
 const cBefore = svgOf((await stored()).c);
 await openIcon();
-for (const [mode, re] of [['svg-empty', /ничего не нарисовал/], ['svg-bad', /битый SVG/]]) {
+for (const mode of ['svg-empty', 'svg-bad']) {
   await ollama({ down: false, mode, delay: 0 });
   await page.evaluate(() => document.querySelector('[data-testid="icon-svg-ai"]').click());
-  await page.waitForSelector('[data-testid="icon-svg-preview"] [role="alert"]', { visible: true, timeout: 12000 });
-  assert.match(await page.$eval('[data-testid="icon-svg-preview"] [role="alert"]', (e) => e.textContent), re, `режим ${mode}: честное сообщение`);
-  assert.equal(await page.$('[data-testid="icon-svg-apply"]'), null, `режим ${mode}: применять нечего`);
+  await page.waitForSelector('[data-testid="icon-svg-item"] [data-testid="icon-svg-redraw"]', { visible: true, timeout: 20000 });
+  assert.equal(await page.$('[data-testid="icon-svg-preview"] [role="alert"]'), null, `режим ${mode}: ошибок пользователю не показываем`);
+  assert.match(await page.$eval('[data-testid="icon-svg-item"]', (e) => e.textContent), /Из библиотеки/, `режим ${mode}: иконка из библиотеки`);
+  assert.ok(await page.$('[data-testid="icon-svg-apply"]'), `режим ${mode}: кнопка «Применить» есть`);
+  await page.evaluate(() => document.querySelector('[data-testid="icon-svg-cancel"]').click()); await pause(200);
+  assert.equal(svgOf((await stored()).c), cBefore, `режим ${mode}: отмена не меняет иконку`);
   await page.evaluate(() => document.querySelector('[data-testid="icon-svg-ai"]').click());
   await pause(200);
 }
@@ -127,4 +130,4 @@ await ollama({ down: false, mode: 'normal', delay: 0 });
 await page.keyboard.press('Escape'); await pause(300);
 assert.equal(svgOf((await stored()).c), cBefore, 'после ошибок иконка «Ветки В» не изменилась');
 
-await finish('иконка из ИИ: превью до применения, вредоносное срезано, один и три узла одной правкой, Ctrl+Z, F5, честные ошибки', done);
+await finish('иконка из ИИ: превью до применения, вредоносное срезано, один и три узла одной правкой, Ctrl+Z, F5, без ошибок пользователю: библиотечная подстановка и отмена', done);
