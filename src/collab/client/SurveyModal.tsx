@@ -7,6 +7,7 @@
  *  — SurveysAdmin: список анкет (оценка и хотелка), вопросы и ответы по порядку, «Анализ с ИИ» (только с согласием).
  */
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Send, Sparkles, X } from 'lucide-react';
 import { api, sendJson } from './api';
 import { rawFetch } from './raw-api';
@@ -193,7 +194,8 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
     } finally { setBusy(false); }
   };
 
-  return (
+  // 8.2.7: портал в body — иначе fixed-окно зажималось внутри кабинета (transform/overflow родителя).
+  return createPortal(
     <div role="dialog" aria-modal="true" aria-labelledby="survey-title" data-testid="survey-modal"
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="relative max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/12 bg-slate-900 p-5 text-slate-100 shadow-2xl">
@@ -305,7 +307,8 @@ export function SurveyModal({ onClose }: { onClose: () => void }) {
           </form>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -380,7 +383,7 @@ function SurveyDetail({ survey, onClose }: { survey: SurveyFull; onClose: () => 
     } finally { setBusy(false); }
   };
 
-  return <div role="dialog" aria-modal="true" data-testid="survey-detail" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+  return createPortal(<div role="dialog" aria-modal="true" data-testid="survey-detail" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="relative max-h-[88vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border border-white/12 bg-slate-900 p-5 text-slate-100 shadow-2xl">
       <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute right-3 top-3 rounded-lg p-1 text-slate-400 hover:bg-white/10"><X size={16} /></button>
       <div className="pr-6 text-[13px] font-semibold">{survey.mode === 'anonymous' ? 'Анонимная анкета' : `${survey.name ?? ''}${survey.email ? ` · ${survey.email}` : ''}`}</div>
@@ -411,5 +414,6 @@ function SurveyDetail({ survey, onClose }: { survey: SurveyFull; onClose: () => 
         {summary && <div data-testid="survey-summary" className="whitespace-pre-wrap break-words rounded-xl bg-indigo-400/10 p-3 text-[12.5px]">{summary}</div>}
       </div>
     </div>
-  </div>;
+  </div>,
+  document.body);
 }

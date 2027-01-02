@@ -212,6 +212,21 @@ function canvasCenter(): { x: number; y: number } {
   return { x: r.width / 2, y: r.height / 2 };
 }
 
+/** 8.2.7 п.1: смена раскладки; при входе в «В обе стороны» сторона ветвей сбрасывается. */
+function layoutWith(m: MindMapDoc, mode: LayoutMode): MindMapDoc {
+  if (mode !== 'balanced' || !m.nodes[m.rootId]) return { ...m, layout: mode };
+  const nodes = { ...m.nodes };
+  for (const id of m.nodes[m.rootId].children) {
+    const n = nodes[id];
+    if (n && n.side !== undefined) {
+      const rest: Partial<typeof n> = { ...n };
+      delete rest.side;
+      nodes[id] = rest as typeof n;
+    }
+  }
+  return { ...m, layout: mode, nodes };
+}
+
 export function App() {
   const [initialLoaded] = useState(loadWorkspace);
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
@@ -639,6 +654,18 @@ export function App() {
       mounted = false;
     };
   }, []);
+
+  // 8.2.7 п.7: чертёж меряет узлы моноширинным шрифтом. Он подгружается лениво, поэтому после загрузки
+  // раскладку пересчитываем: иначе превью и итог отпускания считались бы по разным ширинам текста.
+  const blueprintStyle = activeMap ? getAppearance(activeMap).style === 'blueprint' : false;
+  useEffect(() => {
+    if (!blueprintStyle || !document.fonts?.load) return;
+    let alive = true;
+    void Promise.all([document.fonts.load('400 14px "JetBrains Mono"'), document.fonts.load('600 14px "JetBrains Mono"')])
+      .catch(() => undefined)
+      .then(() => { if (alive) setFontTick((t) => t + 1); });
+    return () => { alive = false; };
+  }, [blueprintStyle]);
 
   // Запоминаем, находится ли пользователь в редакторе (для восстановления после F5).
   useEffect(() => {
@@ -1413,15 +1440,17 @@ export function App() {
   );
 
   // Switch layout (balanced vs right horizontal tree)
+  // 8.2.7 п.1: сторона ветви (`side`) хранится в узле. Дерево вправо пишет в неё 'right' при перетаскивании,
+  // и без сброса «В обе стороны» все ветви оставались справа. Возврат сбрасывает сторону: ветви снова чередуются.
   const toggleLayout = useCallback(() => {
     pendingFitRef.current = true;
     playSound('toggle');
-    updateActiveMap((m) => ({ ...m, layout: getLayoutMode(m) === 'balanced' ? 'right' : 'balanced' }));
+    updateActiveMap((m) => layoutWith(m, getLayoutMode(m) === 'balanced' ? 'right' : 'balanced'));
   }, [updateActiveMap]);
   const setLayout = useCallback((mode: LayoutMode) => {
     pendingFitRef.current = true;
     playSound('toggle');
-    updateActiveMap((m) => ({ ...m, layout: mode }), true);
+    updateActiveMap((m) => layoutWith(m, mode), true);
   }, [updateActiveMap]);
 
   // Switch map inside workspace

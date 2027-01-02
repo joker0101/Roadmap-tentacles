@@ -185,7 +185,7 @@ function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
         // 8.09 П6: чертёж — ортогональные ветки без качания; сигнал бежит по выбранной ветке.
         const blueprint = appearance.style === 'blueprint';
         const live = Boolean(ui && appearance.animate && !ui.editingId && !ui.folding);
-        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} swaySpeed={sway.speed} swayAmp={sway.amp} swayFloor={alwaysSway} animate={!blueprint && (alwaysSway || Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding))} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
+        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && (selected || alwaysSway) && !reduceMotion} swaySpeed={sway.speed} swayAmp={sway.amp} swayFloor={alwaysSway} animate={!blueprint && (alwaysSway || Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding))} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
       })}
     </g>
     <g data-layer="nodes">

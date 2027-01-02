@@ -11,6 +11,7 @@ import { Maximize, Minimize,   ArrowRight,
   Monitor,
   PencilLine,
   Plus,
+  Send,
   Sparkles,
   Users,
   X,
@@ -31,6 +32,7 @@ import { api, sendJson } from '@/collab/client/api';
 import type { Directory, InviteRole, Project, ProjectSummary } from '@/collab/protocol';
 import { AuthPanel } from '@/collab/client/AuthPanel';
 import { AccountChip } from '@/collab/client/AccountChip';
+import { openSurvey } from '@/collab/client/SurveyModal';
 import { askRename } from '@/collab/client/Confirm';
 import { useKeyInfo } from '@/collab/client/EncryptionTab';
 import { APP_VERSION } from '@/collab/app-version';
@@ -801,7 +803,12 @@ export function StartScreen({
         color: '#e6eff8',
       }}
     >
-      <div className="fixed right-3 top-3 z-40 sm:right-5 sm:top-4">
+      {/* 8.2.7 п.6: анкета рядом со входом в аккаунт. Гость видит окно; отправка требует входа. */}
+      <div className="fixed right-3 top-3 z-40 flex items-center gap-2 sm:right-5 sm:top-4">
+        <button type="button" data-testid="start-survey" onClick={() => openSurvey()}
+          className="flex h-7 items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/70 px-3 text-xs font-semibold text-slate-100 backdrop-blur-md transition-colors hover:border-indigo-400/60">
+          <Send size={12} />Пройти анкету
+        </button>
         <AccountChip />
       </div>
       {!signedIn && !inviteToken && <div data-testid="guest-note" className="fixed bottom-4 left-4 z-40 max-w-[min(330px,calc(100vw-96px))] rounded-2xl border border-amber-400/35 bg-[#101c30]/95 px-3 py-2 text-[11.5px] leading-snug text-slate-200 shadow-xl">
