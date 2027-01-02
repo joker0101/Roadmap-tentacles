@@ -32,6 +32,7 @@ import { acquireLock, listLocks, releaseClientLocks, releaseLock } from './locks
 import { deviceLabel as uaDeviceLabel } from '../device';
 import { listMailLog, retryMail, startMailQueue } from './mail-queue';
 import { assertInviteMailAllowed, confirmEmail, confirmEmailByLink, notMe, notMeHere, readWordWrap, rollbackEmail, saveWordWrap, resendEmailCode, sendProjectInvite } from './accounts';
+import { analyzeSurveys, getSurvey, listSurveys, submitSurvey, surveySchema, surveyUnseen } from './survey';
 import { answerTicket, changeEmail, changeLogin, changePassword, changeSecret, createQrLogin, createTicket, emailRecoveryEnabled, finishEmailReset, getAccount, listTickets, login, logout, ownerLogin, recoverBySecret, redeemQrLogin, register, removeAvatarFile, secretQuestionFor, serveAvatar, sendTestEmail, setCredentials, startEmailReset, supportBadge, updateProfile, uploadAvatar } from './accounts';
 
 type Context = { params: Promise<{ segments: string[] }> };
@@ -395,7 +396,15 @@ async function dispatch(req: Request, { params }: Context) {
   if (route === 'support') {
     const actor = await requireProfile(req);
     if (path.length === 1 && method === 'GET') return reply(await listTickets(actor.id));
-    if (id === 'badge' && path.length === 2 && method === 'GET') { const badge = await supportBadge(actor.id); return reply({ ...badge, recoveries: badge.isAdmin ? await waitingTickets() : 0 }); }
+    if (id === 'badge' && path.length === 2 && method === 'GET') { const badge = await supportBadge(actor.id); return reply({ ...badge, recoveries: badge.isAdmin ? await waitingTickets() : 0, surveys: await surveyUnseen(actor.id) }); }
+    // 8.2.7 · Анкета: отправка — любому вошедшему; список, карточка и ИИ-анализ — только владельцу (остальным 403 из requireAdmin).
+    if (id === 'survey' && path.length === 2 && method === 'POST') return reply(await submitSurvey(actor, input(surveySchema, await readJson(req, 16 * 1024))), 201);
+    if (id === 'surveys' && path.length === 2 && method === 'GET') return reply(await listSurveys(actor.id));
+    if (id === 'surveys' && op === 'analyze' && path.length === 3 && method === 'POST') {
+      const body = input(z.object({ consent: z.boolean() }), await readJson(req, 4 * 1024));
+      return analyzeSurveys(req, actor, body.consent === true);
+    }
+    if (id === 'surveys' && path.length === 3 && method === 'GET') return reply(await getSurvey(actor.id, input(uuid, op)));
     if (path.length === 1 && method === 'POST') {
       const body = input(z.object({ subject: z.string().trim().max(120).default(''), text: z.string().trim().min(1).max(20_000) }), await readJson(req, 64 * 1024));
       return reply(await createTicket(actor, body), 201);

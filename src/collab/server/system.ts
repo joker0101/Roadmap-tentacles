@@ -84,7 +84,7 @@ function execText(file: string, args: string[], timeout: number): Promise<string
   });
 }
 
-/** NVIDIA GPUs are visible only when Docker is started with GPU access; otherwise the value is null. */
+/** 8.2.0 этап 5: nvidia-smi на сервере. Нет программы, нет GPU или «[N/A]» в памяти — null (панель покажет честный фолбэк). */
 async function gpu(): Promise<GpuInfo | null> {
   const cached = store.gpu;
   if (cached && Date.now() - cached.at < (cached.value ? 2000 : 60_000)) return cached.value;
@@ -93,7 +93,11 @@ async function gpu(): Promise<GpuInfo | null> {
   let value: GpuInfo | null = null;
   if (line) {
     const [name, util, used, total] = line.split(',').map((s) => s.trim());
-    value = { name, utilization: Number.isFinite(Number(util)) ? Number(util) : null, memoryUsed: Number(used) * 1024 * 1024, memoryTotal: Number(total) * 1024 * 1024 };
+    const usedMiB = Number(used), totalMiB = Number(total), utilization = Number(util);
+    // Память обязательна: без неё процент и объём не показываем. Загрузка может быть «[N/A]» — тогда null.
+    if (name && Number.isFinite(usedMiB) && Number.isFinite(totalMiB) && totalMiB > 0) {
+      value = { name, utilization: Number.isFinite(utilization) ? utilization : null, memoryUsed: usedMiB * 1024 * 1024, memoryTotal: totalMiB * 1024 * 1024 };
+    }
   }
   store.gpu = { value, at: Date.now() };
   return value;

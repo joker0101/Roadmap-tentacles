@@ -7,7 +7,9 @@
 export type SoundName =
   | 'add' | 'sibling' | 'delete' | 'edit' | 'status' | 'collapse' | 'expand'
   | 'drop' | 'link' | 'unlink' | 'copy' | 'join' | 'leave' | 'save' | 'error'
-  | 'open' | 'toggle' | 'fullscreen' | 'chat' | 'preset';
+  | 'open' | 'toggle' | 'fullscreen' | 'chat' | 'preset' | 'undo' | 'redo'
+  // 8.2.7 §2: новые дискретные действия.
+  | 'grab' | 'magnet' | 'icon' | 'sticker' | 'thanks';
 
 const KEY = 'tentacles-sound-muted';
 let ctx: AudioContext | null = null;
@@ -62,10 +64,26 @@ const CUES: Record<SoundName, Tone[]> = {
   fullscreen: [{ f: 440, t: 0, d: .10, type: 'sine', g: .30, slide: 680 }],
   chat:       [{ f: 659, t: 0, d: .08, type: 'sine', g: .34 }, { f: 988, t: .07, d: .13, type: 'sine', g: .30 }],
   preset:     [{ f: 440, t: 0, d: .08, type: 'sine', g: .32 }, { f: 554, t: .06, d: .09, type: 'sine', g: .32 }, { f: 659, t: .12, d: .14, type: 'sine', g: .30 }],
+  // 8.2.5: «назад» — нисходящий сигнал, «вперёд» — восходящий.
+  undo:       [{ f: 620, t: 0, d: .12, type: 'triangle', g: .30, slide: 380 }],
+  redo:       [{ f: 380, t: 0, d: .12, type: 'triangle', g: .30, slide: 620 }],
+  // 8.2.7 §2: тихие, короче остальных.
+  grab:       [{ f: 330, t: 0, d: .05, type: 'sine', g: .16 }],
+  magnet:     [{ f: 698, t: 0, d: .06, type: 'sine', g: .14 }],
+  icon:       [{ f: 494, t: 0, d: .07, type: 'triangle', g: .22 }, { f: 622, t: .05, d: .08, type: 'triangle', g: .20 }],
+  sticker:    [{ f: 466, t: 0, d: .10, type: 'sine', g: .24 }, { f: 622, t: .07, d: .12, type: 'sine', g: .22 }],
+  thanks:     [{ f: 587, t: 0, d: .12, type: 'sine', g: .22 }, { f: 880, t: .10, d: .16, type: 'sine', g: .20 }],
 };
+
+/** Тестовый журнал (только если страница его завела): имена сыгранных сигналов. Без мьюта — не пишется. */
+function logForTests(name: SoundName) {
+  const log = (globalThis as { __tentaclesSounds?: SoundName[] }).__tentaclesSounds;
+  if (log) log.push(name);
+}
 
 export function playSound(name: SoundName) {
   if (muted) return;
+  logForTests(name);
   const target = ensureContext();
   if (!target) return;
   const { ac, out } = target;

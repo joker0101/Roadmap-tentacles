@@ -42,7 +42,7 @@ const names = await nodes(d);
 for (const n of ['Концепт', 'Прототип', 'Арт', 'Звук', 'Плейтест', 'Релиз']) assert.ok(names.includes(n), `ветка «${n}» создана`);
 assert.equal(names.filter((n) => n === 'Космические пираты').length, 1, 'центр один раз: корень карты, без дубля');
 await d.openNode('Прототип');
-assert.ok((await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value))).includes('Управление кораблём'), 'задачи ветки на месте');
+assert.ok((await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')))).includes('Управление кораблём'), 'задачи ветки на месте');
 
 // 3) GDD: 7 разделов в новой карте, превью перед созданием.
 await d.page.keyboard.down('Control'); await d.page.keyboard.press('KeyK'); await d.page.keyboard.up('Control');

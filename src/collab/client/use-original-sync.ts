@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import type { MindMapDoc } from '@/legacy/types/mindmap';
+import { fitToServerLimits } from '../limits';
+import { guardChanges, mergeAfterSend, notifyGuard, quarantineMessage } from '../send-guard';
 import { WORKSPACE_STORAGE_KEY } from '@/legacy/utils/mindStorage';
 import type { Collaborator, PeerDrag, Member, Profile, Project } from '../protocol';
 import { applyChanges, diffDocuments, equal, MergeConflict } from '../merge';
@@ -16,6 +18,8 @@ const ACTIVE_KEY = 'tentacles_active_project';
 const COARSE = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 const baseKey = (id: string) => `tentacles-shared-base:${id}`;
 const offlineKey = (id: string) => `tentacles-offline-draft:${id}`;
+/** Локальная копия по кнопке «Сохранить локальную копию»: отдельный ключ на каждое сохранение. Перечитка её не трогает. */
+export const offlineCopyPrefix = (id: string) => `tentacles-offline-copy:${id}:`;
 function getBase(id: string): MindMapDoc | null {
   try { const value = JSON.parse(store.getItem(baseKey(id)) || 'null'); return value?.id === id ? value as MindMapDoc : null; }
   catch { return null; }
@@ -251,11 +255,22 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
         // this keeps phones smooth instead of deep-comparing 166 nodes every tick.
         const raw = store.getItem(WORKSPACE_KEY) ?? '';
         if (raw !== lastRaw) { lastRaw = raw; lastLocal = mapFromBrowser(projectId); }
-        const current = lastLocal;
+        let current = lastLocal;
         if (!current) return;
+        // 8.2.6 §1: текст длиннее серверного лимита обрезаем в самой карте (а не только в отправке), иначе правка повторялась бы каждый проход.
+        const fit = fitToServerLimits(current);
+        if (fit.changed) {
+          current = fit.doc; lastLocal = fit.doc; replaceBrowserMap(fit.doc);
+          notifyGuard('Текст длиннее лимита сервера обрезан (узел — до 600 символов, заметка — до 14000).', 'info');
+        }
         if (raw === lastDiffRaw && revision === lastDiffRev && !pendingOperation) return;
         lastDiffRaw = raw; lastDiffRev = revision;
-        const changes = diffDocuments(base, current);
+        const guard = guardChanges(diffDocuments(base, current), base);
+        if (guard.quarantined.length) notifyGuard(quarantineMessage(guard.quarantined));
+        const changes = guard.send;
+        const sentBase = base;
+        // 8.2.6 §1: часть правок не ушла (карантин или остаток сверх 900) — локальную карту нельзя затереть ответом сервера.
+        const leftover = guard.quarantined.length > 0 || guard.deferred > 0;
         if (changes.length) {
           if (remote?.role === 'viewer') {
             replaceBrowserMap(remote.document); base = remote.document; setBase(base);
@@ -272,11 +287,18 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           pendingOperation = '';
           // Пока запрос шёл, пользователь мог править дальше: переносим эти правки на ответ сервера, их отправит следующий проход.
           const now = mapFromBrowser(projectId) ?? current;
-          const next = applyChanges(saved.document, diffDocuments(current, now));
+          // Неотправленное тоже остаётся в next: разница от базы отправки покрывает и его.
+          const next = mergeAfterSend(saved.document, sentBase, current, now, leftover);
           revision = saved.revision; base = saved.document; setBase(base);
           if (!equal(next, now)) replaceBrowserMap(next);
-          store.removeItem(offlineKey(projectId));
-          statusRef.current('Все изменения сохранены на сервере');
+          if (leftover) {
+            // Следующий проход должен заново посчитать разницу: иначе кэш diff скроет отложенные правки.
+            lastDiffRaw = '';
+            statusRef.current('Часть изменений отправлена; остальное уйдёт при следующем проходе.');
+          } else {
+            store.removeItem(offlineKey(projectId));
+            statusRef.current('Все изменения сохранены на сервере');
+          }
         }
       } catch (error) {
         if (!alive) return;
@@ -324,7 +346,8 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
           const permanent = status >= 400 && status < 500 && ![408, 429].includes(status);
           if (permanent) {
             saveDraft();
-            pauseSync('paused', `Сервер отклонил правку (ошибка ${status}). Правки сохранены на этом устройстве — «Повторить», «Перечитать» или «Сохранить локальную копию».`);
+            const reason = error instanceof RequestFailure && error.message ? `: ${error.message}` : '';
+            pauseSync('paused', `Сервер отклонил правку (ошибка ${status})${reason}. Правки сохранены на этом устройстве — «Повторить», «Перечитать» или «Сохранить локальную копию».`);
           } else {
             const text = status === 0 ? 'Нет связи с сервером.'
               : status === 408 ? 'Сервер не ответил вовремя.'
@@ -365,12 +388,33 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     const onSaveCopy = (event: Event) => {
       if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
       const local = mapFromBrowser(projectId);
-      if (local) store.setItem(offlineKey(projectId), JSON.stringify({ savedAt: new Date().toISOString(), baseRevision: revision, document: local }));
-      statusRef.current('Локальная копия сохранена на этом устройстве.');
+      if (!local) { statusRef.current('Локальных правок для копии нет.'); return; }
+      const savedAt = new Date().toISOString();
+      try { store.setItem(`${offlineCopyPrefix(projectId)}${savedAt}`, JSON.stringify({ savedAt, baseRevision: revision, document: local })); }
+      catch { statusRef.current('Не удалось сохранить локальную копию: в хранилище браузера нет места. Правки пока остаются в карте.'); return; }
+      statusRef.current('Локальная копия сохранена на этом устройстве, зашифрована. Перечитка её не удаляет. Вернуть в карту: «Восстановить копию».');
+      window.dispatchEvent(new CustomEvent('tentacles:offline-copy-saved', { detail: { projectId, savedAt } }));
+    };
+    // Баннер: «Восстановить копию» — последняя локальная копия возвращается в карту и уходит на сервер как обычные правки.
+    const onRestoreCopy = (event: Event) => {
+      if ((event as CustomEvent<{projectId:string}>).detail?.projectId !== projectId) return;
+      const latest = store.keys(offlineCopyPrefix(projectId)).at(-1);
+      let copy: MindMapDoc | null = null;
+      try { copy = latest ? (JSON.parse(store.getItem(latest) || 'null') as { document?: MindMapDoc } | null)?.document ?? null : null; } catch { copy = null; }
+      if (!copy || copy.id !== projectId) { statusRef.current('Локальная копия не найдена.'); return; }
+      const fitted = fitToServerLimits(copy);
+      replaceBrowserMap(fitted.doc);
+      if (fitted.changed) window.dispatchEvent(new CustomEvent('tentacles:notice', { detail: { message: 'Длинные тексты в копии обрезаны до норм сервера', tone: 'info' } }));
+      lastRaw = ''; lastDiffRaw = '';
+      resume();
+      statusRef.current('Локальная копия возвращена в карту. Сохраняем на сервер.');
+      window.dispatchEvent(new CustomEvent('tentacles:offline-copy-restored', { detail: { projectId } }));
+      void sync();
     };
     window.addEventListener('tentacles:sync-retry', onRetry);
     window.addEventListener('tentacles:sync-reload', onReload);
     window.addEventListener('tentacles:sync-save-copy', onSaveCopy);
+    window.addEventListener('tentacles:sync-restore-copy', onRestoreCopy);
     const onRevision = (event: Event) => { if ((event as CustomEvent<{projectId:string}>).detail?.projectId === projectId) void sync(); };
     const onFocus = () => { void sync(); };
     window.addEventListener('tentacles:shared-revision', onRevision); window.addEventListener('focus', onFocus); window.addEventListener('online', onFocus);
@@ -378,7 +422,7 @@ export function useOriginalSync(projectId: string | null, profile: Profile | nul
     return () => {
       alive = false; clearInterval(timer);
       window.removeEventListener('tentacles:shared-revision', onRevision); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus);
-      window.removeEventListener('tentacles:sync-retry', onRetry); window.removeEventListener('tentacles:sync-reload', onReload); window.removeEventListener('tentacles:sync-save-copy', onSaveCopy);
+      window.removeEventListener('tentacles:sync-retry', onRetry); window.removeEventListener('tentacles:sync-reload', onReload); window.removeEventListener('tentacles:sync-save-copy', onSaveCopy); window.removeEventListener('tentacles:sync-restore-copy', onRestoreCopy);
     };
   }, [projectId, profile]);
 }

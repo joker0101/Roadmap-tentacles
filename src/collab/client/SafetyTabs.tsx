@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, Database, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { AccountInfo } from '../protocol';
 import { api, sendJson } from './api';
+import { appLogText, clearAppLog, readAppLog } from './app-log';
 
 /* Вкладки кабинета: «Журнал безопасности» (для всех) и «Бэкапы» (только владелец). */
 
@@ -301,6 +302,39 @@ export function BackupsTab() {
           Вложения восстанавливаются вручную с компьютера владельца: см. раздел «Бэкапы и восстановление» в INSTRUKCIYA.txt.
         </p>
       </div>
+    </div>
+  );
+}
+
+/** 8.2.7 §5: журнал приложения — только для администратора (вкладка показывается при is_admin). */
+export function LogTab() {
+  const [entries, setEntries] = useState(() => readAppLog());
+  const [note, setNote] = useState('');
+  const refresh = () => setEntries(readAppLog());
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(appLogText(entries)); setNote('Скопировано'); }
+    catch { setNote('Не удалось скопировать'); }
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([appLogText(entries)], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `tentacles-log-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const clear = () => { clearAppLog(); refresh(); setNote('Журнал очищен'); };
+  return (
+    <div className="space-y-3" data-testid="app-log-tab">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-slate-300">Записей: {entries.length} из 500</span>
+        <button type="button" onClick={download} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-slate-100" data-testid="app-log-download">Скачать TXT</button>
+        <button type="button" onClick={copy} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-slate-100" data-testid="app-log-copy">Копировать</button>
+        <button type="button" onClick={clear} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-slate-100" data-testid="app-log-clear">Очистить</button>
+        <button type="button" onClick={refresh} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-slate-100">Обновить</button>
+        {note && <span role="status" className="text-xs text-slate-400">{note}</span>}
+      </div>
+      <p className="text-xs text-slate-500">Без содержимого карт и текстов. Хранится в этом браузере.</p>
+      <pre className="max-h-[50vh] overflow-auto rounded-lg bg-black/40 p-2 text-[11px] leading-snug text-slate-300" data-testid="app-log-view">{entries.length ? appLogText(entries.slice(-200)) : 'Пусто'}</pre>
     </div>
   );
 }

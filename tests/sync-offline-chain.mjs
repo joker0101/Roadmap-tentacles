@@ -31,7 +31,7 @@ const setMode = (m) => d.page.evaluate((v) => { window.__mode = v; }, m);
 const patches = () => d.page.evaluate(() => window.__patch);
 const status = () => d.page.evaluate(() => document.querySelector('[data-testid="sync-status"]')?.textContent ?? '');
 const banner = () => d.page.evaluate(() => document.querySelector('[data-testid="sync-banner"]')?.dataset.kind ?? null);
-const addTask = async (text) => { await d.type('input[aria-label="Новая задача"]', text); await d.page.keyboard.press('Enter'); };
+const addTask = async (text) => { await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', text); await d.page.keyboard.press('Enter'); };
 const waitStatus = (re, timeout = 20000) => d.page.waitForFunction((src) => new RegExp(src).test(document.querySelector('[data-testid="sync-status"]')?.textContent ?? ''), re.source, { polling: 200, timeout });
 const okCount = () => d.page.evaluate(() => window.__ok);
 // Ждём, пока сервер примет хотя бы один PATCH после базы b; статус в меню не читаем (он виден только в открытом меню).

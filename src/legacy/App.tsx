@@ -10,6 +10,7 @@ import {
   FileDown,
   FoldHorizontal,
   FolderOpen,
+  House,
   HelpCircle,
   Image as ImageIcon,
   Info,
@@ -58,6 +59,7 @@ import {
   QuickFilter,
   type NodeAttachment,
   CustomIcon,
+  MAX_DEPTH,
   TASK_STATUS_CYCLE,
   THEMES,
   uid,
@@ -67,10 +69,12 @@ import {
   addCenter,
   addChildNode,
   addSiblingNode,
+  canAddChild,
   deleteNodeSubtree,
   duplicateNodeSubtree,
   reorderSibling,
   setBranchCollapsedDeep,
+  isStickerNode,
 } from './utils/mindOps';
 import {
   computeWorkspaceLayout,
@@ -92,6 +96,9 @@ import {
 import { ContextMenu } from './components/ContextMenu';
 import { EuropaLogo } from './components/EuropaLogo';
 import { FloatingNodeBar } from './components/FloatingNodeBar';
+import { PhoneDock } from './components/PhoneDock';
+import { PhoneMoreSheet, PhoneSheetHead } from './components/PhoneSheet';
+import { usePhoneLayout, usePortrait } from './utils/phoneLayout';
 import { Camera, MindCanvas } from './components/MindCanvas';
 import { NotePopover } from './components/NotePopover';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -104,10 +111,14 @@ import { MAX_MODEL_BYTES, type Member } from '@/collab/protocol';
 import { modelFormat } from '@/collab/model-format';
 import { uploadAttachment } from '@/collab/client/files';
 import { AiAssist } from './components/AiAssist';
+import { addTreeNodes, applyAiActions } from './utils/aiActions';
+import { type AiAction, AI_TEXTS_LIMIT, dropEcho, type TaskTreeItem } from '@/collab/ai-actions';
+import type { Graph } from '@/collab/ai-text';
 import { AiBuild, type BuildKind, type BuildResult } from './components/AiBuild';
-import { addLinks, attachGraph, attachList, mapFromGraph } from './utils/aiBuild';
+import { addLinks, attachGraph, attachGraphReport, attachList, attachSticker, mapFromGraphReport, stickerItemsFrom } from './utils/aiBuild';
 import { AiChat } from './components/AiChat';
-import { IconDialog } from './components/IconPicker';
+import { requestNewTaskFocus } from './components/NodeTasks';
+import { IconDialog, type IconPick, type IconTarget } from './components/IconPicker';
 import { SelectionTranslator, TranslateDialog, type MapTranslation, type TranslateTarget } from './components/Translate';
 import { SelectionToolbar, setSelectionHandlers, type SelectionTarget } from './components/SelectionToolbar';
 import { showTranslation, shownText } from '@/collab/client/ai';
@@ -127,6 +138,7 @@ import { BoardSyncButton } from '@/collab/client/BoardSyncButton';
 import { ChatDrawer } from '@/collab/client/ChatDrawer';
 import { ServerStatus } from '@/collab/client/ServerStatus';
 import { SyncBanner } from '@/collab/client/SyncBanner';
+import { aiNodeTitle, TASK_TEXT_MAX } from '@/collab/ai-text';
 import { AccountChip } from '@/collab/client/AccountChip';
 import type { Collaborator, Directory, NodeLock, Project, ProjectSummary as SharedProjectSummary } from '@/collab/protocol';
 import { mapKeyVersion, api, exportDocument, type ExportFormat, RequestFailure, sendJson } from '@/collab/client/api';
@@ -153,7 +165,7 @@ interface ToastState {
   canUndo?: boolean;
 }
 
-type TopMenu = 'none' | 'maps' | 'file' | 'theme';
+type TopMenu = 'none' | 'maps' | 'file' | 'theme' | 'more';
 
 const MAX_HISTORY = 60;
 const EMPTY_WORKSPACE: MindWorkspace = { schemaVersion: 4, activeMapId: '', theme: 'europa', maps: [], updatedAt: new Date(0).toISOString() };
@@ -181,6 +193,23 @@ function readDirectoryCache(): DirectoryCache | null {
 
 function writeDirectoryCache(cache: DirectoryCache) {
   try { deviceStore.setItem(DIRECTORY_CACHE_KEY, JSON.stringify(cache)); } catch { /* private mode */ }
+}
+
+/** 8.2.0 · 4C-1: отступы под видимые шапку и нижнюю панель телефона. На десктопе панели нет — прежние 104/68. */
+function fitInsets(): { top: number; bottom: number } {
+  const dock = document.querySelector<HTMLElement>('.phone-dock');
+  if (!dock || getComputedStyle(dock).display === 'none') return { top: 104, bottom: 68 };
+  const header = document.querySelector<HTMLElement>('.top-header');
+  const headerBottom = header && getComputedStyle(header).display !== 'none' ? header.getBoundingClientRect().bottom : 0;
+  return { top: Math.ceil(headerBottom) + 12, bottom: Math.ceil(window.innerHeight - dock.getBoundingClientRect().top) + 12 };
+}
+
+/** 8.2.0 · 4D: центр зума кнопок «+/−» и «NN%» — центр контейнера холста (координаты относительно контейнера), не центр окна. */
+function canvasCenter(): { x: number; y: number } {
+  const el = document.querySelector<HTMLElement>('[data-testid="mind-canvas"]');
+  if (!el) return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  const r = el.getBoundingClientRect();
+  return { x: r.width / 2, y: r.height / 2 };
 }
 
 export function App() {
@@ -278,6 +307,8 @@ export function App() {
 
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 8.10: Ctrl-выделение нескольких узлов (основной узел — selectedId).
+  const [multiIds, setMultiIds] = useState<string[]>([]);
   const [customIconNodeId, setCustomIconNodeId] = useState<string | null>(null);
   const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number; world: { x: number; y: number } } | null>(null);
   const pointerWorldRef = useRef<{ x: number; y: number } | null>(null);
@@ -322,9 +353,11 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiNodeId, setAiNodeId] = useState<string | null>(null);
   /** 8.08: общее окно «ИИ предлагает — человек применяет». nodeId — куда вставить, без него — новая карта. */
-  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string } | null>(null);
+  const [buildAi, setBuildAi] = useState<{ kind: BuildKind; nodeId?: string; auto?: boolean } | null>(null);
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [iconNodeId, setIconNodeId] = useState<string | null>(null);
+  /** 8.2.6 §2 (пакет): выделенные узлы, на которые применяется иконка (пусто — только iconNodeId). */
+  const [iconTargetIds, setIconTargetIds] = useState<string[]>([]);
   const [translating, setTranslating] = useState<TranslateTarget | null>(null);
   /** Узел, который надо показать, когда откроется его карта (щелчок в календаре). */
   const [goTo, setGoTo] = useState<{ mapId: string; nodeId: string } | null>(null);
@@ -335,6 +368,7 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isFirstRender = useRef(true);
   const pendingFitRef = useRef(true);
+  const fitLayoutRef = useRef<unknown>(null);
   const pendingPinRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null);
   const pendingRevealIdRef = useRef<string | null>(null);
   const cameraRef = useRef(camera);
@@ -372,6 +406,12 @@ export function App() {
   }, [activeMap.id]);
   // 8.09 П5: личный фон (только у вас) перекрывает фон карты; общий фон документа не меняется.
   const personal = useUserPrefs();
+  // 8.10: «Выровнять задачи автоматически» — одно действие для панели стиля и верхней панели.
+  const alignTasksAuto = () => {
+    pendingFitRef.current = true;
+    updateActiveMap((m) => ({ ...m, nodes: Object.fromEntries(Object.entries(m.nodes).map(([id, n]) => [id, { ...n, offset: undefined, layoutOffsets: undefined }])) }), true);
+    showToast('Задачи выровнены. Ctrl+Z отменяет изменение.', 'success');
+  };
   const appearance = useMemo(() => ({ ...getAppearance(activeMap), ...localStyle, background: personal.background ?? getAppearance(activeMap).background }) as MapAppearance, [activeMap, localStyle, personal.background]);
   const layoutMode = getLayoutMode(activeMap);
   const previousMode = useRef(layoutMode);
@@ -387,6 +427,8 @@ export function App() {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+  // 8.2.7: музыка удалена из приложения; старый ключ настроек больше не нужен.
+  useEffect(() => { try { localStorage.removeItem('tentacles-music-v1'); } catch { /* приватный режим */ } }, []);
   const toggleSound = useCallback(() => {
     setSoundMutedState((m) => { const next = !m; setSoundMuted(next); if (!next) playSound('toggle'); return next; });
   }, []);
@@ -669,8 +711,7 @@ export function App() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const padX = vw < 640 ? 28 : 68;
-      const padTop = 104;
-      const padBot = 68;
+      const { top: padTop, bottom: padBot } = fitInsets();
       const availW = Math.max(200, vw - padX * 2);
       const availH = Math.max(200, vh - padTop - padBot);
       const b = targetLayout.bounds;
@@ -694,10 +735,16 @@ export function App() {
 
   // Run pending fit / pin / reveal after layout updates
   useEffect(() => {
+    // 8.2.0 · 4C-1: «вписать» запускает только смена раскладки. Выбор узла (касание) отложенную вписку не выполняет:
+    // иначе прикосновение приближало карту, если вписка была поставлена действием без смены раскладки.
+    const layoutChanged = fitLayoutRef.current !== layout;
+    fitLayoutRef.current = layout;
     if (pendingFitRef.current) {
       pendingFitRef.current = false;
-      fitToScreen(layout);
-      return;
+      if (layoutChanged) {
+        fitToScreen(layout);
+        return;
+      }
     }
 
     if (pendingPinRef.current) {
@@ -792,8 +839,9 @@ export function App() {
   );
 
   const [snapOn, setSnapOn] = useSnapGrid();
-  /** 8.08 · п.7: свёрнута ли колонка инструментов на телефоне. */
-  const [topCollapsed, setTopCollapsed] = useState(false);
+  /** 8.2.0 этап 4Б: телефон (портрет и ландшафт с тачем) — шапка, нижняя панель и листы. */
+  const phone = usePhoneLayout();
+  const portraitNow = usePortrait();
   // 8.08 · п.8: оверлеи не перекрывают друг друга.
   // Заметка и стиль-панель — обе справа: открытие одной закрывает другую.
   useEffect(() => { if (topMenu === 'theme' && noteOpenId) setNoteOpenId(null); }, [topMenu]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -802,11 +850,13 @@ export function App() {
   const phonePortrait = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px) and (orientation: portrait)').matches;
   useEffect(() => {
     if (!deadlinesOpen || !phonePortrait()) return;
-    setNoteOpenId(null); setTopMenu('none'); setTopCollapsed(true);
+    setNoteOpenId(null); setTopMenu('none');
   }, [deadlinesOpen]);
   useEffect(() => { if (noteOpenId && deadlinesOpen && phonePortrait()) setDeadlinesOpen(false); }, [noteOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleUndo = useCallback(() => {
     setEditingId(null);
+    // 8.2.5: звук только когда есть что отменить.
+    if (historyPast.length) playSound('undo');
     setStore((s) => {
       if (s.past.length === 0) return s;
       const previous = s.past[s.past.length - 1];
@@ -816,10 +866,11 @@ export function App() {
         future: [s.workspace, ...s.future.slice(0, MAX_HISTORY - 1)],
       };
     });
-  }, []);
+  }, [historyPast.length, historyFuture.length]);
 
   const handleRedo = useCallback(() => {
     setEditingId(null);
+    if (historyFuture.length) playSound('redo');
     setStore((s) => {
       if (s.future.length === 0) return s;
       const next = s.future[0];
@@ -829,7 +880,7 @@ export function App() {
         future: s.future.slice(1),
       };
     });
-  }, []);
+  }, [historyPast.length, historyFuture.length]);
 
   // Editing locks: first editor wins until release or expiry.
   const ensureUnlocked = useCallback((id: string): boolean => {
@@ -917,6 +968,36 @@ export function App() {
   }, [ensureUnlocked, showToast]);
 
   // Node mutations
+  /** 8.2.6 §2: все выделенные узлы (основной + Ctrl-выделение), которые есть в карте. */
+  const selectionIds = useMemo(() => {
+    if (!selectedId) return [] as string[];
+    const extra = multiIds.filter((id) => id !== selectedId && Boolean(activeMap.nodes[id]));
+    return activeMap.nodes[selectedId] ? [selectedId, ...extra] : extra;
+  }, [selectedId, multiIds, activeMap]);
+  const selectionTargets = useMemo<IconTarget[] | undefined>(() => (selectionIds.length > 1
+    ? selectionIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined), [selectionIds, activeMap]);
+  /** Иконки для нескольких узлов — одна правка карты (один Ctrl+Z). */
+  const patchIcons = useCallback((picks: IconPick[]) => {
+    const allowed = picks.filter((p) => ensureUnlocked(p.id));
+    if (!allowed.length) return;
+    // 8.2.7 §2: звук только если иконка реально сменилась.
+    if (allowed.some((p) => { const t = activeMap.nodes[p.id]; return t && !(t.icon === p.icon && !t.customIcon && t.customSvg === p.customSvg); })) playSound('icon');
+    updateActiveMap((m) => {
+      const nodes = { ...m.nodes }; let changed = false;
+      for (const p of allowed) {
+        const t = nodes[p.id];
+        if (!t || (t.icon === p.icon && !t.customIcon && t.customSvg === p.customSvg)) continue;
+        // 8.2.7 §3: иконка из каталога и SVG из ИИ взаимно исключают друг друга.
+        nodes[p.id] = { ...t, icon: p.icon, customIcon: undefined, customSvg: p.customSvg }; changed = true;
+      }
+      return changed ? { ...m, nodes, updatedAt: new Date().toISOString() } : m;
+    }, true);
+  }, [activeMap, ensureUnlocked, updateActiveMap]);
+  /** Открыть галерею иконок для узла; если узел в выделении — для всего выделения. */
+  const openIconFor = useCallback((id: string) => {
+    setIconTargetIds(selectionIds.length > 1 && selectionIds.includes(id) ? selectionIds : []);
+    setIconNodeId(id);
+  }, [selectionIds]);
   const patchNode = useCallback(
     (id: string, patch: Partial<MindNode>, recordHistory = true, batchKey?: string) => {
       const onlyCollapse = Object.keys(patch).length === 1 && 'collapsed' in patch;
@@ -1119,7 +1200,11 @@ export function App() {
   const handleAddChild = useCallback(
     (parentId: string, side?: NodeSide) => {
       const res = addChildNode(activeMap, parentId, { side });
-      if (res.map === activeMap) return;
+      if (res.map === activeMap) {
+        // «+» на узле последнего уровня ничего не создаёт, и говорим почему.
+        if (activeMap.nodes[parentId] && !canAddChild(activeMap.nodes, parentId)) showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error');
+        return;
+      }
       playSound('add');
       pinNode(parentId);
       updateActiveMap(() => res.map, true);
@@ -1795,6 +1880,26 @@ export function App() {
       } else if (e.key === ' ' || e.key === 'F2') {
         e.preventDefault();
         startLockedEdit(selectedId);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && multiIds.length > 1) {
+        // 8.10: удаление всего Ctrl-набора одним действием (отмена — Ctrl+Z).
+        e.preventDefault();
+        let m = activeMap;
+        let removed = 0;
+        for (const id of multiIds) {
+          if (id === activeMap.rootId || !m.nodes[id] || getForeignLockInSubtree(m, id)) continue;
+          const res = deleteNodeSubtree(m, id);
+          if (res.removedCount) { m = res.map; removed += res.removedCount; }
+        }
+        if (removed) {
+          playSound('delete');
+          updateActiveMap(() => m, true);
+          setSelectedId(activeMap.rootId);
+          setEditingId(null);
+          showToast(`Удалено узлов: ${multiIds.length}. Ctrl+Z отменяет.`, 'info');
+        }
+        setMultiIds([]);
+      } else if (e.key === 'Escape' && multiIds.length) {
+        setMultiIds([]);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedId !== activeMap.rootId) {
           e.preventDefault();
@@ -1823,6 +1928,7 @@ export function App() {
     activeMap.rootId,
     activeMap.layout,
     editingId,
+    multiIds,
     fitToScreen,
     handleAddChild,
     handleAddSibling,
@@ -1848,8 +1954,7 @@ export function App() {
 
   // Zoom helpers
   const zoomBy = (factor: number) => {
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight / 2;
+    const { x: cx, y: cy } = canvasCenter();
     setCamera((prev) => {
       const next = Math.min(4, Math.max(Math.min(.05, prev.zoom), prev.zoom * factor));
       const ratio = next / prev.zoom;
@@ -1960,20 +2065,51 @@ export function App() {
     return () => setSelectionHandlers(null);
   }, [patchNode, showToast]);
   const insertAiNode = (answer: string, placement: 'inside' | 'beside' = 'inside') => {
-    const plain = answer.replace(/\*\*|__/g, '').trim(), first = plain.split('\n')[0].replace(/^#+\s*/, '').trim(), short = plain.length <= 120 && !plain.includes('\n');
+    // Заголовок — из кавычек или первого предложения (aiNodeTitle); прозаическое вступление целиком в заголовок не попадает.
+    const { title, note } = aiNodeTitle(answer);
     // 8.08 (п.4): «Рядом с веткой» — узел становится соседом выбранной ветки под её родителем.
     const parentId = placement === 'beside' && activeMap.nodes[aiTarget]?.parentId ? activeMap.nodes[aiTarget].parentId! : aiTarget;
-    const res = addChildNode(activeMap, parentId, { text: short ? plain : first.length > 120 ? `${first.slice(0, 117)}…` : first || 'Ответ ИИ' });
-    if (res.map === activeMap) return;
+    const res = addChildNode(activeMap, parentId, { text: title });
+    if (res.map === activeMap) {
+      if (activeMap.nodes[parentId] && !canAddChild(activeMap.nodes, parentId)) showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error');
+      return;
+    }
     playSound('add'); pinNode(aiTarget);
-    updateActiveMap(() => (short ? res.map : { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note: plain } } }), true);
-    showToast(short ? 'Узел добавлен' : 'Узел добавлен, полный ответ лежит в его описании', 'success');
+    updateActiveMap(() => (note ? { ...res.map, nodes: { ...res.map.nodes, [res.newId]: { ...res.map.nodes[res.newId], note } } } : res.map), true);
+    showToast(note ? 'Узел добавлен, полный ответ лежит в его описании' : 'Узел добавлен', 'success');
+  };
+  /** 8.2.4: всё, что создаёт ИИ, — дочерние узлы выбранной ветки (не пункты чеклиста). */
+  const addAiNodes = (parentId: string, items: TaskTreeItem[]): boolean => {
+    if (!activeMap.nodes[parentId] || !ensureUnlocked(parentId)) return false;
+    const r = addTreeNodes(activeMap, parentId, items);
+    if (!r.added) { showToast(`Достигнут предел глубины: ${MAX_DEPTH} уровней`, 'error'); return false; }
+    playSound('add'); pinNode(parentId);
+    updateActiveMap(() => r.map, true);
+    showToast(`Добавлено узлов: ${r.added}${r.cut ? ` · пропущено по глубине: ${r.cut}` : ''}, в «${activeMap.nodes[parentId].text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
+    return true;
   };
   const insertAiTasks = (tasks: string[]) => {
-    const node = activeMap.nodes[aiTarget], room = 200 - (node.tasks?.length ?? 0), list = tasks.slice(0, Math.max(0, room));
-    if (!list.length || !ensureUnlocked(aiTarget)) { if (!list.length) showToast('У узла уже 200 задач', 'error'); return; }
-    patchNode(aiTarget, { tasks: [...(node.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
-    showToast(`Добавлено задач: ${list.length}, в узел «${node.text.replace(/\s+/g, ' ').slice(0, 40)}»`, 'success');
+    const list = tasks.map((t) => t.trim().slice(0, TASK_TEXT_MAX)).filter(Boolean).slice(0, AI_TEXTS_LIMIT).map((text) => ({ text, children: [] }));
+    if (list.length) addAiNodes(aiTarget, list);
+  };
+  /** 8.2.4: действия из ответа ИИ в чате. Возвращает строки отчёта для ленты. */
+  const runAiActions = (actions: AiAction[], ctx: { allowDelete: boolean }): string[] => {
+    // 8.2.6 §2: все действия ответа — одна правка карты (один Ctrl+Z); выделение и разрешение на удаление передаются явно.
+    const r = applyAiActions(activeMap, actions, selectedId ?? null, (id) => ensureUnlocked(id), { selectedIds: multiIds, allowDelete: ctx.allowDelete });
+    if (r.map !== activeMap) updateActiveMap(() => r.map, true);
+    if (r.calendar) setCalendarOpen(true);
+    for (const view of r.views) {
+      if (view === 'gantt') setGanttOpen(true);
+      else if (view === 'deadlines') setDeadlinesOpen(true);
+      else setStartScreenOpen(true);
+    }
+    return r.log;
+  };
+  /** 8.2.4: проект «с нуля», созданный ИИ по запросу в чате. */
+  const createAiProject = (name: string, graph: Graph) => {
+    const made = mapFromGraphReport(name, graph, true);
+    showMap(made.map); playSound('preset');
+    showToast(`Проект создан: ${made.map.title}${made.cut ? ` · обрезано по глубине ${MAX_DEPTH}: ${made.cut} узл.` : ''}`, 'success');
   };
 
   const applyBuild = (result: BuildResult) => {
@@ -1986,23 +2122,29 @@ export function App() {
     }
     const target = buildAi?.nodeId;
     if (result.graph && !target) {
-      const created = mapFromGraph(result.name ?? 'Проект с ИИ', result.graph, result.center);
-      showMap(created); playSound('preset'); setBuildAi(null);
-      showToast(`Карта создана: ${created.title}`, 'success'); return;
+      const made = mapFromGraphReport(result.name ?? 'Проект с ИИ', result.graph, result.center);
+      showMap(made.map); playSound('preset'); setBuildAi(null);
+      showToast(`Карта создана: ${made.map.title}${made.cut ? ` · обрезано по глубине ${MAX_DEPTH}: ${made.cut} узл.` : ''}`, 'success'); return;
     }
     if (!target || !activeMap.nodes[target] || !ensureUnlocked(target)) { setBuildAi(null); return; }
+    // 8.2.6 §8: к стикеру ИИ-результат не прикрепляется (стикер — лист).
+    if (isStickerNode(activeMap.nodes[target]) && !result.placement) { showToast('К стикеру ветки не прикрепляются', 'error'); setBuildAi(null); return; }
     // 8.08 (п.4): «От ветки» — корни графа становятся соседями узла под его родителем; у центра родителя нет — ветви центра.
     const parentOfTarget = activeMap.nodes[target].parentId;
     const attachTo = result.placement === 'beside' && parentOfTarget ? parentOfTarget : target;
-    if (result.graph) updateActiveMap((m) => attachGraph(m, attachTo, result.graph!));
-    if (result.texts && result.asNodes) updateActiveMap((m) => attachList(m, target, result.texts!));
-    else if (result.texts) {
-      // 2.3.3: идеи — задачи узла; лимит 200 задач на узел.
-      const n = activeMap.nodes[target], list = result.texts.slice(0, Math.max(0, 200 - (n.tasks?.length ?? 0)));
-      patchNode(target, { tasks: [...(n.tasks ?? []), ...list.map((text) => ({ id: uid('task'), text, done: false }))] });
-    }
-    playSound('add'); pinNode(target); setBuildAi(null);
-    showToast('Добавлено из ИИ', 'success');
+    // Отчёт применения: сколько узлов не создано из-за предела глубины (считаем по текущей карте, как и применяем).
+    // 8.2.5: корень, повторяющий название узла, не создаётся: его ветки становятся ветками узла.
+    const graph = result.graph && result.kind === 'develop' ? dropEcho(result.graph, activeMap.nodes[target].text) : result.graph;
+    const cutDepth = graph ? attachGraphReport(activeMap, attachTo, graph).cut : 0;
+    if (graph) updateActiveMap((m) => attachGraph(m, attachTo, graph));
+    // 8.2.4: идеи штурма — дочерние узлы (не пункты чеклиста). Стикер штурма — отдельный шаг.
+    if (result.texts && result.asSticker) updateActiveMap((m) => attachSticker(m, target, result.texts!));
+    else if (result.texts) updateActiveMap((m) => attachList(m, target, result.texts!));
+    playSound(result.asSticker ? 'sticker' : 'add'); pinNode(target); setBuildAi(null);
+    // 8.10: после ИИ-развития — тост с «Отменить» (Ctrl+Z работает так же).
+    // 8.2.6 §8: стикер — отдельный тост, отмена (Ctrl+Z) доступна.
+    if (result.asSticker) showToast(`Стикер создан: ${stickerItemsFrom(result.texts ?? []).length} предложений`, 'info', true);
+    else showToast(`${result.kind === 'develop' ? 'ИИ добавил ветки и задачи' : 'Добавлено из ИИ'}${cutDepth ? ` · обрезано по глубине ${MAX_DEPTH}: ${cutDepth} узл.` : ''}`, 'success', result.kind === 'develop');
   };
   const paletteItems = (): PaletteItem[] => {
     const icon = (I: typeof Search) => <I className="h-4 w-4" />, out: PaletteItem[] = [];
@@ -2016,12 +2158,12 @@ export function App() {
       if (historyPast.length) command('undo', 'Отменить', Undo2, handleUndo, 'Ctrl+Z');
       if (historyFuture.length) command('redo', 'Вернуть', Redo2, handleRedo, 'Ctrl+Y', 'повторить');
       command('find', 'Найти и подсветить на карте', Search, () => { setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 60); }, 'Ctrl+F', 'поиск');
-      command('calendar', 'Календарь', CalendarDays, () => setCalendarOpen(true));
-      command('deadlines', 'Сроки', CalendarClock, () => setDeadlinesOpen(true), undefined, 'дедлайны');
-      command('gantt', 'Диаграмма', ChartGantt, () => setGanttOpen(true), undefined, 'gantt сроки');
+      command('calendar', 'Календарь', CalendarDays, () => { playSound('open'); setCalendarOpen(true); });
+      command('deadlines', 'Сроки', CalendarClock, () => { playSound('open'); setDeadlinesOpen(true); }, undefined, 'дедлайны');
+      command('gantt', 'Диаграмма', ChartGantt, () => { playSound('open'); setGanttOpen(true); }, undefined, 'gantt сроки');
       command('ai-chat', 'ИИ-ассистент', Brain, () => setAiChatOpen(true), undefined, 'спросить чат нейросеть');
       command('ai-map', 'Перевести всю карту', Globe, () => setTranslating({ kind: 'map', nodeId: activeMap.rootId }), undefined, 'ии язык перевод');
-      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId }), undefined, 'дерево подзадачи декомпозиция задачи риски');
+      if (selectedId && activeMap.nodes[selectedId]) command('ai-node', 'Развить с ИИ', Brain, () => setBuildAi({ kind: 'develop', nodeId: selectedId, auto: true }), undefined, 'дерево подзадачи декомпозиция задачи риски');
       if (selectedId && activeMap.nodes[selectedId]) command('ai-describe', 'Описание и задачи с ИИ', Brain, () => setAiNodeId(selectedId), undefined, 'описание узла задачи из текста');
       command('ai-project', 'Проект с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'project' }), undefined, 'структура проект план ветки');
       command('ai-gdd', 'GDD с ИИ (новая карта)', Brain, () => setBuildAi({ kind: 'gdd' }), undefined, 'геймдизайн игра механики');
@@ -2086,7 +2228,7 @@ export function App() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
+    <div className="relative h-screen w-screen overflow-hidden" style={{ ["--sheet-bg" as string]: theme.isDark ? "#0f1927" : "#ffffff" } as React.CSSProperties}>
       <ProjectSummary
         title={activeMap.title}
         stats={projectStats}
@@ -2126,8 +2268,18 @@ export function App() {
         cursorScale={1 / camera.zoom}
         appearanceOverride={appearance}
         reduceMotion={lowPower}
-        onSelect={(id) => {
+        multiIds={multiIds}
+        onSelect={(id, additive) => {
           window.dispatchEvent(new CustomEvent('tentacles:selection', { detail: { nodeId: id } }));
+          if (additive && id) {
+            setMultiIds((prev) => {
+              const base = prev.length ? prev : (selectedId ? [selectedId] : []);
+              return base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+            });
+            return;
+          }
+          // Тот же пустой набор не пересоздаём: иначе каждое нажатие перерисовывало бы всё приложение (и тормозило перетаскивание).
+          setMultiIds((p) => (p.length ? [] : p));
           setSelectedId(id);
           setContextMenu(null);
           setTopMenu('none');
@@ -2219,11 +2371,14 @@ export function App() {
           noteOpen={noteOpenId === selectedLayout.id}
           linkModeActive={linkFromId === selectedLayout.id}
           onAddChild={() => handleAddChild(selectedLayout.id)}
+          onAddTask={() => startLockedEdit(selectedLayout.id)}
           onAddSibling={() => handleAddSibling(selectedLayout.id, 'after')}
           onAddSiblingBefore={() => handleAddSibling(selectedLayout.id, 'before')}
           onSetStatus={(st: NodeStatus) => patchNode(selectedLayout.id, { status: st })}
           onSetColor={(color: BranchColorId) => patchNode(selectedLayout.id, { color })}
-          onSetIcon={(icon) => patchNode(selectedLayout.id, { icon, customIcon: undefined })}
+          onSetIcon={(icon) => { playSound('icon'); patchNode(selectedLayout.id, { icon, customIcon: undefined, customSvg: undefined }); }}
+          iconTargets={selectionTargets}
+          onSetIconMany={patchIcons}
           onDrawIcon={() => openCustomIconForNode(selectedLayout.id)}
           onAttach={() => handlePickAttachments(selectedLayout.id)}
           onToggleNote={() => toggleNoteForNode(selectedLayout.id)}
@@ -2234,28 +2389,26 @@ export function App() {
         />
       )}
 
-      {/* 8.08 · п.7: на портретном телефоне три панели складываются в одну прокручиваемую колонку слева (globals.css).
-          На остальных экранах обёртка display: contents — раскладка прежняя. */}
-      <div className={`top-panel ${topCollapsed ? 'tp-collapsed' : ''}`} data-testid="top-panel">
-        <button
-          type="button"
-          className="tp-toggle"
-          onClick={() => setTopCollapsed((c) => !c)}
-          aria-expanded={!topCollapsed}
-          aria-label={topCollapsed ? 'Развернуть панель инструментов' : 'Свернуть панель инструментов'}
-          title={topCollapsed ? 'Развернуть панель' : 'Свернуть панель'}
-          data-testid="top-panel-toggle"
-        >
-          <ChevronDown className={`h-4 w-4 ${topCollapsed ? '-rotate-90' : 'rotate-180'}`} />
-        </button>
+      <div className="top-header" data-testid="top-header" style={pillStyle}>
+      {/* 8.2.0 · 4D: телефон — выход на стартовый экран одним нажатием; на десктопе скрыта (CSS). */}
+      <button
+        type="button"
+        data-testid="phone-home"
+        className="phone-home"
+        aria-label="На стартовый экран"
+        title="На стартовый экран"
+        onClick={() => setStartScreenOpen(true)}
+      >
+        <House className="h-5 w-5" aria-hidden="true" />
+      </button>
       {/* ===== Top-Left Floating Pill: Map switcher + File + Undo/Redo ===== */}
       <div
-        className="fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
+        className="top-pill fixed left-3 top-11 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:left-4 sm:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Map switcher */}
-        <div className="relative">
+        <div className="relative map-wrap">
           <button
             type="button"
             onClick={() => setTopMenu((m) => (m === 'maps' ? 'none' : 'maps'))}
@@ -2269,9 +2422,10 @@ export function App() {
 
           {topMenu === 'maps' && (
             <div
-              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
+              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md phone-sheet"
               style={dropdownStyle}
             >
+              <PhoneSheetHead title="Карты" onClose={() => setTopMenu('none')} />
               <div
                 className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider"
                 style={{ color: theme.textMuted }}
@@ -2376,7 +2530,7 @@ export function App() {
 
         <span className="h-4 w-px" style={{ backgroundColor: theme.border }} />
 
-        <BoardSyncButton theme={theme} />
+        <div className="desk-only contents"><BoardSyncButton theme={theme} /></div>
         <ChatDrawer theme={theme} />
         <button type="button" data-testid="ai-chat-open" title="ИИ-ассистент" aria-label="ИИ-ассистент" aria-pressed={aiChatOpen} onClick={() => setAiChatOpen((v) => !v)} className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"><Brain className="h-3.5 w-3.5" style={{ color: theme.accent }} /></button>
         <span className="h-4 w-px" style={{ backgroundColor: theme.border }} />
@@ -2386,7 +2540,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setTopMenu((m) => (m === 'file' ? 'none' : 'file'))}
-            className="flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors hover:bg-sky-500/15"
+            className="desk-only flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors hover:bg-sky-500/15"
             title={
               linkedFileName
                 ? `Привязан файл: ${linkedFileName}`
@@ -2402,9 +2556,10 @@ export function App() {
 
           {topMenu === 'file' && (
             <div
-              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md"
+              className="animate-pop-in absolute left-0 mt-2 w-60 rounded-2xl border p-1.5 backdrop-blur-md phone-sheet"
               style={dropdownStyle}
             >
+              <PhoneSheetHead title="Файл" onClose={() => setTopMenu('none')} />
               {([['Календарь', <CalendarDays key="i" className="h-3.5 w-3.5 text-cyan-400" />, () => setCalendarOpen(true)], ['Сроки', <CalendarClock key="i" className="h-3.5 w-3.5 text-amber-400" />, () => setDeadlinesOpen(true)], ['Диаграмма', <ChartGantt key="i" className="h-3.5 w-3.5 text-indigo-400" />, () => setGanttOpen(true)], ...(liveProjectId ? [['История версий', <History key="i" className="h-3.5 w-3.5 text-emerald-400" />, () => setHistoryOpen(true)] as [string, React.ReactNode, () => void]] : [])] as Array<[string, React.ReactNode, () => void]>).map(([label, icon, go]) => (
                 <button key={label} type="button" onClick={() => { setTopMenu('none'); go(); }} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs hover:bg-sky-500/15">{icon}{label}</button>
               ))}
@@ -2475,7 +2630,7 @@ export function App() {
         </div>
 
         {/* Undo / Redo */}
-        <div className="hidden items-center sm:flex tp-show">
+        <div className="hidden items-center sm:flex desk-only">
           <span className="h-4 w-px mr-0.5" style={{ backgroundColor: theme.border }} />
           <button
             type="button"
@@ -2511,10 +2666,11 @@ export function App() {
 
       {/* ===== Top-Center Subtle Pill: Search OR Quick Filter ===== */}
       <div
-        className="fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-show tp-center"
+        className={`fixed left-1/2 top-24 z-20 hidden -translate-x-1/2 items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none md:flex min-[1680px]:top-12 tp-center${searchOpen ? ' phone-sheet' : ''}`}
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
+        {searchOpen && <PhoneSheetHead title="Поиск" onClose={() => setSearchOpen(false)} />}
         {searchOpen ? (
           <div className="flex h-7 items-center gap-2 px-2">
             <Search className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
@@ -2571,10 +2727,11 @@ export function App() {
                 aria-label={f.label}
                 title={f.label}
                 onClick={() => {
-                  playSound('toggle');
+                  // 8.2.7: календарь и диаграмма открываются с одним сигналом «open», без «toggle».
+                  if (f.id !== 'calendar' && f.id !== 'gantt') playSound('toggle');
                   if (f.id === 'deadlines') { setDeadlinesOpen((v) => !v); return; }
-                  if (f.id === 'calendar') { setCalendarOpen(true); return; }
-                  if (f.id === 'gantt') { setGanttOpen(true); return; }
+                  if (f.id === 'calendar') { playSound('open'); setCalendarOpen(true); return; }
+                  if (f.id === 'gantt') { playSound('open'); setGanttOpen(true); return; }
                   setQuickFilter(f.id);
                   if (f.id !== 'all') {
                     pendingFitRef.current = true;
@@ -2611,11 +2768,11 @@ export function App() {
 
       {/* ===== Top-Right Floating Pill: Search + Layout + Theme + Help ===== */}
       <div
-        className="fixed right-3 top-11 z-30 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:right-4 sm:top-12"
+        className="top-pill fixed right-3 top-11 z-30 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:right-4 sm:top-12"
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <AccountChip compact className="mr-1 border-0 bg-transparent" />
+        <AccountChip compact className="mr-1 border-0 bg-transparent ph-account" />
         <button
           type="button"
           onClick={() => {
@@ -2623,15 +2780,16 @@ export function App() {
             requestAnimationFrame(() => searchInputRef.current?.focus());
           }}
           title="Поиск на карте (Ctrl+F)"
-          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex tp-show"
+          className="hidden h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15 md:flex ph-search"
           style={{ color: searchOpen ? theme.accent : theme.text }}
         >
           <Search className="h-3.5 w-3.5" />
         </button>
 
         {/* 8.08: на телефоне индикатор сервера и полный экран прячутся, чтобы обе верхние панели помещались в ширину */}
-        <div className="tp-show"><ServerStatus theme={theme} /></div>
+        <div className="desk-only"><ServerStatus theme={theme} /></div>
         <SyncBanner />
+        <div className="desk-only contents">
         <span className="mx-0.5 h-4 w-px max-[767px]:hidden" style={{ backgroundColor: theme.border }} />
 
         {/* Balanced vs Right-tree toggle */}
@@ -2674,6 +2832,17 @@ export function App() {
 
         <button
           type="button"
+          onClick={alignTasksAuto}
+          title="Выровнять задачи автоматически"
+          aria-label="Выровнять задачи автоматически"
+          data-testid="top-align-tasks"
+          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={toggleSound}
           title={soundMuted ? 'Включить звук действий' : 'Выключить звук действий'}
           aria-label={soundMuted ? 'Включить звук' : 'Выключить звук'}
@@ -2702,8 +2871,9 @@ export function App() {
         >
           <HelpCircle className="h-3.5 w-3.5" />
         </button>
+        </div>
       </div>
-      </div>{/* /top-panel */}
+      </div>{/* /top-header */}
 
       {topMenu === 'theme' && (
         <StylePanel
@@ -2718,21 +2888,57 @@ export function App() {
           onChange={(patch) => {
             if (patch.fontScale !== undefined) pinNode(activeMap.rootId);
             playSound('toggle');
+            // Фон — общий для карты; стиль, палитра и шевеление ветвей — личные (8.2.7 §3).
             const { background, ...own } = patch;
             if (background) updateActiveMap((m) => (getAppearance(m).background === background ? m : { ...m, appearance: { ...getAppearance(m), background }, updatedAt: new Date().toISOString() }), true);
             if (Object.keys(own).length) setStyle(own);
           }}
-          onResetPositions={() => {
-            pendingFitRef.current = true;
-            updateActiveMap((m) => ({ ...m, nodes: Object.fromEntries(Object.entries(m.nodes).map(([id, n]) => [id, { ...n, offset: undefined, layoutOffsets: undefined }])) }), true);
-            showToast('Задачи выровнены. Ctrl+Z отменяет изменение.', 'success');
-          }}
+          onResetPositions={alignTasksAuto}
+          onClose={() => setTopMenu('none')}
+        />
+      )}
+
+      {/* 8.2.0 этап 4Б: нижняя панель телефона и лист «Ещё» (портрет — 5 пунктов, ландшафт — 8). */}
+      {phone && (
+        <PhoneDock
+          theme={theme}
+          portrait={portraitNow}
+          onAddBranch={() => handleAddChild(selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId)}
+          onAddTask={() => startLockedEdit(selectedId && activeMap.nodes[selectedId] ? selectedId : activeMap.rootId)}
+          onAi={() => setAiChatOpen(true)}
+          onChat={() => window.dispatchEvent(new CustomEvent('tentacles:open-chat'))}
+          onCalendar={() => setCalendarOpen(true)}
+          onGantt={() => setGanttOpen(true)}
+          onStyle={() => setTopMenu('theme')}
+          onMore={() => setTopMenu((m) => (m === 'more' ? 'none' : 'more'))}
+        />
+      )}
+      {phone && topMenu === 'more' && (
+        <PhoneMoreSheet
+          theme={theme}
+          primary={portraitNow ? [
+            { id: 'calendar', label: 'Календарь', icon: <CalendarDays size={20} />, onClick: () => { setTopMenu('none'); playSound('open'); setCalendarOpen(true); } },
+            { id: 'gantt', label: 'Диаграмма', icon: <ChartGantt size={20} />, onClick: () => { setTopMenu('none'); playSound('open'); setGanttOpen(true); } },
+            { id: 'style', label: 'Стили', icon: <Palette size={20} />, onClick: () => setTopMenu('theme') },
+          ] : []}
+          actions={[
+            { id: 'undo', label: 'Отменить', icon: <Undo2 size={18} />, onClick: () => handleUndo() },
+            { id: 'redo', label: 'Вернуть', icon: <Redo2 size={18} />, onClick: () => handleRedo() },
+            { id: 'snap', label: 'Привязка к сетке', icon: <Grid3x3 size={18} />, active: snapOn, onClick: () => setSnapOn(!snapOn) },
+            { id: 'align', label: 'Выровнять задачи', icon: <RotateCcw size={18} />, onClick: () => { setTopMenu('none'); alignTasksAuto(); } },
+            { id: 'layout', label: layoutMode === 'balanced' ? 'Дерево вправо' : 'Карта в обе стороны', icon: <Split size={18} />, onClick: () => toggleLayout() },
+            { id: 'deadlines', label: 'Сроки', icon: <CalendarClock size={18} />, onClick: () => { setTopMenu('none'); setDeadlinesOpen(true); } },
+            { id: 'file', label: 'Файл и экспорт', icon: <Save size={18} />, onClick: () => setTopMenu('file') },
+            { id: 'sound', label: soundMuted ? 'Включить звук' : 'Выключить звук', icon: soundMuted ? <VolumeX size={18} /> : <Volume2 size={18} />, onClick: () => toggleSound() },
+            { id: 'fullscreen', label: isFullscreen ? 'Выйти из полного экрана' : 'Полный экран', icon: isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />, onClick: () => toggleFullscreen() },
+            { id: 'help', label: 'Подсказки и клавиши', icon: <HelpCircle size={18} />, onClick: () => { setTopMenu('none'); setHelpOpen(true); } },
+          ]}
           onClose={() => setTopMenu('none')}
         />
       )}
 
       {/* ===== Bottom-Left Contextual IOctopus Tip ===== */}
-      <div className="pointer-events-none fixed bottom-3 left-3 z-20 hidden max-w-[65vw] sm:bottom-4 sm:left-4 sm:block">
+      <div className="desk-only pointer-events-none fixed bottom-3 left-3 z-20 hidden max-w-[65vw] sm:bottom-4 sm:left-4 sm:block">
         {linkFromId ? (
           <div
             className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium backdrop-blur-md"
@@ -2769,7 +2975,7 @@ export function App() {
 
       {/* ===== Bottom-Right Floating Pill: Collapse/Expand + Zoom + Fit ===== */}
       <div
-        className="fixed bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:bottom-4 sm:right-4"
+        className={`phone-zoom fixed bottom-3 right-3 z-20 flex items-center gap-0.5 rounded-full border px-1.5 py-1 backdrop-blur-md select-none sm:bottom-4 sm:right-4${selectedLayout ? ' phone-zoom-off' : ''}`}
         style={pillStyle}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -2777,7 +2983,7 @@ export function App() {
           type="button"
           onClick={() => handleToggleCollapse(activeMap.rootId)}
           title={rootCollapsed ? 'Развернуть все ветки' : 'Свернуть все ветки'}
-          className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
+          className="desk-only flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-sky-500/15"
         >
           {!rootCollapsed ? (
             <FoldHorizontal className="h-3.5 w-3.5" />
@@ -2799,8 +3005,7 @@ export function App() {
         <button
           type="button"
           onClick={() => setCamera((prev) => {
-            const cx = window.innerWidth / 2;
-            const cy = window.innerHeight / 2;
+            const { x: cx, y: cy } = canvasCenter();
             const ratio = 1 / prev.zoom;
             return { zoom: 1, x: cx - (cx - prev.x) * ratio, y: cy - (cy - prev.y) * ratio };
           })}
@@ -2843,11 +3048,14 @@ export function App() {
       {palette}
       {ganttOpen && <GanttView map={activeMap} onClose={() => setGanttOpen(false)} onOpen={(nodeId) => { setGanttOpen(false); setGoTo({ mapId: activeMap.id, nodeId }); }} />}
       {historyOpen && liveProjectId && (() => { const p = sharedProjects.find((x) => x.id === liveProjectId); return p && <HistoryWindow project={p} onClose={() => setHistoryOpen(false)} />; })()}
-      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onUpdate={(patch) => { if (!ensureUnlocked(aiNodeId)) return false; patchNode(aiNodeId, patch); return true; }} onClose={() => setAiNodeId(null)} />}
-      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
-      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onClose={() => setAiChatOpen(false)} />}
+      {aiNodeId && activeMap.nodes[aiNodeId] && <AiAssist node={activeMap.nodes[aiNodeId]} map={activeMap} scope={aiScope} onAddNodes={(tree) => addAiNodes(aiNodeId, tree)} onNote={(text) => { if (!ensureUnlocked(aiNodeId)) return false; const n = activeMap.nodes[aiNodeId]; patchNode(aiNodeId, { note: [n.note?.trimEnd(), text].filter(Boolean).join('\n\n') }); return true; }} onClose={() => setAiNodeId(null)} />}
+      {buildAi && (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : true) && <AiBuild key={`${buildAi.kind}-${buildAi.nodeId ?? 'map'}`} kind={buildAi.kind} node={buildAi.nodeId ? activeMap.nodes[buildAi.nodeId] : undefined} map={activeMap} initial={buildAi.kind === 'names' ? (buildAi.nodeId ? activeMap.nodes[buildAi.nodeId]?.text ?? '' : activeMap.title) : ''} scope={aiScope} auto={Boolean(buildAi.auto)} onApply={applyBuild} onClose={() => setBuildAi(null)} />}
+      {aiChatOpen && <AiChat key={activeMap.id} map={activeMap} scope={aiScope} selectedId={selectedId ?? null} target={activeMap.nodes[aiTarget].text.replace(/\s+/g, ' ')} onNode={insertAiNode} onTasks={insertAiTasks} onActions={runAiActions} onProject={createAiProject} onClose={() => setAiChatOpen(false)} />}
       {iconNodeId && activeMap.nodes[iconNodeId] && <IconDialog value={activeMap.nodes[iconNodeId].icon} nodeText={activeMap.nodes[iconNodeId].text} theme={theme} onClose={() => setIconNodeId(null)}
-        onSelect={(icon) => { patchNode(iconNodeId, { icon, customIcon: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }} />}
+        targets={iconTargetIds.length > 1 ? iconTargetIds.map((id) => ({ id, text: activeMap.nodes[id]?.text ?? '' })) : undefined}
+        onSelectMany={(picks) => { patchIcons(picks); setIconNodeId(null); }}
+        onSelect={(icon) => { playSound('icon'); patchNode(iconNodeId, { icon, customIcon: undefined, customSvg: undefined }); setIconNodeId(null); }} onDrawCustom={() => { setIconNodeId(null); openCustomIconForNode(iconNodeId); }}
+        nodeId={iconNodeId} hasSvg={Boolean(activeMap.nodes[iconNodeId].customSvg)} />}
       {translating && (translating.kind === 'map' || activeMap.nodes[translating.nodeId]) && <TranslateDialog key={activeMap.id} map={activeMap} target={translating} scope={aiScope} onApply={applyTranslation} onClose={() => setTranslating(null)} />}
       {signedIn && <SelectionTranslator />}
       <SelectionToolbar />
@@ -2868,8 +3076,8 @@ export function App() {
           })()}
           onUpdate={(patch) => patchNode(noteNode.id, patch, true, patch.kind !== undefined ? undefined : `note:${noteNode.id}:${Object.keys(patch).join()}`)}
           onAttach={() => handlePickAttachments(noteNode.id)}
-          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id })}
-          onIcon={() => setIconNodeId(noteNode.id)}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: noteNode.id, auto: true })}
+          onIcon={() => openIconFor(noteNode.id)}
           onRemoveAttachment={(attachmentId) => handleRemoveAttachment(noteNode.id, attachmentId)}
           onClose={() => {
             const closing = noteNode.id;
@@ -2910,14 +3118,14 @@ export function App() {
           }}
           onDuplicate={() => handleDuplicateNode(ctxNode.id)}
           onDelete={() => handleDeleteNode(ctxNode.id)}
-          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id })}
+          onAi={() => setBuildAi({ kind: 'develop', nodeId: ctxNode.id, auto: true })}
           onAiBuild={(kind) => setBuildAi({ kind, nodeId: ctxNode.id })}
           onDescribe={() => setAiNodeId(ctxNode.id)}
-          onIcon={() => setIconNodeId(ctxNode.id)}
+          onIcon={() => openIconFor(ctxNode.id)}
           isCenter={centers.includes(ctxNode.id)}
           onTranslate={(kind) => setTranslating({ kind, nodeId: ctxNode.id })}
           touch={contextMenu.touch}
-          onAddTask={() => { toggleNoteForNode(ctxNode.id); window.dispatchEvent(new CustomEvent('tentacles:focus-new-task')); }}
+          onAddTask={() => { toggleNoteForNode(ctxNode.id); requestNewTaskFocus(); }}
         />
       )}
 
@@ -2935,7 +3143,7 @@ export function App() {
           }}
           onSave={(icon: CustomIcon | undefined) => {
             const closing = customIconNode.id;
-            patchNode(closing, { customIcon: icon, icon: undefined }, true);
+            patchNode(closing, { customIcon: icon, icon: undefined, customSvg: undefined }, true);
             setCustomIconNodeId(null);
             if (editingId !== closing && noteOpenId !== closing) releaseNodeLock(closing);
             showToast(icon ? 'Рисованная иконка сохранена' : 'Иконка удалена', 'success');

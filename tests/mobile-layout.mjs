@@ -1,9 +1,9 @@
 // 8.08 · 1.1. Три брейкпоинта: мобильный (<768), планшет (768–1024), десктоп (>1024).
-// Мобильный: карточки в одну колонку, кнопки ≥44×44, плавающая панель снизу, чат на весь экран, F5 возвращает в ту же карту.
+// Мобильный (8.2.0 этап 4Б): карточки в одну колонку, кнопки ≥44×44, нижняя панель и плавающая панель узла, чат на весь экран, F5 возвращает в ту же карту.
 // Планшет: 2 колонки, поворот экрана без перезагрузки. Нужен настоящий браузер (см. lib-browser.mjs).
 import { assert, done, owner, user } from './lib-806.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
-const addTasks = async (d, node) => { await d.openNode(node); for (const t of ['а', 'б']) { await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); } await d.press('Закрыть заметку'); await pause(300); };
+const addTasks = async (d, node) => { await d.openNode(node); for (const t of ['а', 'б']) { await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); } await d.press('Закрыть заметку'); await pause(300); };
 const u = await user(await owner(), 'phone');
 const grid = (d, sel) => d.page.evaluate((s) => getComputedStyle(document.querySelector(s)).gridTemplateColumns.split(' ').length, sel);
 const viewport = (page, v) => page.setViewport(v);
@@ -11,6 +11,9 @@ const viewport = (page, v) => page.setViewport(v);
 // --- Телефон 390×844 ---
 const m = await device({ phone: true }); await m.login(u);
 await m.create('Телефон'); await pause(600);
+// 8.2.0 этап 4Б: колонки инструментов на телефоне нет — ни кнопки, ни состояния свёрнутости. Нижняя панель видна сразу.
+assert.equal(await m.page.$('[data-testid="top-panel-toggle"]'), null, 'колонки и её кнопки на телефоне нет');
+assert.ok(await m.page.$('[data-testid="phone-dock"]'), 'портрет: нижняя панель видна без раскрытия');
 assert.equal(await m.page.evaluate(() => document.querySelector('[data-testid="mind-canvas"]').dataset.touch), 'true', 'холст знает, что это касание');
 // Верхняя плавающая панель узла — снизу, кнопки ≥44×44.
 const at = await m.nodeAt('Этап 1'); await m.tapAt(at.x, at.y);
@@ -30,10 +33,10 @@ assert(node.sh >= 44 && node.sw >= 44, `узел на экране удобен 
 assert(node.font / zoom >= 16, `текст узла от 16px: ${node.font / zoom}`);
 const ringScale = await m.page.$$eval('[data-ring-scale]', (all) => all.map((e) => Number(e.dataset.ringScale)));
 assert(ringScale.length && ringScale.every((s) => s === 1.2), `кольца +20%: ${ringScale}`);
-// Свайп вверх по панели — раскрывается.
-const grip = await m.size('[data-testid="node-toolbar-expand"]');
-await m.dragTouch(grip.left + grip.w / 2, grip.top + grip.h / 2, grip.left + grip.w / 2, grip.top - 60, 8, 16); await m.touch('touchEnd', []); await pause(200);
-assert.equal(await m.page.$eval('[data-testid="node-toolbar"]', (e) => e.dataset.expanded), 'true', 'свайп вверх раскрыл панель');
+// «Ещё» раскрывает полный набор действий узла.
+await m.page.evaluate(() => document.querySelectorAll('[data-testid="app-notice"] button[aria-label="Скрыть"]').forEach((b) => b.click())); await pause(200); // уведомления входа перекрывают низ экрана
+await m.page.click('[data-testid="node-toolbar-more"]'); await pause(200);
+assert.equal(await m.page.$eval('[data-testid="node-toolbar"]', (e) => e.dataset.expanded), 'true', '«Ещё» раскрыло панель узла');
 // Чат на весь экран.
 await m.tap('chat-toggle-button'); const chat = await m.size('[data-testid="chat-drawer"]');
 assert(chat && chat.w >= 389 && chat.h >= 800, `чат полноэкранный: ${JSON.stringify(chat)}`); await m.tap('chat-toggle-button').catch(() => m.page.keyboard.press('Escape'));

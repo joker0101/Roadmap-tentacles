@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { BackupsTab, JournalTab } from './SafetyTabs';
+import { BackupsTab, JournalTab, LogTab } from './SafetyTabs';
 import { EncryptionTab } from './EncryptionTab';
 import { afterLogin, forgetKeysOnDevice, linkWord, loadKeys, openTicketText, wrapForNewPassword, wrapWithWord } from './keyring';
 import { ApproveDevice } from './ApproveDevice';
@@ -17,8 +17,9 @@ import { askRename, confirmAction } from './Confirm';
 import { mapBadge } from '../map-status';
 import { Avatar } from './Avatar';
 import { requestEmailConfirmation } from './EmailConfirmationHost';
+import { SurveysAdmin, openSurvey } from './SurveyModal';
 
-type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption' | 'maps';
+type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption' | 'maps' | 'log';
 interface Device { id: string; name: string; createdAt: string; lastSeenAt: string; current: boolean }
 const when = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 const ACCENT = '#818cf8';
@@ -90,7 +91,7 @@ export function AccountCabinet() {
     { id: 'mail', title: 'Почта', icon: <Mail size={14} /> },
     { id: 'support', title: 'Поддержка', icon: <LifeBuoy size={14} /> },
     { id: 'journal', title: 'Журнал безопасности', icon: <History size={14} /> },
-    ...(account?.isAdmin ? [{ id: 'backups' as Tab, title: 'Бэкапы', icon: <Database size={14} /> }] : []),
+    ...(account?.isAdmin ? [{ id: 'backups' as Tab, title: 'Бэкапы', icon: <Database size={14} /> }, { id: 'log' as Tab, title: 'Log', icon: <History size={14} /> }] : []),
   ];
 
   return createPortal(
@@ -138,6 +139,7 @@ export function AccountCabinet() {
             {tab === 'support' && <SupportTab account={account} run={run} />}
             {tab === 'journal' && <JournalTab />}
             {tab === 'backups' && account.isAdmin && <BackupsTab />}
+            {tab === 'log' && account.isAdmin && <LogTab />}
             {note && <div className="mt-3 rounded-xl bg-emerald-500/15 px-3 py-2 text-[12px] text-emerald-300">{note}</div>}
             {error && <div className="mt-3 rounded-xl bg-rose-500/15 px-3 py-2 text-[12px] text-rose-300" role="alert">{error}</div>}
           </div>
@@ -528,7 +530,7 @@ function SupportTab({ account, run }: { account: AccountInfo; run: Run }) {
   const [text, setText] = useState('');
   const [data, setData] = useState<{ isAdmin: boolean; mine: SupportTicket[]; inbox: SupportTicket[] } | null>(null);
   const [replies, setReplies] = useState<Record<string, string>>({});
-  const [view, setView] = useState<'mine' | 'inbox'>(account.isAdmin ? 'inbox' : 'mine');
+  const [view, setView] = useState<'mine' | 'inbox' | 'surveys'>(account.isAdmin ? 'inbox' : 'mine');
   const load = useCallback(async () => {
     const res = await api<{ isAdmin: boolean; mine: SupportTicket[]; inbox: SupportTicket[] }>('support');
     await loadKeys().catch(() => {});
@@ -556,6 +558,13 @@ function SupportTab({ account, run }: { account: AccountInfo; run: Run }) {
   </div>;
 
   return <div className="space-y-4">
+    <div className={`${card} flex items-center gap-3`} data-testid="survey-card">
+      <div className="min-w-0 flex-1">
+        <div className={caption}>Анкета</div>
+        <p className="text-[11.5px] text-slate-400">Помогите автору улучшить проект: что нравится и чего не хватает. Можно анонимно.</p>
+      </div>
+      <button type="button" className={primary} onClick={() => openSurvey()}>Пройти анкету</button>
+    </div>
     <form className={`${card} space-y-2`} onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('support', sendJson('POST', { subject, text })); setSubject(''); setText(''); await load(); setView('mine'); }); }}>
       <div className={caption}>Написать в поддержку</div>
       <p className="text-[11px] text-slate-400">Сообщение получит владелец сервера. Ответ появится здесь же.</p>
@@ -566,12 +575,13 @@ function SupportTab({ account, run }: { account: AccountInfo; run: Run }) {
     {data && <div className={card}>
       {data.isAdmin && <div className="mb-3 flex gap-1 rounded-xl bg-white/5 p-1">
         <button type="button" onClick={() => setView('inbox')} className="flex-1 rounded-lg py-1.5 text-[11.5px] font-semibold" style={{ background: view === 'inbox' ? 'rgba(129,140,248,.2)' : 'transparent' }}>Входящие ({data.inbox.filter((t) => t.status === 'open').length})</button>
+        <button type="button" onClick={() => setView('surveys')} className="flex-1 rounded-lg py-1.5 text-[11.5px] font-semibold" style={{ background: view === 'surveys' ? 'rgba(129,140,248,.2)' : 'transparent' }}>Анкеты</button>
         <button type="button" onClick={() => setView('mine')} className="flex-1 rounded-lg py-1.5 text-[11.5px] font-semibold" style={{ background: view === 'mine' ? 'rgba(129,140,248,.2)' : 'transparent' }}>Мои обращения</button>
       </div>}
-      <div className="space-y-2">
+      {data.isAdmin && view === 'surveys' ? <SurveysAdmin /> : <div className="space-y-2">
         {(view === 'inbox' ? data.inbox : data.mine).map((t) => ticket(t, view === 'inbox'))}
         {!(view === 'inbox' ? data.inbox : data.mine).length && <p className="text-[12px] text-slate-500">Обращений пока нет.</p>}
-      </div>
+      </div>}
     </div>}
   </div>;
 }

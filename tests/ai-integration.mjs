@@ -14,13 +14,17 @@ for (const t of ['Развить с ИИ', 'Описание и задачи с 
 
 // 2) Каждая функция: без своего согласия не запускается; запуск даёт превью; закрытие ничего не меняет.
 const cases = [
-  ['Развить с ИИ', true],
   ['Мозговой штурм с ИИ', true],
   ['Подбор названия карты', false],
   ['Проект с ИИ (новая карта)', true],
   ['GDD с ИИ (новая карта)', true],
   ['Протокол встречи с ИИ', true],
 ];
+// 8.10: «Развить с ИИ» — авто-режим: без окна; без согласия только запрос разрешения, затем ИИ сам добавляет ветки.
+await palette('Развить с ИИ'); await d.tid('ai-auto-card');
+assert.equal(await d.page.$('[data-testid="ai-build-dialog"]'), null, 'окна «Развить с ИИ» нет');
+await d.tap('ai-auto-allow');
+await d.wait(() => !document.querySelector('[data-testid="ai-auto-card"]'));
 const before = await nodes(d), titleBefore = await d.page.title();
 for (const [name, needText] of cases) {
   await palette(name.replace('Подбор названия карты', 'Подобрать название карты с ИИ')); await d.tid('ai-build-dialog');

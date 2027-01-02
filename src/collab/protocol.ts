@@ -10,9 +10,9 @@ export const MAX_SEALED_BYTES = MAX_MODEL_BYTES + 64;
 export const MAX_IMPORT_BYTES = 24 * 1024 * 1024;
 export const PROJECT_COLORS = ['#a78bfa', '#54c6dd', '#f091b3', '#55d6ad', '#f1b970', '#8a99fb'];
 
-// Appearance (style, palette, thickness…) is a personal per-user preference and is
-// deliberately NOT synchronised. The only shared field is appearance.background,
-// see diffDocuments/applyChanges in merge.ts.
+// Appearance (style, palette, thickness, branch sway…) is a personal per-user preference and is
+// deliberately NOT synchronised. The only shared appearance field is appearance.background,
+// see diffDocuments/applyChanges in merge.ts. (8.2.7: поля шевеления ветвей — личные.)
 export const MAP_KEYS = ['title', 'centers', 'layout', 'links'] as const;
 export type Delta = { scope: 'map' | 'node'; key: string; before: unknown; after: unknown };
 export interface Mutation { operationId: string; label: string; changes: Delta[] }
@@ -222,10 +222,12 @@ export const AVATAR_MASCOTS: AvatarMascot[] = [
 /* =========================== Mail queue (Stage 1) =========================== */
 
 /** Тип письма — растёт вместе с новыми типами на следующих этапах. */
-export type MailType = 'recoveryCode' | 'mailConnected' | 'test' | 'chatMention' | 'invite' | 'emailConfirm' | 'securityAlert' | 'recovery' | 'commentMention';
+export type MailType = 'recoveryCode' | 'mailConnected' | 'test' | 'chatMention' | 'invite' | 'emailConfirm' | 'securityAlert' | 'recovery' | 'commentMention' | 'survey' | 'surveyOwner';
 export type MailStatus = 'queued' | 'sent' | 'failed';
 
 export const MAIL_TYPE_LABEL: Record<MailType, string> = {
+  survey: 'Открытка после анкеты',
+  surveyOwner: 'Новая анкета (владельцу)',
   recoveryCode: 'Код восстановления',
   mailConnected: 'Почта подключена',
   test: 'Тестовое письмо',

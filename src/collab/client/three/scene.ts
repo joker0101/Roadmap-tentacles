@@ -1,3 +1,4 @@
+import { logEvent } from '../app-log';
 import { AmbientLight, Color, DirectionalLight, GridHelper, HemisphereLight, type Material, type Mesh, type Object3D, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { countTriangles, disposeModel, loadModel, normalizeModel } from './load-model';
@@ -20,7 +21,7 @@ function frame(camera: PerspectiveCamera, size: Vector3) {
 export interface Viewer { triangles: number; reset(): void; wireframe(on: boolean): void; grid(on: boolean): void; background(color: string): void; dispose(): void }
 
 export async function createViewer(host: HTMLElement, name: string, buffer: ArrayBuffer): Promise<Viewer> {
-  const model = await loadModel(name, buffer);
+  const model = await loadModel(name, buffer).catch((e: unknown) => { logEvent('error', '3d', 'model-load', e); throw e; });
   let renderer: WebGLRenderer;
   let size: Vector3;
   try { size = normalizeModel(model); renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
@@ -31,25 +32,47 @@ export async function createViewer(host: HTMLElement, name: string, buffer: Arra
   const floor = new GridHelper(8, 32, '#54658a', '#2b3853');
   scene.add(floor, model);
   const camera = new PerspectiveCamera(42, 1, 0.01, 200);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   host.appendChild(renderer.domElement);
   const canvas = renderer.domElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none';
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  let raf = 0, lost = false, until = 0;
+  let raf = 0, lost = false, until = 0, dirty = true;
+  // Порог смещения камеры (доля размера модели): меньше — кадр не перерисовываем.
+  const threshold = size.length() * 1e-5;
+  const lastPos = new Vector3();
+  // Адаптивный pixelRatio: стоимость кадра (CPU-сторона render, EMA); при медленных кадрах DPR ниже, при быстрых — до максимума.
+  const maxPr = Math.min(window.devicePixelRatio || 1, 2);
+  let pr = maxPr, cost = 0, frames = 0, box = { w: 0, h: 0 };
+  renderer.setPixelRatio(pr);
+  const adapt = () => {
+    const next = cost > 20 && pr > 0.75 ? Math.max(0.75, pr - 0.25) : cost < 8 && pr < maxPr ? Math.min(maxPr, pr + 0.25) : pr;
+    if (next === pr) return;
+    pr = next; renderer.setPixelRatio(pr);
+    if (box.w && box.h) renderer.setSize(box.w, box.h, false);
+    dirty = true;
+  };
   // Кадры рисуются только во время движения и не рисуются в скрытой вкладке.
   const tick = () => {
     raf = 0;
     if (document.hidden || lost) return;
     const moving = controls.update();
-    renderer.render(scene, camera);
+    const moved = camera.position.distanceTo(lastPos) > threshold;
+    if (dirty || moved) {
+      const t0 = performance.now();
+      renderer.render(scene, camera);
+      cost = cost ? cost * 0.9 + (performance.now() - t0) * 0.1 : performance.now() - t0;
+      lastPos.copy(camera.position); dirty = false;
+      host.dataset.renders = String(Number(host.dataset.renders ?? 0) + 1); // счётчик кадров для проверок: в простое не растёт
+      if (++frames % 30 === 0) adapt();
+    }
     if (moving || performance.now() < until) raf = requestAnimationFrame(tick);
   };
-  const draw = () => { until = performance.now() + 250; if (!raf && !document.hidden && !lost) raf = requestAnimationFrame(tick); };
+  const draw = () => { dirty = true; until = performance.now() + 250; if (!raf && !document.hidden && !lost) raf = requestAnimationFrame(tick); };
   const resize = () => {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
+    box = { w, h };
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); draw();
   };
   const reset = () => { controls.target.copy(frame(camera, size)); controls.update(); draw(); };

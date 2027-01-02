@@ -1,5 +1,6 @@
 import type { MindMapDoc } from '../types/mindmap';
 import { getLayoutBounds, type LayoutNode, type MindLayoutResult } from './mindLayout';
+import { getLayoutMode } from './mapAppearance';
 
 const GAP = { x: 12, y: 10 };
 type Axis = 'x' | 'y';
@@ -38,7 +39,16 @@ export function resolveCollisions(
     ancestry.set(n.id, path.reverse());
   }
   const locked = new Set((lockedId ? subtrees.get(lockedId) ?? [] : []).map((n) => n.id));
-  const fixed = (id: string) => id === map.rootId || locked.has(id);
+  // 8.2.0 · 4D-fix: узел с ручным смещением (его поставил пользователь) не выталкивается из своего места:
+  // соседи обходят его, а не он соседей. Иначе отпущенный на пустом месте узел съезжал от коллизии с корнем/соседом.
+  const mode = getLayoutMode(map);
+  const pinned = new Set(list.filter((n) => {
+    const node = map.nodes[n.id];
+    if (!node) return false;
+    const raw = node.parentId === null || mode === 'balanced' || mode === 'right' ? node.offset : node.layoutOffsets?.[mode];
+    return !!raw && Number.isFinite(raw.x) && Number.isFinite(raw.y);
+  }).map((n) => n.id));
+  const fixed = (id: string) => id === map.rootId || locked.has(id) || pinned.has(id);
   const move = (n: LayoutNode, axis: Axis, amount: number) => {
     n[axis] += amount;
     if (axis === 'x') { n.inX += amount; n.outX += amount; } else n.lineY += amount;

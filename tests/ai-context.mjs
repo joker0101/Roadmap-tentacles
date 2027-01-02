@@ -31,19 +31,13 @@ await u.go('import', { maps: [map] });
 await pause(800);
 await d.openCard('Контекст RTG'); await d.wait(() => document.querySelector('[data-layer="nodes"]')); await pause(900);
 
-await menu(d, 'Навигация RTG', '🧠 Развить с ИИ'); await d.tid('ai-build-dialog');
-await d.tap('ai-allow');
-await d.tap('ai-build-run');
-await d.tid('ai-build-preview');
+await menu(d, 'Навигация RTG', '🧠 Развить с ИИ'); await d.tid('ai-auto-card'); await d.tap('ai-auto-allow'); await d.wait(() => !document.querySelector('[data-testid="ai-auto-card"]'));
 const tree = (await calls()).find((c) => /Разбей задачу/.test(c.body.system ?? ''));
 assert.ok(tree, 'запрос дерева не ушёл');
 assert.match(tree.body.system, /Контекст узла/, 'в промпте нет контекста узла');
 assert.match(tree.body.system, /Изотоп Pu-238/, 'в промпте нет детей узла');
 assert.match(tree.body.system, /Расчёт мощности изотопа/, 'в промпте нет задач узла');
-const preview = await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-preview"]')?.innerText ?? '');
-assert.match(preview, /RTG/, `в превью нет RTG: ${preview.slice(0, 200)}`);
-assert.match(preview, /изотоп/i, `в превью нет изотопа: ${preview.slice(0, 200)}`);
-await d.press('Отменить', '[data-testid="ai-build-dialog"]');
+assert.equal(await d.page.$('[data-testid="ai-build-dialog"]'), null, 'окна «Развить с ИИ» нет');
 
 // 3. «Описание и задачи с ИИ»: задачи из текста получают контекст узла в системном промпте.
 await menu(d, 'Навигация RTG', 'Описание и задачи с ИИ'); await d.tid('ai-dialog');

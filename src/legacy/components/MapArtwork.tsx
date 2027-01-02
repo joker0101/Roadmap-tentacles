@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { FileText, FoldHorizontal, Lock, Minus, Paperclip, Play, Plus, UnfoldHorizontal } from 'lucide-react';
 import { BRANCH_COLORS, MapAppearance, MindMapDoc, MindLink, NodeSide, ThemeDef } from '../types/mindmap';
-import { LayoutEdge, LayoutNode, MindLayoutResult, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
+import { LayoutEdge, LayoutNode, MindLayoutResult, STICKER_FONT_SIZE, STICKER_LINE_H, STICKER_MAX_LINES, STICKER_PAD, stickerBlockHeight, stickerLines, TaskRollup, THUMB_GAP, THUMB_SIZE, buildCrossLinkPath, buildSmoothBranchLine, buildTaperedBranchPath, getDueLabel, imageAttachments, percentOf } from '../utils/mindLayout';
 import { getLayoutMode, getRootPaint, isVerticalMode, MAP_FONT, MAP_STYLES, MONO_MAP_FONT } from '../utils/mapAppearance';
 import { LiveDrag } from '../utils/dragLayout';
 import { buildOrthogonalBranch } from '../utils/blueprintRoute';
@@ -13,6 +13,8 @@ import { SvgAttachmentImage } from './AttachmentImage';
 import { TaskIcon } from './TaskIcon';
 import { customStrokePath } from '../utils/customIcon';
 import type { Collaborator, NodeLock } from '@/collab/protocol';
+import { sizedSvg } from './CustomSvgIcon';
+import { swayParams } from '../utils/branchSway';
 
 export interface ArtworkEvents {
   onNodeDown: (event: ReactPointerEvent<SVGGElement>, node: LayoutNode) => void;
@@ -31,6 +33,8 @@ export interface ArtworkUI {
   /** 8.09 · П2: текущий зум — зона захвата считается в экранных пикселях. */
   zoom?: number;
   selectedId: string | null;
+  /** 8.10: дополнительно выделенные узлы (Ctrl-клик). */
+  multiIds?: string[];
   hoveredId: string | null;
   editingId: string | null;
   hoveredLinkId: string | null;
@@ -47,17 +51,22 @@ export interface ArtworkUI {
   textLayer?: boolean;
 }
 
-function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0, orthogonal = false, signal = false }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; orthogonal?: boolean; signal?: boolean; join?: number }) {
+function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0, amplitudeOverride, join = 0, orthogonal = false, signal = false, swaySpeed = 1, swayAmp = 1, swayFloor = false }: { edge: LayoutEdge; color: string; width: number; thin: boolean; animate: boolean; opacity: number; phaseOffset?: number; amplitudeOverride?: number; orthogonal?: boolean; signal?: boolean; join?: number; /** 8.2.7 §3: множители из настроек ПК (1 — прежнее поведение). */ swaySpeed?: number; swayAmp?: number; /** 8.2.7 §3: «всегда» — база амплитуды не ниже 4 px, иначе короткие ветви (<64 px) не шевелятся. */ swayFloor?: boolean }) {
   const ref = useRef<SVGPathElement>(null);
   const reveal = Math.max(0, Math.min(1, edge.reveal ?? 1));
   const w = width * (edge.visualWidth ?? 1);
+  // Штатная амплитуда (как в sampleTentacle) × множитель настроек ПК. Без настроек и без «всегда» — как раньше.
+  // sampleTentacle всё равно режет амплитуду безопасным максимумом (maxSafeAmp).
+  const baseAmp = Math.min(11, Math.max(0, Math.hypot(edge.x1 - edge.x0, edge.y1 - edge.y0) - 64) * .055);
+  const ampOverride = swayFloor || swayAmp !== 1 ? (amplitudeOverride ?? Math.max(baseAmp, 4)) * swayAmp : amplitudeOverride;
   const make = (sway = 0) => orthogonal ? buildOrthogonalBranch(edge.x0, edge.y0, edge.x1, edge.y1, edge.route, reveal) : thin
-    ? buildSmoothBranchLine(edge.x0, edge.y0, edge.x1, edge.y1, sway, reveal, amplitudeOverride, edge.route)
-    : buildTaperedBranchPath(edge.x0, edge.y0, edge.x1, edge.y1, edge.r0 * w, edge.r1 * w, sway, reveal, amplitudeOverride, edge.route, join * w);
+    ? buildSmoothBranchLine(edge.x0, edge.y0, edge.x1, edge.y1, sway, reveal, ampOverride, edge.route)
+    : buildTaperedBranchPath(edge.x0, edge.y0, edge.x1, edge.y1, edge.r0 * w, edge.r1 * w, sway, reveal, ampOverride, edge.route, join * w);
   const { x0, y0, x1, y1, r0, r1, route, phase } = edge;
-  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, amplitudeOverride, join]);
-  const latest = useRef({ make, path, phaseOffset });
-  latest.current = { make, path, phaseOffset };
+  const path = useMemo(() => make(phase ?? 0), [x0, y0, x1, y1, r0, r1, route, phase, thin, orthogonal, reveal, w, ampOverride, join]);
+  const latest = useRef({ make, path, phaseOffset, swaySpeed });
+  // 8.2.6: обновляем ссылку после рендера, а не во время него (правило React; старая ошибка линтера).
+  useEffect(() => { latest.current = { make, path, phaseOffset, swaySpeed }; });
   useEffect(() => {
     const el = ref.current;
     if (!el || !animate) return;
@@ -68,7 +77,7 @@ function Tentacle({ edge, color, width, thin, animate, opacity, phaseOffset = 0,
       if (!document.hidden) {
         const age = (time - started) / 1000;
         const current = latest.current;
-        el.setAttribute('d', current.make(age * 2.25 + current.phaseOffset));
+        el.setAttribute('d', current.make(age * 2.25 * current.swaySpeed + current.phaseOffset));
       }
       frame = requestAnimationFrame(tick);
     };
@@ -106,7 +115,7 @@ function usePrefersReducedMotion(): boolean {
   return reduce;
 }
 
-export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }: {
+function MapArtworkBase({ map, layout, stats, theme, appearance, ui, events }: {
   map: MindMapDoc;
   layout: MindLayoutResult;
   stats: Record<string, TaskRollup>;
@@ -117,6 +126,9 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
 }) {
   const preset = MAP_STYLES.find((s) => s.id === appearance.style) ?? MAP_STYLES[0];
   const reduceMotion = usePrefersReducedMotion();
+  // 8.2.7 §3: шевеление всегда — только на ПК, при включённом «Живом щупальце» и без reduceMotion; амплитуда 0 — статично.
+  const sway = swayParams(appearance);
+  const alwaysSway = sway.always && appearance.animate && !reduceMotion && sway.amp > 0;
   const layoutMode = getLayoutMode(map);
   const font = appearance.style === 'blueprint' ? MONO_MAP_FONT : MAP_FONT;
   const rootPaint = getRootPaint(theme, appearance.style);
@@ -173,13 +185,13 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         // 8.09 П6: чертёж — ортогональные ветки без качания; сигнал бежит по выбранной ветке.
         const blueprint = appearance.style === 'blueprint';
         const live = Boolean(ui && appearance.animate && !ui.editingId && !ui.folding);
-        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} animate={!blueprint && Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding)} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
+        return <Tentacle key={edge.childId} edge={edge} color={color} width={appearance.branchWidth} thin={preset.line === 'thin' || blueprint} orthogonal={blueprint} signal={blueprint && live && selected && !reduceMotion} swaySpeed={sway.speed} swayAmp={sway.amp} swayFloor={alwaysSway} animate={!blueprint && (alwaysSway || Boolean(ui && (centerSelected || selected) && appearance.animate && !ui.editingId && !ui.folding))} phaseOffset={centerSelected ? index * .72 : 0} amplitudeOverride={centerSelected ? 4.5 : undefined} join={join} opacity={opacity(edge.childId) * (edge.visualOpacity ?? 1)} />;
       })}
     </g>
     <g data-layer="nodes">
       {layout.list.map((n) => {
         const root = n.depth === 0;
-        const selected = ui?.selectedId === n.id;
+        const selected = ui?.selectedId === n.id || Boolean(ui?.multiIds?.includes(n.id));
         const hovered = ui?.hoveredId === n.id;
         const editing = ui?.editingId === n.id;
         const magnet = Boolean(ui?.drag?.targetId === n.id && map.nodes[ui.drag.id]?.parentId !== n.id);
@@ -193,7 +205,7 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const dueColor = due === 'overdue' ? (theme.isDark ? '#fb7185' : '#be123c') : due === 'soon' ? (theme.isDark ? '#fbbf24' : '#b45309') : undefined;
         const commentCount = ui?.commentCounts?.[n.id] ?? 0;
         const hasNote = Boolean(n.node.note?.trim());
-        const hasIcon = Boolean(n.node.icon || n.node.customIcon);
+        const hasIcon = Boolean(n.node.icon || n.node.customIcon || n.node.customSvg);
         const attachmentCount = (n.node.attachments?.length ?? 0) + (n.node.videos?.length ?? 0);
         const controls = Boolean(events && !editing && !ui?.drag && (selected || hovered));
         const shape = preset.shape;
@@ -221,16 +233,20 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
         const scale = n.visualScale ?? 1;
         const activeLock = ui?.nodeLocks?.find((l) => l.nodeId === n.id);
         const foreignLock = Boolean(activeLock && (!ui?.lockIdentity?.profileId || activeLock.profileId !== ui.lockIdentity.profileId || (ui.lockIdentity.clientId && activeLock.clientId && activeLock.clientId !== ui.lockIdentity.clientId)));
-        const haloPad = Math.max(14, 24 / (ui?.zoom ?? 1));
+        // 8.1.1: ореол не должен накрывать соседние узлы на низком зуме: поле в мировых px ограничено сверху (на зуме ≥1,2 значения прежние).
+        const haloPad = Math.min(Math.max(14, 24 / (ui?.zoom ?? 1)), 20);
         return <g key={n.id} data-node-id={n.id} data-dragging={dragged ? 'true' : undefined} data-node-text={n.node.text} data-locked-by={foreignLock && activeLock ? activeLock.name : undefined} data-attachment-count={attachmentCount || undefined} data-selected={selected ? 'true' : 'false'} data-magnet-target={magnet ? 'true' : undefined} data-side={n.side} data-label-opacity={labelOpacity} data-node-x={n.x} data-node-y={n.y} data-node-w={n.width} data-node-h={n.height} role="treeitem" aria-label={foreignLock && activeLock ? `${n.node.text} (редактирует ${activeLock.name})` : n.node.text} aria-selected={selected} aria-expanded={n.node.children.length ? !hidden : undefined} opacity={opacity(n.id)} transform={scale === 1 ? undefined : `translate(${n.x + n.width / 2} ${n.y + n.height / 2}) scale(${scale}) translate(${-n.x - n.width / 2} ${-n.y - n.height / 2})`} onPointerDown={events ? (e) => events.onNodeDown(e, n) : undefined} onDoubleClick={events ? (e) => { e.stopPropagation(); events.onEdit(n.id); } : undefined} onContextMenu={events ? (e) => { e.preventDefault(); e.stopPropagation(); events.onContext(n.id, e.clientX, e.clientY); } : undefined} onMouseEnter={events ? () => events.onHover(n.id) : undefined} onMouseLeave={events ? () => events.onHover(null) : undefined} style={{ cursor: events ? foreignLock ? 'not-allowed' : ui?.drag ? 'grabbing' : ui?.linkFromId ? 'crosshair' : 'pointer' : undefined }}>
           <title>{n.node.text}</title>
           {/* 8.09 · П2: невидимая зона захвата ≥44px вокруг узла — включается только на сенсорных экранах (CSS .node-halo). */}
-          <rect className="node-halo" x={n.x - haloPad} y={n.y - haloPad} width={n.width + 2 * haloPad} height={n.height + 2 * haloPad} rx={haloPad + 4} />
+          {/* 8.2.4: fill/stroke заданы атрибутами: эскиз (SVG в <img>) не видит CSS и без них рисовал чёрную рамку. */}
+          <rect className="node-halo" fill="transparent" stroke="none" x={n.x - haloPad} y={n.y - haloPad} width={n.width + 2 * haloPad} height={n.height + 2 * haloPad} rx={haloPad + 4} />
           {root ? <>
             {selected && <rect x={n.x - 3} y={n.y - 3} width={n.width + 6} height={n.height + 6} rx={rootPaint.radius + 3} fill="none" stroke={theme.accent} strokeOpacity=".23" strokeWidth="3" pointerEvents="none" />}
             <rect x={n.x} y={n.y} width={n.width} height={n.height} rx={rootPaint.radius} fill={rootPaint.fill} stroke={magnet ? theme.accent : rootPaint.stroke} strokeWidth={appearance.style === 'neon' ? 2.2 : 1.6} />
             <g transform={`translate(${n.x + 13} ${n.y + (n.height - 34) / 2})`} pointerEvents="none">
-              {n.node.customIcon ? (
+              {n.node.customSvg ? (
+                <g data-testid="svg-root-icon-rendered" transform="translate(2 2)" dangerouslySetInnerHTML={{ __html: sizedSvg(n.node.customSvg, 28) }} />
+              ) : n.node.customIcon ? (
                 <g data-testid="custom-root-icon-rendered" transform="translate(2 2) scale(.28)">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>
               ) : n.node.icon ? (
                 <g transform="translate(2 2)"><TaskIcon value={n.node.icon} inSvg size={28} color={theme.accent} /></g>
@@ -295,7 +311,8 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
                 <rect x="-3" y="-4" width="20" height="22" fill="transparent" /><StatusGlyph status={n.node.status} isDark={theme.isDark} size={14} />
               </g>}
               {n.node.customIcon && <g data-testid="custom-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 9}) scale(.18)`} pointerEvents="none">{n.node.customIcon.strokes.map((stroke, i) => <path key={i} d={customStrokePath(stroke.points)} fill="none" stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" />)}</g>}
-              {!n.node.customIcon && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
+              {n.node.customSvg && <g data-testid="svg-icon-rendered" transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none" dangerouslySetInnerHTML={{ __html: sizedSvg(n.node.customSvg, 16) }} />}
+              {!n.node.customIcon && !n.node.customSvg && n.node.icon && <g transform={`translate(${n.x + 6 + (n.node.status !== 'none' ? 20 : 0)} ${textCy - 8})`} pointerEvents="none"><TaskIcon value={n.node.icon} inSvg size={16} color={color} /></g>}
               <text fill={liveText ? 'transparent' : appearance.style === 'minimal' ? theme.text : textColor} fontSize={n.fontSize} fontWeight={n.fontWeight} opacity={n.node.status === 'done' ? .58 : 1} textDecoration={n.node.status === 'done' ? 'line-through' : undefined} pointerEvents="none" xmlSpace="preserve">{n.lines.map((line, i) => <tspan key={i} x={textX} y={textTop + n.fontSize * .84 + i * n.lineHeight}>{line}</tspan>)}</text>
               {ring && <ProgressRing cx={progressX - (dueLabel ? 4 : 0) - ringSize / 2 + (dueLabel ? 0 : progressW)} cy={textCy} done={ring.done} total={ring.total} color={color} text={textColor} live={Boolean(ui)} />}
               {dueLabel && <g pointerEvents="none" data-due={due ?? undefined}><rect x={progressX} y={textCy - 7.5} width={progressW} height="15" rx="7.5" fill={dueColor ? `${dueColor}2e` : soft} /><text x={progressX + progressW / 2} y={textCy + 3} textAnchor="middle" fill={dueColor ?? color} fontSize="9" fontWeight="500" fontFamily={MONO_MAP_FONT}>{dueLabel}</text></g>}
@@ -307,10 +324,27 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
                 {n.lines.map((line, i) => <div key={i}>{line}</div>)}
               </div>
             </foreignObject>}
+          {/* 8.2.6 §8: стикер — записка внизу узла. Строки — те же, что в раскладке (перенос по ширине), высота учтена. */}
+          {!editing && n.node.kind === 'sticker' && n.node.stickerItems?.length ? (() => {
+            const lines = stickerLines(n.node.stickerItems, n.width);
+            const h = stickerBlockHeight(lines.length);
+            const top = n.y + n.height - h + 4;
+            const shown = lines.slice(0, STICKER_MAX_LINES);
+            return (
+              <g pointerEvents="none" data-sticker-items={n.node.stickerItems.length} data-sticker-lines={lines.length}>
+                <title>{n.node.stickerItems.join('\n')}</title>
+                <rect x={n.x + 6} y={top} width={n.width - 12} height={h - 8} rx={6} fill="#fde68a" stroke="#ca8a04" strokeOpacity={0.6} />
+                  {shown.map((t, i) => (
+                    <text key={i} x={n.x + STICKER_PAD} y={top + 14 + i * STICKER_LINE_H} fontSize={STICKER_FONT_SIZE} fill="#422006">{t}</text>
+                  ))}
+                {lines.length > STICKER_MAX_LINES && <text x={n.x + STICKER_PAD} y={top + 14 + STICKER_MAX_LINES * STICKER_LINE_H} fontSize={STICKER_FONT_SIZE} fill="#713f12">ещё {lines.length - STICKER_MAX_LINES} стр.</text>}
+              </g>
+            );
+          })() : null}
             {events && (hidden || controls) && n.node.children.length > 0 && <SvgControl x={n.outX + (n.side === 'left' ? -11 : 11)} y={controlY} r={10} label={hidden ? `Развернуть: ${n.node.text}` : `Свернуть: ${n.node.text}`} onClick={() => events.onCollapse(n.id)} color={color} fill={hidden ? color : theme.canvasBg}>
               {hidden ? <text y="3" textAnchor="middle" fontSize="8.5" fontWeight="600" fill={theme.isDark ? '#0b1420' : '#ffffff'} stroke="none">{n.hiddenDescendants}</text> : <g transform="translate(-5 -5)"><Minus size={10} /></g>}
             </SvgControl>}
-            {controls && !hidden && <SvgControl x={n.outX + (n.side === 'left' ? -1 : 1) * (n.node.children.length ? 36 : 11)} y={controlY} label={`Добавить подзадачу: ${n.node.text}`} onClick={() => events!.onAdd(n.id)} color={color} fill={theme.canvasBg} r={7}><g transform="translate(-4.5 -4.5)"><Plus size={9} /></g></SvgControl>}
+            {controls && !hidden && n.node.kind !== 'sticker' && <SvgControl x={n.outX + (n.side === 'left' ? -1 : 1) * (n.node.children.length ? 36 : 11)} y={controlY} label={`Добавить подзадачу: ${n.node.text}`} onClick={() => events!.onAdd(n.id)} color={color} fill={theme.canvasBg} r={7}><g transform="translate(-4.5 -4.5)"><Plus size={9} /></g></SvgControl>}
           </>}
           {commentCount > 0 && <g role="button" data-testid="comment-count" aria-label={`Комментарии: ${commentCount}`} transform={`translate(${n.x + n.width - 2} ${n.y - 7})`} style={{ cursor: events ? 'pointer' : undefined }} onPointerDown={(e) => e.stopPropagation()} onClick={events ? (e) => { e.stopPropagation(); events.onNote(n.id); } : undefined}><path d="M2 0H15A2 2 0 0 1 17 2V9A2 2 0 0 1 15 11H6L2.5 14V11H2A2 2 0 0 1 0 9V2A2 2 0 0 1 2 0Z" fill={theme.accent} /><text x="8.5" y="8.6" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="#0b1420">{commentCount > 99 ? '99+' : commentCount}</text></g>}
         </g>;
@@ -366,3 +400,6 @@ export function MapArtwork({ map, layout, stats, theme, appearance, ui, events }
     </g>
   </g>;
 }
+
+/** 8.2.0 · 4C-1: карта не перерисовывается на кадрах панорамы и щипка (пропсы стабильны). */
+export const MapArtwork = memo(MapArtworkBase);

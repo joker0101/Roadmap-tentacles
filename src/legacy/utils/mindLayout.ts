@@ -332,6 +332,28 @@ function getTypography(depth: number, device: LayoutDevice = 'desktop') {
   return { fontSize: 12.5, fontWeight: 400, lineHeight: 16.5, maxWidth: 235, underlineWidth: 1.5 };
 }
 
+/** 8.2.6 §8: стикер. Текст переносится по ширине записки (как у узлов), видно до STICKER_MAX_LINES строк, дальше «ещё N». */
+export const STICKER_FONT_SIZE = 11;
+export const STICKER_LINE_H = 14;
+export const STICKER_MAX_LINES = 9;
+export const STICKER_MIN_W = 240;
+export const STICKER_PAD = 12;
+
+/** Строки записки: каждое предложение переносится по доступной ширине. Детерминировано для раскладки и отрисовки. */
+export function stickerLines(items: string[] | undefined, width: number): string[] {
+  if (!items?.length) return [];
+  const maxWidth = Math.max(40, width - 2 * STICKER_PAD);
+  const out: string[] = [];
+  for (const item of items) out.push(...measureWrappedText(item, STICKER_FONT_SIZE, 500, maxWidth).lines);
+  return out;
+}
+
+/** Высота блока записки по числу строк (включая строку «ещё N»). */
+export function stickerBlockHeight(lineCount: number): number {
+  if (lineCount <= 0) return 0;
+  return 12 + Math.min(lineCount, STICKER_MAX_LINES) * STICKER_LINE_H + (lineCount > STICKER_MAX_LINES ? STICKER_LINE_H : 0);
+}
+
 function computeMetrics(
   node: MindNode,
   depth: number,
@@ -358,7 +380,7 @@ function computeMetrics(
   // Reserve small horizontal space for inline adornments (status dot, emoji, progress pill, note icon)
   let adornWidth = 14; // horizontal inner padding
   if (node.status !== 'none') adornWidth += 20;
-  if (node.icon || node.customIcon) adornWidth += 20;
+  if (node.icon || node.customIcon || node.customSvg) adornWidth += 20;
   if ((node.attachments?.length ?? 0) + (node.videos?.length ?? 0) > 0) adornWidth += 17;
   const ring = stats[node.id]?.ring, due = getDueLabel(node);
   if (ring) adornWidth += ringSize + 6;
@@ -376,9 +398,13 @@ function computeMetrics(
   const padTop = depth === 1 ? 6 : 4;
   const padBottom = depth === 1 ? 8 : 6;
   // 8.08: на телефоне и планшете узел всегда не ниже минимума (60 / 48), даже с кольцом.
-  const height = Math.max(device === 'desktop' ? (ring ? ringSize + 8 : minH) : Math.max(minH, ring ? ringSize + 8 : 0), measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight;
+  // Стикер: записка шириной не меньше STICKER_MIN_W; предложения переносятся по этой ширине.
+  const isSticker = node.kind === 'sticker';
+  const finalWidth = isSticker ? Math.max(width, STICKER_MIN_W) : width;
+  const stickerH = isSticker ? stickerBlockHeight(stickerLines(node.stickerItems, finalWidth).length) : 0;
+  const height = Math.max(device === 'desktop' ? (ring ? ringSize + 8 : minH) : Math.max(minH, ring ? ringSize + 8 : 0), measured.lines.length * typo.lineHeight + padTop + padBottom) + thumbHeight + stickerH;
 
-  return { ...typo, lines: measured.lines, width, height, thumbHeight };
+  return { ...typo, lines: measured.lines, width: finalWidth, height, thumbHeight };
 }
 
 function getHorizontalGap(parentDepth: number): number {
@@ -400,7 +426,7 @@ function getStemRadii(parentDepth: number): { r0: number; r1: number } {
   return { r0: 0.95, r1: 0.72 };
 }
 
-export function computeMindLayout(
+function computeTreeLayout(
   nodes: Record<string, MindNode>,
   rootId: string,
   layout: LayoutMode,
@@ -841,4 +867,91 @@ function computeSectionLayout(
   });
 
   return { nodes: positioned, list, edges, bounds: getLayoutBounds(list) };
+}
+
+/**
+ * 8.2.6 §8 (правка): стикер — записка на столе, а не ветка. Дерево раскладывается без стикеров
+ * (ни линии, ни места в ветке), затем каждая записка ставится правее всего дерева, у строки своего
+ * родителя; две записки не наезжают друг на друга. Смещение узла (драг) учитывается как у веток.
+ */
+export function computeMindLayout(
+  nodes: Record<string, MindNode>,
+  rootId: string,
+  layout: LayoutMode,
+  stats: Record<string, TaskRollup>,
+  forceExpandIds?: Set<string>,
+  appearanceInput?: Partial<MapAppearance>
+): MindLayoutResult {
+  const isSticker = (id: string) => nodes[id]?.kind === 'sticker';
+  const hasStickerChild = Object.values(nodes).some((n) => n.children.some(isSticker));
+  if (!hasStickerChild) return computeTreeLayout(nodes, rootId, layout, stats, forceExpandIds, appearanceInput);
+
+  const treeNodes: Record<string, MindNode> = { ...nodes };
+  for (const n of Object.values(nodes)) {
+    if (n.children.some(isSticker)) treeNodes[n.id] = { ...n, children: n.children.filter((c) => !isSticker(c)) };
+  }
+  const base = computeTreeLayout(treeNodes, rootId, layout, stats, forceExpandIds, appearanceInput);
+  if (!base.list.length) return base;
+
+  const appearance = getAppearance({ appearance: appearanceInput });
+  const nodesOut: Record<string, LayoutNode> = { ...base.nodes };
+  const list: LayoutNode[] = [...base.list];
+  const columnX = base.bounds.maxX + 72;
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+
+  // Порядок: по дереву (родитель раньше), внутри родителя — по порядку детей.
+  const parents = Object.values(nodes).filter((n) => n.children.some(isSticker) && base.nodes[n.id]);
+  parents.sort((a, b) => (base.nodes[a.id].y - base.nodes[b.id].y) || (base.nodes[a.id].x - base.nodes[b.id].x));
+  for (const parent of parents) {
+    const pl = base.nodes[parent.id];
+    const parentCollapsed = parent.collapsed && !forceExpandIds?.has(parent.id);
+    for (const sid of parent.children.filter(isSticker)) {
+      const sticker = nodes[sid];
+      if (!sticker) continue;
+      // Свёрнутый родитель прячет и свои записки, как и ветки.
+      if (parentCollapsed) continue;
+      const m = computeMetrics(sticker, pl.depth + 1, stats, appearance);
+      const { x: ox, y: oy } = getNodeOffset(sticker, layout);
+      let y = pl.y;
+      // Не наезжать на уже поставленные записки в той же колонке.
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const q of placed) {
+          if (columnX < q.x + q.w + 16 && columnX + m.width > q.x - 16 && y < q.y + q.h + 16 && y + m.height > q.y - 16) {
+            y = q.y + q.h + 16;
+            moved = true;
+          }
+        }
+      }
+      placed.push({ x: columnX, y, w: m.width, h: m.height });
+      const x = columnX + ox;
+      const yy = y + oy;
+      const ln: LayoutNode = {
+        id: sid,
+        node: sticker,
+        centerId: rootId,
+        depth: pl.depth + 1,
+        side: pl.side === 'center' ? 'right' : pl.side,
+        colorId: pl.colorId,
+        x,
+        y: yy,
+        width: m.width,
+        height: m.height,
+        lineY: yy + m.height - 1.5,
+        inX: x,
+        outX: x + m.width,
+        fontSize: m.fontSize,
+        fontWeight: m.fontWeight,
+        lineHeight: m.lineHeight,
+        lines: m.lines,
+        underlineWidth: 0,
+        thumbHeight: m.thumbHeight,
+        hiddenDescendants: 0,
+      };
+      nodesOut[sid] = ln;
+      list.push(ln);
+    }
+  }
+  return { nodes: nodesOut, list, edges: base.edges, bounds: getLayoutBounds(list) };
 }

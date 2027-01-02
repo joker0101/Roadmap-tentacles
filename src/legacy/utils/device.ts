@@ -72,7 +72,8 @@ export function useDevice(): DeviceInfo {
 
 /** Snap-to-grid при отпускании узла (опционально, по умолчанию выкл). */
 export const SNAP_KEY = 'tentacles-snap-grid';
-export const SNAP_GRID = 20;
+/** 8.1.1: шаг сетки 50×50 (было 20). Сохранённые настройки привязки не меняются — меняется только шаг. */
+export const SNAP_GRID = 50;
 
 export function isSnapEnabled(): boolean {
   try {

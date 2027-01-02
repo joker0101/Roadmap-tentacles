@@ -19,20 +19,13 @@ await d.tid('ai-build-list');
 await d.page.$$eval('[data-testid="ai-build-idea"]', (a) => { a[0].click(); a[3].click(); });
 await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-apply"]').click());
 await d.wait(() => !document.querySelector('[data-testid="ai-build-dialog"]'));
-// 2.3.3: по умолчанию идеи становятся задачами узла, неотмеченные не добавляются.
+// 8.2.4: идеи штурма становятся ветками (дочерними узлами); неотмеченные не добавляются; в чеклист узла ничего не пишется.
 await d.openNode('Этап 1');
-const taskTexts = () => d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value));
+const taskTexts = () => d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text')));
 const got = await taskTexts();
-assert.ok(got.includes('Приз за первый отзыв') && got.includes('Видео-обзор за минуту'), 'отмеченные идеи — задачи узла');
+assert.ok(got.includes('Приз за первый отзыв') && got.includes('Видео-обзор за минуту'), 'отмеченные идеи — ветки узлами');
 assert.equal(got.includes('Скидка для друзей'), false, 'неотмеченная идея не добавлена');
-assert.equal((await nodes(d)).includes('Приз за первый отзыв'), false, 'по умолчанию идеи не становятся узлами');
-// Переключатель «Как ветки (узлы)» — те же идеи создают дочерние узлы.
-await menu(d, 'Этап 1', 'Мозговой штурм'); await d.type('[data-testid="ai-build-input"]', 'реклама'); await d.tap('ai-build-run');
-await d.tid('ai-build-list'); await d.tap('ai-build-as-nodes');
-await d.page.$$eval('[data-testid="ai-build-idea"]', (a) => a[1].click());
-await d.page.evaluate(() => document.querySelector('[data-testid="ai-build-apply"]').click());
-await d.wait(() => !document.querySelector('[data-testid="ai-build-dialog"]'));
-assert.ok((await nodes(d)).includes('Письмо с кейсом'), 'ветка создана узлом');
+assert.equal(await d.page.$$eval('[data-testid="task-item"]', (a) => a.length), 0, 'идеи попали в чеклист узла');
 
 // 3) GDD в новой карте: согласие отдельное для каждой функции.
 await d.page.keyboard.down('Control'); await d.page.keyboard.press('KeyK'); await d.page.keyboard.up('Control');

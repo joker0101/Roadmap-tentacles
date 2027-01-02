@@ -315,94 +315,6 @@ body {
   [data-testid="context-menu"] button, [data-testid="context-menu"] [role="menuitem"] { min-height: 44px; }
 }
 
-/* ===== 8.08 · п.7: портретный телефон — одна прокручиваемая колонка инструментов слева =====
-   На остальных экранах .top-panel — display: contents, раскладка прежняя. */
-.top-panel { display: contents; }
-.tp-toggle { display: none; }
-
-@media (max-width: 767px) and (orientation: portrait) {
-  .top-panel {
-    display: flex !important;
-    position: fixed;
-    left: 6px;
-    top: calc(env(safe-area-inset-top, 0px) + 44px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
-    width: 156px;
-    z-index: 30;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    overflow-y: auto;
-    overflow-x: visible;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    padding: 0 2px 8px 0;
-  }
-  .top-panel.tp-collapsed { width: auto; bottom: auto; overflow: visible; }
-  /* 8.09 · П2: прямоугольник колонки не перехватывает касания холста — интерактивны только её панели и кнопки. */
-  .top-panel { pointer-events: none; }
-  .top-panel > * { pointer-events: auto; }
-  .top-panel.tp-collapsed > div.fixed { display: none !important; }
-
-  /* Кнопка свернуть/развернуть всей колонки (44×44). */
-  .tp-toggle {
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 9999px;
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    background: rgba(15, 23, 42, 0.86);
-    color: #e2e8f0;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
-    flex: none;
-  }
-
-  /* Три прежние панели — блоки колонки, без своего позиционирования и размытия фона. */
-  .top-panel > div.fixed {
-    position: static !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    width: 100%;
-    max-width: 100%;
-    padding: 6px !important;
-    gap: 4px !important;
-    border-radius: 16px !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    transform: none !important;
-    --tw-translate-x: 0px !important;
-    left: auto !important;
-    top: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-  }
-  /* Скрытое на телефоне, но нужное в колонке: поиск, фильтры, статус сервера, Undo/Redo с сеткой. */
-  .top-panel .tp-show { display: flex !important; }
-  .top-panel > div.fixed > div.tp-show { flex-direction: row !important; }
-
-  /* Тач-цели ≥ 44×44 и подписи в одну строку. */
-  .top-panel button { min-height: 44px; min-width: 44px; justify-content: flex-start; }
-  .top-panel > div.fixed > div > button > span.truncate { display: inline; max-width: 100%; }
-  .top-panel > div.fixed > div > button { width: 100%; }
-  .top-panel input { width: 100% !important; min-width: 0; }
-  .top-panel .rounded-full { border-radius: 12px !important; }
-
-  /* Выпадающие меню выносятся вправо от колонки и не обрезаются ею. */
-  .top-panel .animate-pop-in.absolute {
-    position: fixed !important;
-    left: 170px !important;
-    top: calc(env(safe-area-inset-top, 0px) + 52px) !important;
-    right: auto !important;
-    width: min(260px, calc(100vw - 180px)) !important;
-    max-height: calc(100dvh - 72px);
-    overflow-y: auto;
-    z-index: 60;
-  }
-}
-
 /* ===== 8.08 · п.8: тач-цели ≥44×44 в оверлеях (сроки, заметка, стиль, чат) на сенсорных экранах ===== */
 @media (pointer: coarse) {
   [data-testid="deadline-panel"] button,
@@ -439,3 +351,104 @@ body {
 @keyframes bp-signal { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -410; } }
 .bp-signal { animation: bp-signal 1.6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .bp-signal { animation: none; display: none; } }
+
+/* ===== 8.2.0 этап 4Б: телефон — портрет и ландшафт с тачем (критерий: PHONE_QUERY в phoneLayout.ts) =====
+   Шапка 48px (44px в ландшафте): две пилюли распадаются на её кнопки. Нижняя панель 56px.
+   Листы: ручка, заголовок, ✕ 44px, прокрутка внутри; 82dvh портрет, 92dvh ландшафт. Десктоп не меняется. */
+.phone-head, .phone-dock, .phone-more, .phone-home { display: none; }
+/* Обёртка шапки: на десктопе и планшете без своей коробки (раскладка прежняя). */
+.top-header { display: contents; }
+@media (max-width: 767px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
+  .desk-only { display: none !important; }
+  .top-header {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+    display: flex; align-items: center; gap: 4px;
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 8px 0;
+    border-bottom-width: 1px; border-style: solid;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  }
+  .top-header .top-pill { display: contents !important; }
+  .top-header .map-wrap { margin-right: auto; order: 0; }
+  /* 8.2.0 · 4D: «На стартовый экран» — слева, 44px, в портрете и ландшафте. */
+  .top-header .phone-home { display: flex !important; order: -1; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; border-radius: 9999px; }
+  .top-header button { min-height: 44px; min-width: 44px; }
+  .ph-search { display: flex !important; order: 30; }
+  [data-testid="ai-chat-open"] { order: 31; }
+  [data-testid="chat-toggle-button"] { order: 32; }
+  .ph-account { order: 33; }
+  .top-header [data-testid="chat-toggle-button"],
+  .top-header [data-testid="ai-chat-open"] { display: flex !important; }
+  /* Поиск: лист снизу, виден только когда открыт. */
+  .top-header .tp-center { display: none !important; }
+  .top-header .tp-center.phone-sheet { display: flex !important; }
+  /* Баннер синхронизации: над нижней панелью, не перекрывает шапку. */
+  [data-testid="sync-banner"] { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; }
+  [data-testid="app-notice"] { bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important; right: 8px !important; left: 8px !important; width: auto !important; }
+
+  /* Нижняя панель: 5 пунктов в портрете, 8 в ландшафте. */
+  .phone-dock {
+    display: flex !important; position: fixed; z-index: 35;
+    left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    height: 56px; gap: 2px; padding: 4px; border-width: 1px; border-style: solid; border-radius: 16px;
+    align-items: stretch;
+  }
+  .phone-dock button {
+    flex: 1 1 0; min-width: 48px; min-height: 48px; padding: 0 2px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    border-radius: 12px; font-size: 11px; line-height: 1.1; white-space: nowrap; overflow: hidden;
+  }
+  .phone-dock button:hover { background: rgba(56, 189, 248, 0.12); }
+
+  /* Плавающая панель узла — над нижней панелью. Зум прячется, пока выбран узел (тесная ширина). */
+  .node-toolbar-bottom { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; }
+  .phone-zoom { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; right: 8px !important; left: auto !important; }
+  .phone-zoom.phone-zoom-off { display: none !important; }
+
+  /* Листы: ручка, заголовок, ✕ 44px. */
+  .phone-sheet,
+  [data-testid="style-panel"],
+  [data-testid="deadline-panel"],
+  [data-testid="context-menu"] {
+    position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100vw !important; max-height: 82dvh !important;
+    transform: none !important; margin: 0 !important;
+    border-radius: 20px 20px 0 0 !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    overflow-y: auto !important; overscroll-behavior: contain;
+    padding: 0 12px calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 60 !important;
+  }
+  .phone-sheet { display: flex !important; flex-direction: column; gap: 6px; background-color: var(--sheet-bg, #0f1927) !important; }
+  .phone-head { display: flex !important; flex-direction: column; align-items: stretch; flex: none; }
+  .phone-head::before {
+    content: ''; align-self: center; width: 40px; height: 4px; border-radius: 2px;
+    background: rgba(148, 163, 184, 0.6); margin: 8px 0 4px;
+  }
+  .phone-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .phone-head-title { font-size: 15px; font-weight: 600; padding-left: 4px; }
+  .phone-close {
+    min-width: 44px !important; min-height: 44px !important; width: 44px; height: 44px;
+    display: flex; align-items: center; justify-content: center; border-radius: 9999px;
+  }
+  .phone-more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .phone-more-tile, .phone-more-row {
+    min-height: 48px !important; display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 12px; text-align: left; font-size: 14px;
+  }
+  .phone-more-tile { flex-direction: column; justify-content: center; font-size: 12px; }
+  .phone-more-list { display: flex; flex-direction: column; gap: 2px; }
+  .phone-more-row[aria-pressed="true"] { background: rgba(56, 189, 248, 0.18); }
+}
+@media (max-width: 767px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
+  .top-header { height: calc(48px + env(safe-area-inset-top, 0px)); }
+}
+@media (max-height: 520px) and (orientation: landscape) and (pointer: coarse) {
+  .top-header { height: calc(44px + env(safe-area-inset-top, 0px)); }
+  .phone-sheet, [data-testid="style-panel"], [data-testid="deadline-panel"], [data-testid="context-menu"] { max-height: 92dvh !important; }
+  .phone-dock { height: 52px; }
+  .phone-dock button { min-height: 44px; }
+  .node-toolbar-bottom { bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important; }
+  .phone-zoom { bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important; }
+  [data-testid="sync-banner"] { bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important; }
+}

@@ -6,6 +6,8 @@
  * подпись разработчика внизу, и у каждого письма обязательная текстовая версия.
  */
 
+import { OCTOPUS_SVG } from '../survey-postcard';
+
 export interface RenderedMail {
   subject: string;
   html: string;
@@ -216,5 +218,29 @@ export async function chatMentionMail(params: {
     ctaLabel: params.url ? 'Открыть чат' : undefined,
     ctaUrl: params.url ?? undefined,
     note: 'Чтобы не получать такие письма, отключите уведомления в личном кабинете или кнопкой колокольчика в шапке чата.',
+  });
+}
+
+/** 8.2.7 · Открытка после анкеты (одно письмо тому, кто указал почту; никаких рассылок). */
+export async function surveyThanksMail(params: { name: string }): Promise<RenderedMail> {
+  return renderMail({
+    subject: `${BRAND}: спасибо за анкету`,
+    heading: 'Спасибо, что помогли!',
+    body: `<p style="margin:0 0 10px;">Здравствуйте, <b style="color:#e2e8f0;">${esc(params.name)}</b>!</p>
+      <p style="margin:0 0 10px;">Ваши ответы прочитает владелец сервера. Они помогут сделать ТЕНТАКЛИ понятнее и удобнее.</p>
+      <div style="margin:14px 0;text-align:center;">${OCTOPUS_SVG}</div>
+      <p style="margin:0;color:#94a3b8;">С благодарностью, команда ТЕНТАКЛИ</p>`,
+    note: 'Вы получили это письмо, потому что указали почту в анкете. Больше писем по этой анкете не будет.',
+  });
+}
+
+/** 8.2.7 · Владельцу: пришла новая анкета. Без текста анкеты — её можно открыть в поддержке. */
+export async function surveyOwnerMail(params: { mode: 'named' | 'anonymous'; name: string | null; when: string }): Promise<RenderedMail> {
+  return renderMail({
+    subject: `${BRAND}: новая анкета`,
+    heading: 'Пришла новая анкета',
+    body: `<p style="margin:0 0 10px;">${params.mode === 'named' && params.name ? `Ответил(а) <b style="color:#e2e8f0;">${esc(params.name)}</b>` : 'Ответ анонимный'}, ${esc(params.when)}.</p>
+      <p style="margin:0;">Откройте кабинет → Поддержка → Анкеты, чтобы прочитать полный текст.</p>`,
+    note: 'Письмо отправлено, потому что для владельца настроена почта. Текст анкеты в письмо не включён.',
   });
 }

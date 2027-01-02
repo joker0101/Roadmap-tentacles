@@ -6,7 +6,7 @@ import {
   parseGdd, parseIdeas, parseNames, parseProject, parseProtocol, parseTree,
   type AiPurpose, type Graph, type Item, type NodeCtxSource, type Protocol,
 } from '@/collab/ai-text';
-import { askAi, isStopped, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
+import { askAi, isStopped, setConsent, useAiStatus, useConsent, type AiScope } from '@/collab/client/ai';
 import { today } from '@/collab/deadlines';
 import type { MindNode } from '../types/mindmap';
 import { AiState, ConsentSwitch } from './AiParts';
@@ -14,7 +14,7 @@ import { AiState, ConsentSwitch } from './AiParts';
 export type BuildKind = 'develop' | 'project' | 'gdd' | 'protocol' | 'brainstorm' | 'names';
 
 /** Результат, который уходит в карту. Что делать с ним — решает владелец окна. */
-export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean; placement?: Placement };
+export type BuildResult = { kind: BuildKind; graph?: Graph; name?: string; texts?: string[]; picked?: string; center?: boolean; asNodes?: boolean; asSticker?: boolean; placement?: Placement };
 /** 8.08 (п.4): inside — корни графа подзадачами выбранного узла; beside — соседями узла под его родителем. */
 export type Placement = 'inside' | 'beside';
 
@@ -30,6 +30,7 @@ interface Cfg {
   build: (input: string, node?: MindNode) => string;
   parse: (raw: string, input: string) => Parsed | null;
 }
+
 
 const ruDate = (day: string) => day.split('-').reverse().join('.');
 /** Протокол: три ветки — участники, решения, задачи с ответственными и сроками. */
@@ -106,8 +107,8 @@ function flat(items: Item[], out: Item[] = []) { for (const i of items) { out.pu
  * Общее окно «ИИ предлагает — человек правит и подтверждает». Ничего не меняет в карте,
  * пока не нажата кнопка применения. Согласие — своё у каждой функции.
  */
-export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose }: {
-  kind: BuildKind; node?: MindNode; map?: NodeCtxSource; initial?: string; scope: AiScope;
+export function AiBuild({ kind, node, map, initial = '', scope, auto = false, onApply, onClose }: {
+  kind: BuildKind; node?: MindNode; map?: NodeCtxSource; initial?: string; scope: AiScope; auto?: boolean;
   onApply: (result: BuildResult) => void; onClose: () => void;
 }) {
   const cfg = CFG[kind];
@@ -123,9 +124,8 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
   const [off, setOff] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Set<number>>(new Set());
   /** 2.3.3: идеи идут задачами узла (по умолчанию) или ветками-узлами. */
-  const [asNodes, setAsNodes] = useState(false);
-  /** 8.08 (п.4): куда класть результат «Развить с ИИ». По умолчанию — внутрь ветки. */
-  const [placement, setPlacement] = useState<Placement>('inside');
+  /** 8.2.4: «Развить с ИИ» всегда кладёт результат внутрь ветки, с которой его запустили. Выбора «Куда» нет. */
+  const placement: Placement = 'inside';
   const stop = useRef<AbortController | null>(null), closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
@@ -148,6 +148,16 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
     } finally { if (stop.current === ctl) setBusy(false); }
   };
 
+  // 8.10: «Развить с ИИ» без формы — один запрос согласия на чтение карты, затем ИИ сам добавляет ветки.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!auto || autoStarted.current || !consent || !status?.ready) return;
+    autoStarted.current = true;
+    void run();
+    // run меняется на каждом рендере; запуск один раз за окно.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, consent, status]);
+
   const apply = () => {
     if (!parsed) return;
     if (parsed.type === 'graph') {
@@ -155,14 +165,57 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
       const links = parsed.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to) && !off.has(`${l.from}>${l.to}`));
       onApply({ kind, graph: { roots, links }, name: parsed.name, center: kind === 'project', placement: kind === 'develop' ? placement : undefined });
     } else {
-      onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean), asNodes: kind === 'brainstorm' && asNodes });
+      onApply({ kind, texts: [...picked].map((i) => parsed.items[i]).filter(Boolean), asNodes: true });
     }
   };
+
+  // 8.10: после ответа в автоматическом режиме результат сразу уходит в карту (без правки).
+  useEffect(() => {
+    if (auto && parsed) apply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, parsed]);
+
+  if (auto) {
+    const card = (
+      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" onPointerDown={(e) => { e.stopPropagation(); }}>
+        <div role="dialog" aria-modal="true" aria-label={cfg.title} data-testid="ai-auto-card" className="w-full max-w-[380px] space-y-3 rounded-2xl border border-white/15 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
+          <div className="flex items-start gap-2">
+            <Brain size={18} className="mt-0.5 shrink-0 text-cyan-300" />
+            <div className="min-w-0 flex-1"><h2 className="text-[14px] font-bold">Развить с ИИ{node ? `: ${node.text}` : ''}</h2></div>
+          </div>
+          {!consent && <>
+            <p className="text-[12px] leading-snug text-slate-300" data-testid="ai-auto-consent-text">ИИ получит тексты узлов этой карты: названия, заметки, задачи, сроки, а также родительский и дочерние узлы выбранного узла и связи между ними. Тексты уйдут на ИИ, который работает на сервере ТЕНТАКЛИ (Ollama), и не сохраняются. В журнал пишется только факт обращения. Разрешение относится только к этой карте и хранится в этом браузере.</p>
+            <div className="flex gap-2">
+              <button type="button" data-testid="ai-auto-allow" onClick={() => setConsent(fnScope, true)} className="flex-1 rounded-xl bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950 hover:bg-indigo-300">Разрешить и развить</button>
+              <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Отмена</button>
+            </div>
+          </>}
+          {consent && !status && <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />Проверяем ИИ…</p>}
+          {consent && status && !status.ready && <>
+            <AiState status={status} onCheck={() => { void check(); }} />
+            <button type="button" onClick={onClose} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px]">Закрыть</button>
+          </>}
+          {consent && status?.ready && error && <>
+            <p role="alert" className="text-[12.5px] text-rose-300">{error}</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { autoStarted.current = false; setError(''); void run(); }} className="flex-1 rounded-xl bg-indigo-400 py-2 text-[12.5px] font-bold text-slate-950">Повторить</button>
+              <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px]">Закрыть</button>
+            </div>
+          </>}
+          {consent && status?.ready && !error && <>
+            <p className="flex items-center gap-2 text-[12.5px] text-slate-300"><LoaderCircle size={14} className="animate-spin" />ИИ добавляет ветки и задачи по теме узла…</p>
+            <button type="button" onClick={() => { stop.current?.abort(); onClose(); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px]">Остановить</button>
+          </>}
+        </div>
+      </div>
+    );
+    return createPortal(card, document.body);
+  }
 
   const tree = (items: Item[], depth = 0) => items.map((item) => (
     <li key={item.id} style={{ marginLeft: depth * 14 }} data-testid="ai-build-item">
       <div className="flex items-center gap-1.5">
-        <input aria-label="Текст узла" value={edit[item.id] ?? item.text} onChange={(e) => setEdit((x) => ({ ...x, [item.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/25 px-2 py-1 text-[12.5px] outline-none focus:border-cyan-300" />
+        <input aria-label="Текст узла" maxLength={600} value={edit[item.id] ?? item.text} onChange={(e) => setEdit((x) => ({ ...x, [item.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/25 px-2 py-1 text-[12.5px] outline-none focus:border-cyan-300" />
         <button type="button" aria-label={`Убрать ${item.text}`} data-testid="ai-build-remove" onClick={() => setRemoved((r) => new Set(r).add(item.id))} className="rounded p-1 text-slate-400 hover:text-rose-300"><X size={13} /></button>
       </div>
       {item.tasks.length > 0 && <p className="mt-0.5 pl-1 text-[11px] text-slate-400">{item.tasks.map((t) => t.text).join(' · ')}</p>}
@@ -176,7 +229,7 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
   const keep = preview ? ids(finalize(preview.graph.roots, removed, edit)) : new Set<string>();
   const shownLinks = preview ? preview.graph.links.filter((l) => keep.has(l.from) && keep.has(l.to)) : [];
   const names = new Map(preview ? flat(preview.graph.roots).map((i) => [i.id, edit[i.id] ?? i.text] as const) : []);
-  const apply2 = kind === 'names' ? 'Выберите название' : kind === 'brainstorm' ? (asNodes ? 'Добавить выбранные как ветки' : 'Добавить выбранные как задачи') : 'Применить';
+  const apply2 = kind === 'names' ? 'Выберите название' : kind === 'brainstorm' ? 'Добавить выбранные как ветки' : 'Применить';
 
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]" onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
@@ -214,13 +267,6 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
               </label>;
             })}
           </div>}
-          {kind === 'develop' && node && <div className="space-y-1.5" role="radiogroup" aria-label="Куда добавить результат">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Куда добавить</div>
-            {([['inside', 'Внутри ветки как подзадачи', `Станут подзадачами «${node.text}».`], ['beside', 'От ветки как новые ветвления-задачи', `Станут соседями «${node.text}» под его родителем.`]] as const).map(([v, label, hint]) => <label key={v} className="flex cursor-pointer items-start gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[12.5px]">
-              <input type="radio" name="ai-placement" role="radio" aria-checked={placement === v} data-testid={`ai-build-placement-${v}`} checked={placement === v} onChange={() => setPlacement(v)} className="mt-0.5 accent-cyan-300" />
-              <span><span className="font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{hint}</span></span>
-            </label>)}
-          </div>}
           <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={keep.size === 0} onClick={apply}>{apply2}</button>
             <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px] font-semibold hover:bg-white/5">Отменить</button>
@@ -228,10 +274,7 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
         </div>}
 
         {parsed?.type === 'list' && <div data-testid="ai-build-list" className="space-y-2 border-t border-white/10 pt-3">
-          {kind === 'names' ? <p className="text-[12px] text-slate-300">Нажмите вариант, чтобы применить его.</p> : <p className="text-[12px] text-slate-300">Отметьте лучшие идеи. Они станут задачами узла, а если выбрать ниже — ветками.</p>}
-          {kind === 'brainstorm' && <div role="radiogroup" aria-label="Куда добавить идеи" className="flex gap-1 rounded-xl bg-black/25 p-1">
-            {([[false, 'Как задачи узла'], [true, 'Как ветки (узлы)']] as const).map(([v, label]) => <button key={label} type="button" role="radio" aria-checked={asNodes === v} data-testid={`ai-build-as-${v ? 'nodes' : 'tasks'}`} onClick={() => setAsNodes(v)} className={`flex-1 rounded-lg px-2 py-1.5 text-[12px] font-semibold ${asNodes === v ? 'bg-indigo-400/30 text-white' : 'text-slate-400 hover:text-white'}`}>{label}</button>)}
-          </div>}
+          {kind === 'names' ? <p className="text-[12px] text-slate-300">Нажмите вариант, чтобы применить его.</p> : <p className="text-[12px] text-slate-300">Отметьте лучшие идеи. Каждая станет веткой (дочерним узлом) выбранного узла.</p>}
           <ul className="space-y-1.5">{parsed.items.map((x, i) => <li key={x}>
             {kind === 'names'
               ? <button type="button" data-testid="ai-build-name" onClick={() => onApply({ kind, picked: x })} className="w-full rounded-lg bg-white/[0.05] px-3 py-2 text-left text-[13px] hover:bg-cyan-300/15">{x}</button>
@@ -243,6 +286,7 @@ export function AiBuild({ kind, node, map, initial = '', scope, onApply, onClose
           {kind === 'names' && <button type="button" data-testid="ai-build-more" disabled={busy} onClick={() => { void run(); }} className="w-full rounded-xl border border-white/20 py-2 text-[12.5px] hover:bg-white/5 disabled:opacity-40">Ещё варианты</button>}
           {kind !== 'names' && <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="ai-build-apply" className={button} disabled={picked.size === 0} onClick={apply}>{apply2} ({picked.size})</button>
+            {kind === 'brainstorm' && <button type="button" data-testid="ai-build-sticker" className="rounded-xl border border-amber-300/50 bg-amber-300/10 px-3 py-2 text-[12.5px] font-semibold text-amber-100 hover:bg-amber-300/20 disabled:opacity-40" disabled={parsed.items.length === 0} title={picked.size ? 'Стикер из отмеченных идей' : 'Отметок нет — в стикер попадут все показанные идеи'} onClick={() => onApply({ kind, texts: picked.size ? [...picked].map((i) => parsed.items[i]).filter(Boolean) : parsed.items, asSticker: true })}>Создать стикер с предложениями</button>}
             <button type="button" onClick={onClose} className="rounded-xl border border-white/20 px-3 py-2 text-[12.5px] font-semibold hover:bg-white/5">Отменить</button>
           </div>}
         </div>}

@@ -1,4 +1,5 @@
-// 8.09 П4 (ядро). Агентный цикл: предложение ИИ → «Добавить» / «Ещё подумай» / «Нет»; «Делай!» применяет все разом.
+// 8.2.4 (п.4, п.6). У ответов ИИ больше нет кнопок «Добавить / Ещё подумай / Нет» и «Вставить как узел».
+// Остаётся одна кнопка «Создать задачи из всего»: создаёт все пункты всех ответов ассистента, которые ещё не созданы.
 import { assert, calls, done, ollama, owner, user } from './lib-ai.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 
@@ -13,45 +14,25 @@ const askAndWait = async (question) => {
   await d.type('[data-testid="ai-chat"] form textarea', question); await d.page.keyboard.press('Enter');
   await d.page.waitForFunction((n) => document.querySelectorAll('[data-testid="ai-assistant"]').length > n && !document.querySelector('[data-testid="ai-live"]'), { polling: 200, timeout: 20000 }, before);
 };
-const offerTexts = () => d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-offer"]')].length);
-const clickTid = (id) => d.page.evaluate((t) => document.querySelector(`[data-testid="${t}"]`)?.click(), id);
-const taskTexts = async () => { await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); const v = await d.page.$$eval('[data-testid="task-item"] textarea', (a) => a.map((e) => e.value)); await d.tap('ai-chat-open'); return v; };
+const quickButtons = () => d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-chat"] button')].filter((b) => /Добавить$|Ещё подумай|^Нет$|Вставить как узел|Рядом с веткой|Добавить задачу$/.test(b.innerText.trim())).length);
+const createAllButton = () => d.page.$('[data-testid="ai-do-all"]');
+const taskTexts = async () => { await d.press('Закрыть ассистента'); await d.openNode('Этап 1'); assert.equal(await d.page.$$eval('[data-testid="task-item"]', (a) => a.length), 0, 'ИИ написал пункты в чеклист узла'); const v = await d.page.$$eval('[data-node-text]', (a) => a.map((e) => e.getAttribute('data-node-text'))); await d.tap('ai-chat-open'); return v; };
 
-// 1. Предложение из трёх пунктов: видны три кнопки цикла.
+// 1. Ответ с тремя пунктами: быстрых кнопок у ответа нет, есть одна «Создать задачи из всего».
 await askAndWait('Предложи 3 задачи для этапа');
 const offered = await d.page.evaluate(() => [...document.querySelectorAll('[data-testid="ai-assistant"]')].at(-1).innerText);
 assert.match(offered, /Собрать стенд/); assert.match(offered, /Написать прошивку/);
-assert.equal(await d.page.$$eval('[data-testid="ai-cycle-add"]', (a) => a.length), 1, 'кнопка «Добавить» одна');
-assert.equal(await d.page.$$eval('[data-testid="ai-cycle-more"]', (a) => a.length), 1, 'кнопка «Ещё подумай» одна');
-assert.equal(await d.page.$$eval('[data-testid="ai-cycle-no"]', (a) => a.length), 1, 'кнопка «Нет» одна');
+assert.equal(await quickButtons(), 0, 'у ответа остались быстрые кнопки');
+const all = await createAllButton();
+assert.ok(all, 'кнопки «Создать задачи из всего» нет');
+assert.match(await d.page.evaluate(() => document.querySelector('[data-testid="ai-do-all"]').innerText), /Создать задачи из всего/);
 
-// 2. «Ещё подумай» — повторный запрос с просьбой альтернатив; прежние не повторяются; старое предложение закрыто.
-await clickTid('ai-cycle-more');
-await d.page.waitForFunction(() => document.body.innerText.includes('Заказать датчик') && !document.querySelector('[data-testid="ai-live"]'), { polling: 200, timeout: 20000 });
-const alt = (await calls()).at(-1).body.messages.at(-1).content;
-assert.match(alt, /Пользователь недоволен, предложи другой вариант/, 'в запрос не ушла просьба об альтернативе');
-assert.match(alt, /Собрать стенд/, 'прежние варианты не переданы, чтобы их не повторять');
-assert.equal(await d.page.$$eval('[data-testid="ai-cycle-add"]', (a) => a.length), 1, 'открыто только новое предложение');
-
-// 3. «Добавить» — альтернативы становятся задачами узла; прежних в узле нет.
-await clickTid('ai-cycle-add');
-await d.page.waitForFunction(() => document.querySelector('[data-testid="ai-offer-done"]'), { polling: 200, timeout: 10000 });
-const after = await taskTexts();
-for (const t of ['Заказать датчик', 'Согласовать бюджет', 'Провести испытания']) assert.ok(after.includes(t), `задача «${t}» не добавлена: ${after}`);
-assert.ok(!after.includes('Собрать стенд'), 'отвергнутое предложение попало в задачи');
-
-// 4. «Нет» — ничего не меняется.
-await askAndWait('Предложи 3 задачи для этапа');
-await clickTid('ai-cycle-no');
-await d.page.waitForFunction(() => document.body.innerText.includes('Пропущено'), { polling: 200, timeout: 5000 });
-assert.equal((await taskTexts()).length, after.length, '«Нет» изменило карту');
-
-// 5. «Делай!» — все открытые предложения за раз. Одно предложение из трёх пунктов — кнопка есть.
-await askAndWait('Предложи 3 задачи для этапа');
-assert.ok(await d.page.$('[data-testid="ai-do-all"]'), 'кнопка «Делай!» не появилась для предложения из нескольких пунктов');
-await clickTid('ai-do-all');
+// 2. Второй ответ: кнопка берёт пункты из всех ответов.
+await askAndWait('Ещё задачи');
+await d.page.evaluate(() => document.querySelector('[data-testid="ai-do-all"]').click());
 await d.page.waitForFunction(() => !document.querySelector('[data-testid="ai-do-all"]'), { polling: 200, timeout: 5000 });
 const finalTasks = await taskTexts();
-assert.ok(finalTasks.includes('Собрать стенд') && finalTasks.includes('Написать прошивку'), `«Делай!» не применил все пункты: ${finalTasks}`);
-
-await finish('цикл «Добавить / Ещё подумай / Нет» и «Делай!» работают; отказ ничего не меняет', done);
+assert.ok(finalTasks.includes('Собрать стенд') && finalTasks.includes('Написать прошивку'), `«Создать задачи из всего» не создал пункты первого ответа: ${finalTasks}`);
+assert.ok(finalTasks.length >= 3, `создано слишком мало задач: ${finalTasks.length}`);
+assert.ok((await calls()).length >= 2, 'ИИ не вызывался дважды');
+await finish('ответы ИИ без быстрых кнопок; «Создать задачи из всего» создаёт пункты всех ответов', done);

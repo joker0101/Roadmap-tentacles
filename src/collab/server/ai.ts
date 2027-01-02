@@ -129,7 +129,7 @@ export async function runAi(req: Request, actor: Profile, scope: string, run: Ai
   req.signal.addEventListener('abort', abort);
   let freed = false;
   const free = () => { if (freed) return; freed = true; req.signal.removeEventListener('abort', abort); active.set(actor.id, Math.max(0, (active.get(actor.id) ?? 1) - 1)); };
-  const options = { num_ctx: config.numCtx, ...(run.purpose === 'translate' || run.purpose === 'icon' ? { temperature: .2 } : {}) };
+  const options = { num_ctx: config.numCtx, ...(run.purpose === 'translate' || run.purpose === 'icon' || run.purpose === 'svgicon' ? { temperature: .2 } : {}) };
   const common = { model: config.model, think: false, stream: Boolean(run.stream), options };
   const body = run.kind === 'chat' ? { ...common, messages: run.messages } : { ...common, system: run.system, prompt: run.prompt, ...(run.json ? { format: 'json' } : {}) };
   const enc = new TextEncoder();

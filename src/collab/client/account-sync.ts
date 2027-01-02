@@ -1,6 +1,7 @@
 'use client';
 
 import { diffDocuments, equal } from '@/collab/merge';
+import { guardChanges, notifyGuard, quarantineMessage } from '@/collab/send-guard';
 import type { MindMapDoc, MindWorkspace } from '@/legacy/types/mindmap';
 import type { Directory, Project } from '../protocol';
 import { newId } from '../protocol';
@@ -108,7 +109,10 @@ export async function syncAccountMaps(current: MindWorkspace, activeProjectId: s
     try { server = (await api<Project>(`projects/${id}`)).document; } catch { continue; }
     if (local) {
       const base = baseOf(id);
-      const mine = base ? diffDocuments(base, local) : Date.parse(local.updatedAt) > Date.parse(server.updatedAt) ? diffDocuments(server, local) : [];
+      const mineRaw = base ? diffDocuments(base, local) : Date.parse(local.updatedAt) > Date.parse(server.updatedAt) ? diffDocuments(server, local) : [];
+      const guard = guardChanges(mineRaw);
+      if (guard.quarantined.length) notifyGuard(quarantineMessage(guard.quarantined));
+      const mine = guard.send;
       if (mine.length) {
         try { server = (await api<Project>(`projects/${id}`, sendJson('PATCH', { operationId: newId(), label: 'Правки с другого устройства', changes: mine }))).document; }
         catch (e) {

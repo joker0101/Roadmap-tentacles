@@ -56,8 +56,21 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.8:27b}
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+      # 8.2.0 этап 5: nvidia-smi нужен утилитам (compute — только для CUDA-библиотек).
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
     extra_hosts:
       - 'host.docker.internal:host-gateway'
+    # GPU (8.2.0 этап 5): загрузка и память видеокарты в панели «Сервер». Работает только на машине с NVIDIA.
+    # Без NVIDIA-карты уберите блок deploy, иначе Docker не запустит app.
+    # Docker Desktop + WSL2 (Windows): установлен драйвер NVIDIA на Windows; в Docker Desktop включён GPU support
+    # (Settings → Resources → GPU) и WSL integration. Проверка: docker compose --env-file .env.docker run --rm app nvidia-smi
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     user: '${APP_UID:-1000}:${APP_GID:-1000}'
     volumes:
       - type: bind

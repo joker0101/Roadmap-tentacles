@@ -1,7 +1,9 @@
+import { logEvent } from './app-log';
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, translatePrompt, type AiPurpose, type AiStatus, type Lang, hasCjk } from '../ai-text';
+import { cleanTranslation, iconPrompt, looksBelarusian, nothingToTranslate, parseIcon, svgIconPrompt, translatePrompt, type AiPurpose, type AiStatus, type Lang, hasCjk } from '../ai-text';
+import { extractSvg, sanitizeSvgIcon } from '../svg-icon';
 import { newId } from '../protocol';
 import { rawApi, rawFetch, RequestFailure, sendJson } from './raw-api';
 import { storeOwner } from './store';
@@ -56,7 +58,7 @@ async function askAiOnce({ kind = 'generate', scope, onText, signal, batch = new
   if (rest.content && !hasConsent(scope)) throw new AiError(scope.chat ? 'Сначала разрешите ИИ читать переписку.' : 'Сначала разрешите ИИ читать содержимое этой карты.');
   let res: Response;
   try { res = await rawFetch('ai/run', { ...sendJson('POST', { ...rest, kind, batch, stream: Boolean(onText), scope: scope.chat ? 'chat' : scope.projectId ?? 'local' }), signal }); }
-  catch (e) { if (signal?.aborted) throw new DOMException('stop', 'AbortError'); throw e; }
+  catch (e) { if (signal?.aborted) throw new DOMException('stop', 'AbortError'); logEvent('error', 'ai', 'ai-request', e); throw e; }
   if (!res.ok || !res.body) { const b = await res.json().catch(() => null) as { error?: string; hint?: string } | null; throw new AiError(b?.error ?? 'ИИ не ответил.', b?.hint ?? ''); }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let all = '', left = '', finished = false;
@@ -123,9 +125,24 @@ export async function translate(text: string, lang: Lang, how: { scope: AiScope;
   return { text: /[ищъ]/i.test(text) && !/[іў]/i.test(text) ? text : await once(text, 'ru', run), note: CHECK_NOTE };
 }
 export async function suggestIcon(text: string, list: string[], scope: AiScope, signal?: AbortSignal) {
-  const id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(text.replace(/\s+/g, ' ').slice(0, 300), list) }), list);
+  // 8.10: если модель ответила словом, а не эмодзи — второй запрос с жёсткой формой ответа.
+  const short = text.replace(/\s+/g, ' ').slice(0, 300);
+  let id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(short, list) }), list);
+  if (!id) id = parseIcon(await askAi({ scope, signal, purpose: 'icon', content: true, prompt: iconPrompt(short, list, true) }), list);
   if (!id) throw new AiError('ИИ не выбрал иконку из списка. Попробуйте ещё раз или выберите сами.');
   return id;
+}
+
+/** 8.2.7 §3: ИИ рисует SVG-иконку для текста узла. Возвращает только очищенный результат; пустое или битое — ошибка. */
+export async function suggestSvgIcon(text: string, scope: AiScope, signal?: AbortSignal): Promise<{ svg: string; dropped: string[] }> {
+  const short = text.replace(/\s+/g, ' ').slice(0, 300);
+  const raw = await askAi({ scope, signal, purpose: 'svgicon', content: true, prompt: svgIconPrompt(short) });
+  if (!raw.trim()) throw new AiError('ИИ ничего не нарисовал. Попробуйте ещё раз.');
+  const svg = extractSvg(raw);
+  if (!svg) throw new AiError('ИИ вернул битый SVG, иконка не создана. Попробуйте ещё раз.');
+  const clean = sanitizeSvgIcon(svg);
+  if (!clean.ok) throw new AiError(`ИИ вернул непригодный SVG (${clean.reason}). Попробуйте ещё раз.`);
+  return { svg: clean.svg, dropped: clean.dropped };
 }
 
 /* ---------- перевод чужого текста показывается только на этом устройстве ---------- */

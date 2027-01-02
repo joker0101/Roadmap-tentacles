@@ -4,7 +4,7 @@ import { device, finish, pause } from './lib-browser.mjs';
 const u = await user(await owner(), 'aigate'), d = await device(); await d.login(u); await d.create('Секретный проект'); await d.editNode('Этап 1', 'Тайный узел'); await pause(2500);
 const sent = []; d.page.on('request', (r) => { if (r.url().includes('/ai/run')) sent.push(r.postData()); });
 const off = (sel) => d.page.$eval(sel, (e) => e.disabled);
-await menu(d, 'Тайный узел', '🧠 Развить с ИИ'); await d.tid('ai-build-dialog'); assert.equal(await d.page.$eval('[data-testid="ai-allow"]', (e) => e.checked), false, 'по умолчанию выключено'); assert(await off('[data-testid="ai-build-run"]')); await d.press('Закрыть', '[data-testid="ai-build-dialog"]');
+await menu(d, 'Тайный узел', '🧠 Развить с ИИ'); await d.tid('ai-auto-card'); assert(await d.page.$('[data-testid="ai-auto-allow"]'), 'без согласия ИИ просит разрешение на чтение карты'); assert.equal(sent.length, 0, 'без согласия запрос не ушёл'); await d.press('Отмена', '[data-testid="ai-auto-card"]');
 await menu(d, 'Тайный узел', 'Перевести узел'); await d.tid('translate-dialog'); assert(await off('[data-testid="translate-run"]')); await d.press('Закрыть', '[data-testid="translate-dialog"]');
 await menu(d, 'Тайный узел', '🎨 Иконка'); await d.tap('icon-ai'); await d.tid('ai-allow'); await d.press('Закрыть галерею'); assert.equal(sent.length, 0);
 const ask = async (q) => { await d.type('[data-testid="ai-chat"] form textarea', q); await d.page.keyboard.press('Enter'); await d.wait((n) => document.querySelectorAll('[data-testid="ai-assistant"]').length === n && !document.querySelector('[data-testid="ai-live"]'), (await d.page.$$('[data-testid="ai-assistant"]')).length + 1); };

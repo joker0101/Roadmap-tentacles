@@ -10,17 +10,67 @@ const translated = (text, to) => {
   return /английский/.test(to) ? `EN(${text})` : /китайский/.test(to) ? `中文(${text.length})` : `RU(${text})`;
 };
 function answer(path, b) {
+  // 8.2.7: сводка анкет (tests/survey-api.mjs): в запросе тексты анкет «Анкета 1: …».
+  if (path === '/api/generate' && /Анкета 1:/.test(b.prompt ?? '')) return 'СВОДКА АНКЕТ: чаще просят тёмную тему и шаблоны; первым шагом — ускорить вход.';
+  // 8.2.4: теги действий в чате. Узел выбирается по id из контекста «О выбранном» (как у настоящей модели).
+  if (path === '/api/chat') {
+    const lastUserText = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const sysCtx = b.messages.find((m) => m.role === 'system')?.content ?? '';
+    const selId = sysCtx.match(/Вопрос о выбранном узле:\nУзел: [^\n]*?\[id ([^,\]]+)/)?.[1];
+    const act = (actions, text = '') => `${text}\n\`\`\`json\n${JSON.stringify({ actions })}\n\`\`\``;
+    if (/^Создай проект:/.test(lastUserText.trim())) return act([{ type: 'create_project', name: 'Сайт выставки', description: 'Лендинг и заявки' }], 'Создаю проект.');
+    // 8.2.6 приёмка §1: «создай N задач» — режимы прозы, битого блока и повтора (tests/ai-create-retry-ui.mjs).
+    const retryAsk = /Повтори ответ СТРОГО/.test(lastUserText);
+    const origUser = [...b.messages].filter((m) => m.role === 'user').at(retryAsk ? -2 : -1)?.content ?? '';
+    if (/созда/i.test(origUser) && /^создай \d+ задач/i.test(origUser) && /^(prose-retry|prose-always|broken-first)$/.test(state.mode)) {
+      const nums = origUser.match(/\d+/g) ?? [];
+      if (retryAsk && state.mode !== 'prose-always') return act([{ type: 'add_subtasks', parentId: selId, texts: nums.map((n) => `Задача ${n}`) }], 'Добавляю задачи.');
+      if (state.mode === 'broken-first' && !retryAsk) return 'Добавляю задачи.\n```json\n{"actions":[{"type":"add_subtasks","parentId":"' + (selId ?? '') + '","texts":["Задача 1"\n```';
+      // Прозовый ответ: вводные и нумерованные мета-строки, без блока действий.
+      return 'Вы правы, я ошибся в формате ответа. Давайте исправимся.\n\n1. Я подготовил план из ' + nums.length + ' задач, разбитых на блоки.\n2. Понял, сейчас создам.\n3. Подготовить площадку для сборки\n4. Разработать конвейер сборки';
+    }
+    if (/добавь подзадачи/i.test(lastUserText)) {
+      const nums = lastUserText.match(/\d+/g);
+      if (!selId) return 'К какой задаче добавить подзадачи? Выберите задачу на карте.';
+      if (!nums) return 'Какие подзадачи добавить и сколько? Назовите число или список.';
+      return act([{ type: 'add_subtasks', parentId: selId, texts: nums.map((n) => `Подзадача ${n}`) }], 'Добавляю подзадачи.');
+    }
+    if (/переименуй в «([^»]+)»/.test(lastUserText) && selId) return act([{ type: 'rename', nodeId: selId, text: lastUserText.match(/переименуй в «([^»]+)»/)[1] }], 'Переименовываю.');
+    if (/статус готово/.test(lastUserText) && selId) return act([{ type: 'set_status', nodeId: selId, status: 'done' }], 'Ставлю статус.');
+    if (/срок (\d{4}-\d{2}-\d{2})/.test(lastUserText) && selId) return act([{ type: 'set_due', nodeId: selId, date: lastUserText.match(/срок (\d{4}-\d{2}-\d{2})/)[1] }], 'Ставлю срок.');
+    if (/открой календарь/.test(lastUserText)) return act([{ type: 'open_calendar' }], 'Открываю календарь.');
+  }
+  // 8.2.4: проект «с нуля» — структура узлов с детьми (родитель → задачи → подзадачи).
+  if (/помощник по планированию проектов/.test(b.system ?? '') && /Название проекта: /.test(b.prompt ?? '')) {
+    const name = (b.prompt ?? '').match(/Название проекта: (.+)/)?.[1]?.trim() ?? 'Проект';
+    return JSON.stringify({ nodes: [
+      { id: 'c', text: name, children: ['a', 'b'] },
+      { id: 'a', text: 'Макет страницы', children: ['a1'] },
+      { id: 'a1', text: 'Дизайн шапки' },
+      { id: 'b', text: 'Публикация', children: [] },
+    ] });
+  }
   // 8.09 П4: агентный цикл и «О выбранном». Предложение — три пункта; «недоволен» — три других; о выбранном — называет узел из контекста.
   if (path === '/api/chat') {
     const lastUser = [...b.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
     const sysText = b.messages.find((m) => m.role === 'system')?.content ?? '';
     if (/Пользователь недоволен/.test(lastUser)) return '- Заказать датчик\n- Согласовать бюджет\n- Провести испытания';
+    // 8.1.0 этап 2: длинная задача (>400 символов) — для теста лимита 400 и баннера синхронизации.
+    // 8.2.6 пакет 2 п.1: проза не становится задачей, поэтому длинная задача приходит пунктом списка (>400 символов — проверка лимита).
+    if (/Длинная задача/.test(lastUser)) return '- ' + 'Очень подробная задача по трёхмерной графике, разработка уровня с текстурами и освещением, включая анимацию персонажей и проверку на всех устройствах. '.repeat(5).trim();
     if (/Предложи 3 задачи/.test(lastUser)) return '- Собрать стенд\n- Проверить питание\n- Написать прошивку';
     if (/Вопрос о выбранном узле/.test(sysText)) return `Про узел «${sysText.match(/Узел: ([^[\n]+?) \[/)?.[1] ?? '?'}»: что делать дальше — разбить на задачи и назначить срок.`;
   }
   if (path === '/api/chat') { const turns = b.messages.filter((m) => m.role === 'user'); return `Ответ ${turns.length}. Помню: ${turns.map((m) => m.content).join(' | ')}\n- Первый шаг\n- Второй шаг`; }
   if (/^Переведи на/.test(b.system ?? '')) return translated(b.prompt, b.system);
   if (/Подбери один эмодзи/.test(b.prompt)) return state.mode === 'bad' ? 'не знаю' : 'Подойдёт 🚀.';
+  // 8.2.7 §3: SVG-иконка. Режим по умолчанию отдаёт иконку с вредоносными частями (их должен срезать санитайзер).
+  if (/SVG-иконку/.test(b.prompt)) {
+    if (state.mode === 'svg-bad') return 'Не могу нарисовать.';
+    if (state.mode === 'svg-empty') return '';
+    if (state.mode === 'svg-broken') return '<svg><circle r="9" cx="12" cy="12"></svg>';
+    return '<think>набросок</think>```svg\n<svg viewBox="0 0 24 24" onload="x()"><script>alert(1)</script><circle cx="12" cy="12" r="9" fill="#3366cc" onclick="y()"/><path d="M6 12 L18 12" stroke="#ffffff" stroke-width="2" stroke-linecap="round" href="https://evil.example/a"/><text x="0" y="5">Hi</text></svg>\n```';
+  }
   if (/Извлеки из текста/.test(b.system ?? '')) return '{"tasks":["Купить датчик","Проверить плату"]}';
   if (/описание узла/.test(b.system ?? '')) return 'Блок собирает показания датчиков.';
   // 8.09 (пункт 9): режим cjk — модель отвечает иероглифами. Перевод на ZH не затрагивается (он обработан выше).

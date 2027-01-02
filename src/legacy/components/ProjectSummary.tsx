@@ -13,7 +13,7 @@ export function ProjectSummary({ title, stats, projects, hours, theme, onOpenHom
 }) {
   const percent = percentOf(stats);
   return (
-    <header aria-label="Сводка проекта" data-testid="project-summary" className="fixed inset-x-0 top-0 z-30 grid h-10 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-3 tabular-nums backdrop-blur-md sm:gap-4 sm:px-5" style={{ background: theme.surface, borderColor: theme.border, color: theme.text }}>
+    <header aria-label="Сводка проекта" data-testid="project-summary" className="desk-only fixed inset-x-0 top-0 z-30 grid h-10 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b px-3 tabular-nums backdrop-blur-md sm:gap-4 sm:px-5" style={{ background: theme.surface, borderColor: theme.border, color: theme.text }}>
       {/* Left: project name and readiness */}
       <div className="flex min-w-0 items-center gap-2 text-[11px] sm:gap-3">
         <GitBranch size={13} className="hidden shrink-0 sm:block" style={{ color: theme.accent }} />
@@ -34,7 +34,7 @@ export function ProjectSummary({ title, stats, projects, hours, theme, onOpenHom
         onClick={onOpenHome}
         title="Начальный экран и пресеты ТЕНТАКЛИ"
         aria-label="ТЕНТАКЛИ — начальный экран"
-        className="flex select-none items-center gap-2 justify-self-center rounded-full px-2 py-0.5 transition-colors hover:bg-sky-500/10"
+        className="desk-only flex select-none items-center gap-2 justify-self-center rounded-full px-2 py-0.5 transition-colors hover:bg-sky-500/10"
       >
         <TentaclesLogo className="tentacles-brand-logo h-7 w-7 shrink-0" interactive />
         <span className="tentacles-wordmark text-[13px] leading-none sm:text-[15px]">ТЕНТАКЛИ</span>

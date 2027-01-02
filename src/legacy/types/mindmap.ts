@@ -74,6 +74,12 @@ export interface MapAppearance {
   magnetic: boolean;
   /** Show image attachment thumbnails above each task. */
   thumbnails: boolean;
+  /** 8.2.7 §3 (ПК): скорость шевеления ветвей, множитель 0–2. */
+  branchSwaySpeed?: number;
+  /** 8.2.7 §3 (ПК): амплитуда шевеления ветвей, множитель 0–2 (0 — статично). */
+  branchSwayAmp?: number;
+  /** 8.2.7 §3 (ПК): шевеление всегда, без выделения и наведения. */
+  branchSwayAlways?: boolean;
 }
 
 export type BranchColorId =
@@ -103,6 +109,8 @@ export interface MindNode {
   color?: BranchColorId;
   icon?: string;
   customIcon?: CustomIcon;
+  /** 8.2.7 §3: SVG-иконка из ИИ (каноническая строка после очистки). */
+  customSvg?: string;
   attachments?: NodeAttachment[];
   /** Видео по ссылкам YouTube, Rutube и VK Видео, вставленным в задачу. */
   videos?: NodeVideo[];
@@ -123,7 +131,9 @@ export interface MindNode {
   /** Optional estimate in hours */
   hours?: number;
   /** Semantic category tag for lightweight filtering (e.g. "3d", "texturing") */
-  kind?: '3d' | 'texturing' | 'spec' | 'conflict' | 'evolution' | 'group';
+  kind?: '3d' | 'texturing' | 'spec' | 'conflict' | 'evolution' | 'group' | 'sticker';
+  /** 8.2.6 §8: предложения стикера штурма (≤100 строк, каждая ≤400 символов). Только у kind === 'sticker'. */
+  stickerItems?: string[];
 }
 
 export interface MindLink {
@@ -133,6 +143,12 @@ export interface MindLink {
   label?: string;
   color?: BranchColorId;
 }
+
+/**
+ * Предел глубины дерева, создаваемого в UI и ИИ: корень — уровень 1, на уровне MAX_DEPTH новые ветки не создаются.
+ * Существующие карты глубже не мигрируются. Серверный предел валидации (55, collab/document.ts) — отдельный: UI-лимит создания 20 ≠ серверный предел 55.
+ */
+export const MAX_DEPTH = 20;
 
 export interface MindMapDoc {
   id: string;

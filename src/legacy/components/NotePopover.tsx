@@ -23,6 +23,7 @@ import { NodeTasks } from './NodeTasks';
 import { AttachmentImage } from './AttachmentImage';
 import { CustomIconMark } from './CustomIconMark';
 import { VideoEmbedCard } from './VideoEmbedCard';
+import { SvgIconImage } from './CustomSvgIcon';
 
 interface NotePopoverProps {
   node: MindNode;
@@ -76,7 +77,9 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
       <div
         data-testid="note-popover"
         className="animate-pop-in thin-scroll fixed right-4 top-[104px] z-30 max-h-[calc(100dvh-7rem)] w-[min(340px,calc(100vw-32px))] overflow-y-auto rounded-2xl border backdrop-blur-md"
+        // 8.2.0 · 4C-1: pan-y — прокрутка карточки остаётся, а щипок двумя пальцами не отдаётся браузеру (иначе отменяет касания карты).
         style={{
+          touchAction: 'pan-y',
           backgroundColor: theme.surface,
           borderColor: theme.borderStrong,
           boxShadow: theme.shadow,
@@ -105,6 +108,7 @@ export const NotePopover: React.FC<NotePopoverProps> = ({
               style={{ color: theme.text }}
               title={node.text}
             >
+              {node.customSvg && <span className="mr-1 inline-flex align-middle"><SvgIconImage svg={node.customSvg} size={13} /></span>}
               {node.customIcon && <span className="mr-1 inline-flex align-middle"><CustomIconMark icon={node.customIcon} size={13} /></span>}
               {!node.customIcon && node.icon && <span className="mr-1 inline-flex align-middle"><TaskIcon value={node.icon} size={13} color={accentColor} /></span>}
               {node.text}

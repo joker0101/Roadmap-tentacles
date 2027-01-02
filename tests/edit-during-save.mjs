@@ -2,7 +2,7 @@
 import { assert, done, owner, user } from './lib-805.mjs';
 import { device, finish, pause } from './lib-browser.mjs';
 const u = await user(await owner(), 'slow'), d = await device(); await d.login(u); await d.create('Медленная связь'); await d.openNode('Этап 1');
-for (const t of ['а', 'б', 'в']) { await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); }
+for (const t of ['а', 'б', 'в']) { await d.page.evaluate(() => document.querySelector('[data-testid="node-tasks"] button[aria-label="Добавить задачу"]')?.click()); await pause(80); await d.type('input[aria-label="Новая задача"]', t); await d.page.keyboard.press('Enter'); await pause(120); }
 await pause(4000);
 // Ответ на сохранение карты приходит на 1,5 секунды позже.
 await d.page.evaluate(() => {
