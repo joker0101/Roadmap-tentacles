@@ -20,6 +20,8 @@ import { logEvent } from './app-log';
 const SEEN_KEY = 'tentacles-survey-v1';
 const OPEN_EVENT = 'tentacles:survey-open';
 const SHOW_DELAY_MS = 30_000;
+const IDLE_MS = 15_000;
+const IDLE_RECHECK_MS = 5_000;
 const NAME_MAX = 60;
 const TEXT_MAX = 2000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -33,7 +35,9 @@ const field = 'w-full rounded-xl border border-white/12 bg-black/25 px-3 py-2 te
 const primary = 'inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-indigo-400 disabled:opacity-50';
 const secondary = 'inline-flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-[12px] font-semibold text-slate-200 hover:bg-white/8';
 
-/** Однократный показ (после входа) и открытие по событию. */
+/** Однократный показ (после входа) и открытие по событию.
+ *  8.2.7: окно не появляется во время работы — только после IDLE_MS без касаний, мыши и клавиш.
+ *  Иначе модальное окно всплывало посреди перетаскивания и перехватывало касания. */
 export function SurveyHost() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -45,16 +49,25 @@ export function SurveyHost() {
     let timer: number | null = null;
     let seen = true;
     try { seen = localStorage.getItem(SEEN_KEY) === '1'; } catch { seen = true; }
-    if (!seen) {
-      timer = window.setTimeout(async () => {
-        // Показываем только вошедшим: анкета — для тех, кто уже пользуется приложением.
-        const dir = await api<{ profile: unknown | null }>('directory').catch(() => null);
-        if (!dir?.profile) return;
-        try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* приватный режим: покажем ещё раз при следующем входе */ }
-        setOpen(true);
-      }, SHOW_DELAY_MS);
-    }
-    return () => { if (timer !== null) window.clearTimeout(timer); };
+    let lastActive = Date.now();
+    const mark = () => { lastActive = Date.now(); };
+    const events = ['pointerdown', 'touchstart', 'keydown', 'wheel'] as const;
+    for (const ev of events) window.addEventListener(ev, mark, { capture: true, passive: true });
+    const tryShow = async () => {
+      timer = null;
+      if (Date.now() - lastActive < IDLE_MS) { timer = window.setTimeout(tryShow, IDLE_RECHECK_MS); return; }
+      // Показываем только вошедшим: анкета — для тех, кто уже пользуется приложением.
+      const dir = await api<{ profile: unknown | null }>('directory').catch(() => null);
+      if (!dir?.profile) return;
+      if (Date.now() - lastActive < IDLE_MS) { timer = window.setTimeout(tryShow, IDLE_RECHECK_MS); return; }
+      try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* приватный режим: покажем ещё раз при следующем входе */ }
+      setOpen(true);
+    };
+    if (!seen) timer = window.setTimeout(tryShow, SHOW_DELAY_MS);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      for (const ev of events) window.removeEventListener(ev, mark, { capture: true });
+    };
   }, []);
   return open ? <SurveyModal onClose={() => setOpen(false)} /> : null;
 }
