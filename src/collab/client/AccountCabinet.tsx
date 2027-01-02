@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { BackupsTab, JournalTab } from './SafetyTabs';
+import { BackupsTab, JournalTab, LogTab } from './SafetyTabs';
 import { EncryptionTab } from './EncryptionTab';
 import { afterLogin, forgetKeysOnDevice, linkWord, loadKeys, openTicketText, wrapForNewPassword, wrapWithWord } from './keyring';
 import { ApproveDevice } from './ApproveDevice';
@@ -19,7 +19,7 @@ import { Avatar } from './Avatar';
 import { requestEmailConfirmation } from './EmailConfirmationHost';
 import { SurveysAdmin, openSurvey } from './SurveyModal';
 
-type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption' | 'maps';
+type Tab = 'profile' | 'security' | 'devices' | 'mail' | 'support' | 'journal' | 'backups' | 'encryption' | 'maps' | 'log';
 interface Device { id: string; name: string; createdAt: string; lastSeenAt: string; current: boolean }
 const when = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 const ACCENT = '#818cf8';
@@ -91,7 +91,7 @@ export function AccountCabinet() {
     { id: 'mail', title: 'Почта', icon: <Mail size={14} /> },
     { id: 'support', title: 'Поддержка', icon: <LifeBuoy size={14} /> },
     { id: 'journal', title: 'Журнал безопасности', icon: <History size={14} /> },
-    ...(account?.isAdmin ? [{ id: 'backups' as Tab, title: 'Бэкапы', icon: <Database size={14} /> }] : []),
+    ...(account?.isAdmin ? [{ id: 'backups' as Tab, title: 'Бэкапы', icon: <Database size={14} /> }, { id: 'log' as Tab, title: 'Log', icon: <History size={14} /> }] : []),
   ];
 
   return createPortal(
@@ -139,6 +139,7 @@ export function AccountCabinet() {
             {tab === 'support' && <SupportTab account={account} run={run} />}
             {tab === 'journal' && <JournalTab />}
             {tab === 'backups' && account.isAdmin && <BackupsTab />}
+            {tab === 'log' && account.isAdmin && <LogTab />}
             {note && <div className="mt-3 rounded-xl bg-emerald-500/15 px-3 py-2 text-[12px] text-emerald-300">{note}</div>}
             {error && <div className="mt-3 rounded-xl bg-rose-500/15 px-3 py-2 text-[12px] text-rose-300" role="alert">{error}</div>}
           </div>

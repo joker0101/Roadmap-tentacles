@@ -1,3 +1,4 @@
+import { logEvent } from './app-log';
 'use client';
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
@@ -57,7 +58,7 @@ async function askAiOnce({ kind = 'generate', scope, onText, signal, batch = new
   if (rest.content && !hasConsent(scope)) throw new AiError(scope.chat ? 'Сначала разрешите ИИ читать переписку.' : 'Сначала разрешите ИИ читать содержимое этой карты.');
   let res: Response;
   try { res = await rawFetch('ai/run', { ...sendJson('POST', { ...rest, kind, batch, stream: Boolean(onText), scope: scope.chat ? 'chat' : scope.projectId ?? 'local' }), signal }); }
-  catch (e) { if (signal?.aborted) throw new DOMException('stop', 'AbortError'); throw e; }
+  catch (e) { if (signal?.aborted) throw new DOMException('stop', 'AbortError'); logEvent('error', 'ai', 'ai-request', e); throw e; }
   if (!res.ok || !res.body) { const b = await res.json().catch(() => null) as { error?: string; hint?: string } | null; throw new AiError(b?.error ?? 'ИИ не ответил.', b?.hint ?? ''); }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let all = '', left = '', finished = false;

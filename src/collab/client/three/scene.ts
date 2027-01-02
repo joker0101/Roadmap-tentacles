@@ -1,3 +1,4 @@
+import { logEvent } from '../app-log';
 import { AmbientLight, Color, DirectionalLight, GridHelper, HemisphereLight, type Material, type Mesh, type Object3D, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { countTriangles, disposeModel, loadModel, normalizeModel } from './load-model';
@@ -20,7 +21,7 @@ function frame(camera: PerspectiveCamera, size: Vector3) {
 export interface Viewer { triangles: number; reset(): void; wireframe(on: boolean): void; grid(on: boolean): void; background(color: string): void; dispose(): void }
 
 export async function createViewer(host: HTMLElement, name: string, buffer: ArrayBuffer): Promise<Viewer> {
-  const model = await loadModel(name, buffer);
+  const model = await loadModel(name, buffer).catch((e: unknown) => { logEvent('error', '3d', 'model-load', e); throw e; });
   let renderer: WebGLRenderer;
   let size: Vector3;
   try { size = normalizeModel(model); renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
