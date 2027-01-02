@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'tsx/esm/api';
 register();
-const { findMagnetTarget, TARGET_REACH_PX } = await import('../src/legacy/utils/dragLayout.ts');
+const { findMagnetTarget, magnetModes, TARGET_REACH_PX } = await import('../src/legacy/utils/dragLayout.ts');
 
 const node = (id, x, y, w, h, parentId = 'r') => ({ id, x, y, width: w, height: h, depth: 1, parentId });
 const layout = { list: [], nodes: {} };
@@ -20,11 +20,13 @@ const magnet = (pt, touch, prev = null) => findMagnetTarget(map, layout, 'X', pt
 
 assert.equal(TARGET_REACH_PX.mouse, 8);
 assert.equal(TARGET_REACH_PX.touch, 20);
-assert.equal(magnet(at(6), false), 'T', 'мышь: 6 px от тела — цель');
+assert.equal(magnet(at(0), false), 'T', 'мышь: внутри тела — цель');
+assert.equal(magnet(at(6), false), null, 'мышь: 6 px от тела — отпускание цели не даёт (ТЗ, вариант ramp)');
 assert.equal(magnet(at(12), false), null, 'мышь: 12 px — за порогом 8 px, цели нет');
-assert.equal(magnet(at(15), true), 'T', 'касание: 15 px — цель (порог 20 px)');
-assert.equal(magnet(at(25), true), null, 'касание: 25 px — за порогом, цели нет');
-assert.equal(magnet(at(6), false, 'T'), 'T', 'удержание внутри поля держит');
-assert.equal(magnet(at(12), false, 'T'), null, 'удержание кончается на границе поля (8 px), без липкого радиуса');
 
-console.log('OK: магнит на теле — мышь 8 px, касание 20 px; удержание только внутри поля (старые 30/52 и 48/72 px отменены п.3)');
+assert.equal(magnet(at(25), true), null, 'касание: 25 px — за порогом, цели нет');
+assert.equal(magnet(at(6), false, 'T'), null, 'удержание: отпускание у края поля цели не даёт (ramp)');
+assert.equal(magnetModes(map, layout, 'X', at(6), 1, 'T', false).att, 'T', 'удержание внутри поля держит в превью');
+assert.equal(magnetModes(map, layout, 'X', at(12), 1, 'T', false).att, null, 'удержание кончается на границе поля (8 px), без липкого радиуса');
+
+console.log('OK: магнит — отпускание только на теле; окно превью мышь 8 px, касание 20 px; удержание только внутри поля (старые 30/52 и 48/72 px отменены п.3)');

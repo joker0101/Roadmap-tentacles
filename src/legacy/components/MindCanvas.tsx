@@ -197,11 +197,12 @@ export function MindCanvas(props: MindCanvasProps) {
           return pushed.pushed ? pushed.layout : resolveCollisions(pushed.layout, map, dd.id, undefined, next);
         };
         const m = d.modes;
-        if (m && m.wIns > 0 && m.wIns < 1) {
+        // Любой частичный вес (0<w<1) — смесь базы, вставки и прикрепления; полный вес — одна цель.
+        if (m && ((m.wIns > 0 && m.wIns < 1) || (m.wAtt > 0 && m.wAtt < 1) || (m.wIns > 0 && m.wAtt > 0))) {
           const L0 = previewWith(null);
-          const Li = m.ins ? previewWith(m.ins) : L0;
-          const La = m.att ? previewWith(m.att) : L0;
-          return blendMagnetLayouts(map, L0, Li, La, m.wIns, m.att ? 1 - m.wIns : 0, d.id);
+          const Li = m.ins && m.wIns > 0 ? previewWith(m.ins) : L0;
+          const La = m.att && m.wAtt > 0 ? previewWith(m.att) : L0;
+          return blendMagnetLayouts(map, L0, Li, La, m.wIns, m.wAtt, d.id);
         }
         return previewWith(d.targetId);
       }, base);

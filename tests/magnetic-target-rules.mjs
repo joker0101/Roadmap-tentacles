@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'tsx/esm/api';
 register();
-const { findMagnetTarget, findReleaseTarget, TARGET_REACH_PX } = await import('../src/legacy/utils/dragLayout.ts');
+const { findMagnetTarget, findReleaseTarget, magnetModes, TARGET_REACH_PX } = await import('../src/legacy/utils/dragLayout.ts');
 
 const box = (id, x, y, w = 100, h = 40) => ({ id, x, y, width: w, height: h, depth: 1, parentId: 'r' });
 // Корень r с братьями T и S (зазор 60 px по вертикали) и перетаскиваемым X далеко справа.
@@ -31,25 +31,29 @@ assert.equal(TARGET_REACH_PX.touch, 20);
 
 // Тело узла: внутри — цель; мышь 6 px — цель; мышь 12 px мимо — нет.
 assert.equal(target({ x: 50, y: 20 }), 'T', 'внутри тела — цель');
-assert.equal(target({ x: 106, y: 20 }), 'T', 'мышь 6 px от границы — цель');
+assert.equal(target({ x: 106, y: 20 }), null, 'мышь 6 px от границы — отпускание цели не даёт (ramp)');
+assert.ok(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, null, false).wAtt > 0 && magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, null, false).wAtt < 1, 'мышь 6 px — вес прикрепления в превью между 0 и 1');
 assert.equal(target({ x: 112, y: 20 }), null, 'мышь 12 px от границы — не цель');
+assert.equal(magnetModes(map, layout, 'X', { x: 112, y: 20 }, 1, null, false).wAtt, 0, 'мышь 12 px — вес 0');
 
 // Проход мимо узла в 15–30 px: цель не меняется (ни захвата, ни «близости»).
 for (const dist of [15, 20, 25, 30]) assert.equal(target({ x: 100 + dist, y: 20 }), null, `мышь ${dist} px мимо — цели нет`);
 
 // Касание: 20 px.
-assert.equal(target({ x: 115, y: 20 }, true), 'T', 'касание 15 px — цель');
+assert.equal(target({ x: 115, y: 20 }, true), null, 'касание 15 px — отпускание цели не даёт (ramp)');
+assert.equal(target({ x: 50, y: 20 }, true), 'T', 'касание внутри тела — цель');
 assert.equal(target({ x: 125, y: 20 }, true), null, 'касание 25 px — цели нет');
 
 // Узкий зазор (4 px ниже тела T, до S 56 px): коридор важнее допуска — вставка в родителя, не прикрепление к T.
 assert.equal(target({ x: 50, y: 44 }), 'r', 'в коридоре, у края тела T — вставка, не прикрепление');
 // Масштаб: порог в экранных px (zoom 2 → 8 px экрана = 4 px мира).
-assert.equal(target({ x: 104, y: 20 }, false, null, 2), 'T', 'zoom 2: 4 мира = 8 экр. px — цель');
-assert.equal(target({ x: 106, y: 20 }, false, null, 2), null, 'zoom 2: 6 мира = 12 экр. px — цели нет');
+assert.equal(target({ x: 102, y: 20 }, false, null, 2), null, 'zoom 2: 4 экр. px от края — отпускание цели нет (ramp)');
+assert.equal(target({ x: 99, y: 20 }, false, null, 2), 'T', 'zoom 2: внутри тела — цель');
+assert.equal(target({ x: 106, y: 20 }, false, null, 2), null, 'zoom 2: 12 экр. px — цели нет');
 
 // Удержание: держим T только внутри поля (≤8 px); за полем — отпускаем, без «липкого» радиуса.
-assert.equal(target({ x: 106, y: 20 }, false, 'T'), 'T', 'удержание внутри поля');
-assert.equal(target({ x: 112, y: 20 }, false, 'T'), null, 'удержание за полем не держит');
+assert.equal(magnetModes(map, layout, 'X', { x: 106, y: 20 }, 1, 'T', false).att, 'T', 'удержание внутри поля (превью)');
+assert.equal(magnetModes(map, layout, 'X', { x: 112, y: 20 }, 1, 'T', false).att, null, 'удержание за полем не держит');
 
 // Коридор между братьями T (y 0..40) и S (y 100..140): вставка в зазор.
 assert.equal(target({ x: 50, y: 70 }), 'r', 'в коридоре между братьями — вставка в родителя');
