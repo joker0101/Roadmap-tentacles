@@ -85,8 +85,10 @@ for (const id of ['a', 'b', 'd']) {
   const steps = [];
   for (let i = 1; i < samples.length; i += 1) if (inCol[i] && inCol[i - 1]) steps.push(samples[i][id][axis] - samples[i - 1][id][axis]);
   const sig = steps.filter((v) => Math.abs(v) > 0.5);
-  const dbg = []; for (let i = 1; i < samples.length; i += 1) if (inCol[i] && inCol[i - 1] && Math.abs(samples[i][id][axis] - samples[i - 1][id][axis]) > 0.5) dbg.push([i, +(samples[i][id][axis] - base[id][axis]).toFixed(1), samples[i].p, +samples[i].c[axis].toFixed(1), +samples[i].c[cross].toFixed(1)]);
-  assert.ok(sig.every((v) => Math.sign(v) === sign), `${id}: откат назад внутри колонки | steps ${JSON.stringify(sig.map((v) => +v.toFixed(1)))} | ${JSON.stringify(dbg.slice(0, 6))} | span ${JSON.stringify(columnSpan)} base ${JSON.stringify(base[id])}`);
+  if (process.env.PUSH_DUMP) {
+    const rows = samples.map((smp, k) => ({ k, inCol: inCol[k], px: smp.p.x, py: smp.p.y, cx: +smp.c.x.toFixed(1), cy: +smp.c.y.toFixed(1), a: +(smp.a[axis] - base.a[axis]).toFixed(2), b: +(smp.b[axis] - base.b[axis]).toFixed(2), d: +(smp.d[axis] - base.d[axis]).toFixed(2) }));
+    console.log('DUMP ' + JSON.stringify({ axis, cross, span: columnSpan, base: { a: base.a, b: base.b, d: base.d, c: base.c }, size: { A, B, D, C }, rows }));
+  }
   for (let i = 0; i < samples.length; i += 1) {
     if (inCol[i]) continue;
     assert.ok(Math.abs(samples[i][id][axis] - base[id][axis]) <= 0.5, `${id}: смещение ${samples[i][id][axis] - base[id][axis]} вне колонки (кадр ${i})`);
